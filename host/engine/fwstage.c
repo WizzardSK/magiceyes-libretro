@@ -10,6 +10,7 @@
 #include "extract/ubifs.h"
 #include "extract/squashfs.h"
 #include "extract/romfs.h"
+#include "extract/iso9660.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +309,9 @@ int fw_stage_pnd(const char *pnd, const char *destdir) {
     if (squashfs_detect(buf, n)) {
         mkdirs(destdir);
         if (squashfs_mem(buf, n, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
+    } else if (iso9660_detect(buf, n)) {   /* some PNDs are ISO9660 (mkisofs -R) images */
+        mkdirs(destdir);
+        if (iso9660_mem(buf, n, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
     }
     collect_free(&c);
     free(buf);

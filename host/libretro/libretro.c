@@ -483,7 +483,7 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
         core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", pnd);
         me_mkdirs(dir);
         if (fw_stage_pnd(pnd, dir) != 0) {
-            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a gzip/LZO squashfs .pnd?)\n", pnd);
+            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a squashfs or ISO .pnd?)\n", pnd);
             return 0;
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
