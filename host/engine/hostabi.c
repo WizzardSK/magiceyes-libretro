@@ -93,8 +93,8 @@ size_t pack_stat64(uint8_t *out, const struct stat *hs, int eabi) {
         *(uint32_t *)(out + 12) = ino;
         *(uint32_t *)(out + 16) = (uint32_t)hs->st_mode;
         *(uint32_t *)(out + 20) = (uint32_t)(hs->st_nlink ? hs->st_nlink : 1);
-        *(uint32_t *)(out + 24) = (uint32_t)hs->st_uid;
-        *(uint32_t *)(out + 28) = (uint32_t)hs->st_gid;
+        *(uint32_t *)(out + 24) = 0;                         /* st_uid/st_gid: root, see below */
+        *(uint32_t *)(out + 28) = 0;
         *(uint64_t *)(out + 32) = (uint64_t)hs->st_rdev;
         *(uint64_t *)(out + 48) = sz;                        /* st_size @48 (8-byte aligned) */
         *(uint32_t *)(out + 56) = 4096;                      /* st_blksize @56 */
@@ -110,8 +110,15 @@ size_t pack_stat64(uint8_t *out, const struct stat *hs, int eabi) {
     *(uint32_t *)(out + 12) = ino;                           /* legacy 32-bit __st_ino */
     *(uint32_t *)(out + 16) = (uint32_t)hs->st_mode;
     *(uint32_t *)(out + 20) = (uint32_t)(hs->st_nlink ? hs->st_nlink : 1);
-    *(uint32_t *)(out + 24) = (uint32_t)hs->st_uid;
-    *(uint32_t *)(out + 28) = (uint32_t)hs->st_gid;
+    /* st_uid/st_gid: the device runs everything as root on a root-owned SD card, and getuid()
+       answers 0 (syscalls.c), so files are root's. Passing the host owner through made the two
+       disagree whenever the host user isn't root: libmikmod's MD_Access compares the owner of
+       the game directory with getuid() before its disk-writer driver may create music.wav,
+       found a non-root 0755 directory unwritable, failed MikMod_Init with "Could not open
+       requested file", and with it SDL_mixer's Mix_OpenAudio -- Knight Lore stops on its red
+       error screen, Mad Bomber runs silent. A CI container running as root never saw it. */
+    *(uint32_t *)(out + 24) = 0;
+    *(uint32_t *)(out + 28) = 0;
     *(uint64_t *)(out + 32) = (uint64_t)hs->st_rdev;
     memcpy(out + 44, &sz, 8);                                /* st_size @44 (4-byte aligned) */
     *(uint32_t *)(out + 52) = 4096;                          /* st_blksize @52 */
