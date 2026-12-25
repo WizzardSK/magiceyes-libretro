@@ -49,7 +49,7 @@ if [ "$platform" = android ]; then
   cmake -S "$fork" -B "$fork/build-android" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-$api \
-    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH="arm;mips" -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF   # its unit tests do not build for arm64 Android
   ninja -C "$fork/build-android" -j "$NUMPROC"
   make -f Makefile.libretro platform=android CC="$bin/$triple$api-clang" ME_UNICORN_FORK="$fork"
@@ -61,7 +61,7 @@ elif [ "$platform" = osx ]; then
   arch=${2:-$(uname -m)}
   gen=Ninja; command -v ninja >/dev/null || gen="Unix Makefiles"
   cmake -S "$fork" -B "$fork/build" -G "$gen" \
-    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH="arm;mips" -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF
@@ -78,7 +78,7 @@ elif [ "$platform" = win ]; then
     -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \
     -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix \
     -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
-    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH="arm;mips" -DBUILD_SHARED_LIBS=OFF
   ninja -C "$fork/build-win" -j "$NUMPROC"
   make -f Makefile.libretro platform=win CC=x86_64-w64-mingw32-gcc-posix ME_UNICORN_FORK="$fork"
   x86_64-w64-mingw32-strip --strip-unneeded magiceyes_libretro.dll
@@ -86,7 +86,7 @@ elif [ "$platform" = win ]; then
 else
   # The core is a shared library: Unicorn's objects must be position independent
   cmake -S "$fork" -B "$fork/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH="arm;mips" -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_FLAGS=-fPIC -DCMAKE_CXX_FLAGS=-fPIC
   ninja -C "$fork/build" -j "$NUMPROC"
   make -f Makefile.libretro ME_UNICORN_FORK="$fork"
