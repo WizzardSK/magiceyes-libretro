@@ -488,6 +488,35 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     return 1;
 }
 
+static int has_ext(const char *p, const char *ext);
+/* A zip holding a .pnd (how TOSEC ships every OpenPandora package): the .pnd is taken out into
+   cache/pnd once (again when the zip changes) and loaded like a bare one. out = its path. */
+static int zip_pnd(const char *zip, const char *cache_root, char *out, size_t cap) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, zip, 0)) return 0;
+    int found = -1, gpe = 0;
+    mz_zip_archive_file_stat fs;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+        if (!mz_zip_reader_file_stat(&z, i, &fs) || fs.m_is_directory) continue;
+        if (has_ext(fs.m_filename, "gpe")) gpe = 1;   /* a GPH release that also ships a .pnd */
+        else if (found < 0 && has_ext(fs.m_filename, "pnd")) found = (int)i;
+    }
+    if (found < 0 || gpe || !mz_zip_reader_file_stat(&z, (mz_uint)found, &fs)) { mz_zip_reader_end(&z); return 0; }
+    const char *base = strrchr(fs.m_filename, '/');
+    base = base ? base + 1 : fs.m_filename;
+    char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s/pnd", cache_root);
+    me_mkdirs(dir);
+    snprintf(out, cap, "%s/%s", dir, base);
+    struct stat st;
+    int ok = stat(out, &st) == 0 && (mz_uint64)st.st_size == fs.m_uncomp_size;
+    if (!ok) {
+        core_log(RETRO_LOG_INFO, "magiceyes: taking %s out of %s\n", base, zip);
+        ok = mz_zip_reader_extract_to_file(&z, (mz_uint)found, out, 0);
+    }
+    mz_zip_reader_end(&z);
+    return ok;
+}
+
 static int has_ext(const char *p, const char *ext) {
     size_t n = strlen(p), e = strlen(ext);
 #ifdef _WIN32
@@ -539,10 +568,17 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     join_path(engine_argv0, sizeof engine_argv0, sysroot, "magiceyes_libretro");
     snprintf(content_path, sizeof content_path, "%s", game->path);
     if (pnd_device_set) { me_unsetenv("MAGICEYES_DEVICE"); pnd_device_set = 0; }
-    if (has_ext(game->path, "pnd")) {
+    char pnd_in_zip[PATH_MAX] = "";
+    if (has_ext(game->path, "zip")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!pnd_prepare(game->path, cache, content_path, sizeof content_path)) return false;
+        if (!zip_pnd(game->path, cache, pnd_in_zip, sizeof pnd_in_zip)) pnd_in_zip[0] = 0;
+    }
+    if (has_ext(game->path, "pnd") || pnd_in_zip[0]) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!pnd_prepare(pnd_in_zip[0] ? pnd_in_zip : game->path, cache, content_path, sizeof content_path))
+            return false;
         me_setenv("MAGICEYES_DEVICE", "pandora");
         pnd_device_set = 1;
     }
