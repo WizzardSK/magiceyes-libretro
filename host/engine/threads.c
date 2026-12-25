@@ -429,7 +429,7 @@ int th_backtrace(struct thread *t, uint32_t *out, int cap) {
     int n = 0;
     uint32_t sp = 0;
     if (!t || !t->uc || !out || cap <= 0) return 0;
-    uc_reg_read(t->uc, UC_ARM_REG_SP, &sp);
+    uc_reg_read(t->uc, g_reg_sp, &sp);
     for (int k = 0; k < 256 && n < cap; k++) {
         uint32_t w = 0;
         uc_mem_read(t->uc, sp + k * 4, &w, 4);
@@ -488,8 +488,8 @@ void dump_threads(const char *why) {
         uint32_t pc = 0, lr = 0, sp = 0;
         uint32_t r[5] = {0,0,0,0,0};
         if (t->uc) {
-            uc_reg_read(t->uc, UC_ARM_REG_PC, &pc); uc_reg_read(t->uc, UC_ARM_REG_LR, &lr);
-            uc_reg_read(t->uc, UC_ARM_REG_SP, &sp);
+            uc_reg_read(t->uc, g_reg_pc, &pc); uc_reg_read(t->uc, g_reg_lr, &lr);
+            uc_reg_read(t->uc, g_reg_sp, &sp);
             uc_reg_read(t->uc, UC_ARM_REG_R0, &r[0]); uc_reg_read(t->uc, UC_ARM_REG_R1, &r[1]);
             uc_reg_read(t->uc, UC_ARM_REG_R2, &r[2]); uc_reg_read(t->uc, UC_ARM_REG_R3, &r[3]);
             uc_reg_read(t->uc, UC_ARM_REG_R4, &r[4]);

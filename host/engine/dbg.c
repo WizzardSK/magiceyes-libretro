@@ -102,7 +102,7 @@ static void wp_cb(uc_engine *uc, uc_mem_type type, uint64_t addr, int size,
     (void)type; (void)size; (void)user;
     if (!g_dbg_armed) return;
     uint32_t pc = 0;
-    uc_reg_read(uc, UC_ARM_REG_PC, &pc);
+    uc_reg_read(uc, g_reg_pc, &pc);
     note_stop(DBG_WP, 0, (uint32_t)addr, (uint32_t)value, pc);
     for (int i = 0; i < MAXWP; i++)
         if (g_wp[i].used && (uint32_t)addr >= g_wp[i].addr &&
@@ -186,7 +186,7 @@ int dbg_park(void *ucv, uint32_t *pc) {
                so the park must reassert ownership of it below, or the next step is rejected as
                "not parked" and stepping silently stops working after the first syscall. */
             uc_emu_start(uc, *pc, 0, 0, 1);
-            uc_reg_read(uc, UC_ARM_REG_PC, pc);
+            uc_reg_read(uc, g_reg_pc, pc);
             pthread_mutex_lock(&g_dbg_lock);
             g_state[i] = DTH_PARKED;
             if (g_last.reason != DBG_BP) {
