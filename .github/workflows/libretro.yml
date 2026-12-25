@@ -133,6 +133,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp magiceyes_libretro.info dist/
+          # the EABI runtime (Debian Wheezy armel + magiceyes' EABI shim) that Caanoo and EABI Wiz
+          # games need, from upstream's release assets, as a zip to unpack into system/magiceyes
+          gh release download release-assets -R zdiemer/magiceyes -p release-assets.tar.gz
+          mkdir eabi && tar xzf release-assets.tar.gz -C eabi --strip-components=1 assets/rootfs-eabi
+          (cd eabi && zip -qr9 ../dist/magiceyes_rootfs-eabi.zip rootfs-eabi)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \
             --prerelease --title "libretro-latest" --notes "Built from ${{ github.sha }}." dist/*
