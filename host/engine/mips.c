@@ -266,6 +266,28 @@ void mips_enter_handler(uint32_t handler, int arm_sig) {
     wr(UC_MIPS_REG_PC, handler);
 }
 
+/* Unicorn's instruction-count stop syncs only the PC: stopped between a branch and its delay
+   slot, the pending branch (translation-time state) is lost and the resumed guest runs the
+   delay slot as a plain instruction and falls through -- the branch silently not taken.
+   Nondeterministic corruption: broken PNG inflates, jumps to 0, ELF headers run as code.
+   Resume at the branch instead: re-running it is harmless (a link writes the same ra). */
+static int mips_is_branch(uint32_t i) {
+    uint32_t op = i >> 26, rs = (i >> 21) & 31, rt = (i >> 16) & 31, fn = i & 63;
+    switch (op) {
+    case 0: return fn == 8 || fn == 9;                               /* jr, jalr */
+    case 1: return (rt & ~3u) == 0 || (rt & ~3u) == 16;              /* bltz..bgezl, bltzal..bgezall */
+    case 2: case 3: case 4: case 5: case 6: case 7:                  /* j jal beq bne blez bgtz */
+    case 20: case 21: case 22: case 23: return 1;                    /* beql bnel blezl bgtzl */
+    case 17: case 18: return rs == 8;                                /* bc1x, bc2x */
+    }
+    return 0;
+}
+uint32_t mips_resume_pc(uc_engine *uc, uint32_t pc) {
+    uint32_t prev = 0;
+    if (pc >= 4 && uc_mem_read(uc, pc - 4, &prev, 4) == UC_ERR_OK && mips_is_branch(prev)) return pc - 4;
+    return pc;
+}
+
 void mips_clone_regs(uc_engine *parent, uc_engine *child, uint32_t sp) {
     for (int i = 0; i < g_nsregs; i++) { uint32_t v; uc_reg_read(parent, g_sregs[i], &v); uc_reg_write(child, g_sregs[i], &v); }
     uint32_t z = 0;
