@@ -63,6 +63,7 @@ elif [ "$platform" = osx ]; then
   cmake -S "$fork" -B "$fork/build" -G "$gen" \
     -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF
   cmake --build "$fork/build" -j "$NUMPROC"
   MACOSX_DEPLOYMENT_TARGET=10.15 make -f Makefile.libretro platform=osx ARCHFLAGS="-arch $arch" ME_UNICORN_FORK="$fork"
