@@ -9,6 +9,7 @@
 #include "engine.h"
 #include "paths.h"
 #include "fwstage.h"
+#include "extract/miniz.h"
 #include <dirent.h>
 
 #ifndef ME_VERSION
@@ -327,6 +328,53 @@ static void stage_rootfs_from_firmware(const char *sysroot) {
     closedir(d);
 }
 
+/* Wiz and Caanoo firmware in <system>/magiceyes/firmware is installed as the standalone build
+   installs it, into firmware/fw/<device> (me_firmware_install: the Wiz gets its DRM stubs, the
+   Caanoo supplies its fonts), where the engine looks for a device rootfs. GPH's Wiz firmware zip
+   holds the UBI image beside its kernel and the FAT image, so wiz_ubifs.img is taken out first.
+   Needs ME_PATH_FIRMWARE set. */
+static void stage_device_firmware(const char *sysroot) {
+    char fwdir[PATH_MAX];
+    struct stat st;
+    join_path(fwdir, sizeof fwdir, sysroot, "firmware");
+    DIR *d = opendir(fwdir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char f[PATH_MAX], img[PATH_MAX], dest[PATH_MAX]; fw_info info;
+        const char *dev = NULL, *src = f;
+        if (e->d_name[0] == '.') continue;
+        join_path(f, sizeof f, fwdir, e->d_name);
+        if (stat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (fw_detect(f, &info) && info.ok) {
+            if (!strcmp(info.device, "wiz") || !strcmp(info.device, "caanoo")) dev = info.device;
+        } else {
+            mz_zip_archive z; memset(&z, 0, sizeof z);
+            if (mz_zip_reader_init_file(&z, f, 0)) {
+                if (mz_zip_reader_locate_file(&z, "wiz_ubifs.img", NULL, 0) >= 0) dev = "wiz";
+                mz_zip_reader_end(&z);
+            }
+        }
+        if (!dev) continue;
+        snprintf(dest, sizeof dest, "%s/fw/%s/lib", fwdir, dev);
+        if (stat(dest, &st) == 0) continue;              /* installed already */
+        if (src == f && strcmp(info.device, dev)) {      /* the Wiz zip: its UBI image */
+            mz_zip_archive z; memset(&z, 0, sizeof z);
+            snprintf(img, sizeof img, "%s/.wiz_ubifs.img", fwdir);
+            int ok = mz_zip_reader_init_file(&z, f, 0) &&
+                     mz_zip_reader_extract_file_to_file(&z, "wiz_ubifs.img", img, 0);
+            mz_zip_reader_end(&z);
+            if (!ok) { core_log(RETRO_LOG_WARN, "magiceyes: cannot read wiz_ubifs.img from %s\n", f); continue; }
+            src = img;
+        }
+        core_log(RETRO_LOG_INFO, "magiceyes: installing the %s firmware from %s\n", dev, f);
+        if (me_firmware_install(src, dev) == 0) core_log(RETRO_LOG_INFO, "magiceyes: %s firmware ready\n", dev);
+        else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+        if (src != f) remove(src);
+    }
+    closedir(d);
+}
+
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!game || !game->path || !*game->path || engine_thread_valid) return false;
     enum retro_pixel_format pf = RETRO_PIXEL_FORMAT_RGB565;
@@ -350,6 +398,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     join_path(p, sizeof p, saveroot, "config");   me_paths_set_runtime(ME_PATH_SETTINGS, p);
     join_path(p, sizeof p, sysroot, "firmware"); me_paths_set_runtime(ME_PATH_FIRMWARE, p);
     join_path(p, sizeof p, saveroot, "cache");   me_paths_set_runtime(ME_PATH_CACHE, p);
+    stage_device_firmware(sysroot);
     me_save_set_base(saveroot);
     int state_n = snprintf(state_path, sizeof state_path, "%s/.libretro-state-%ld.mst",
                            p, (long)getpid());
