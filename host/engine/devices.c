@@ -381,6 +381,7 @@ void present_active(void) {
                 if (uc_mem_read(g_uc, g_fb_guest + o, &w, 4) == UC_ERR_OK && w) nz++;
             fprintf(stderr, "FBDIAG fb=%08x fb2=%08x flip=%d/%08x oadr=%d nz=%u score=%u\n", g_fb_guest,
                     g_fb_guest2, g_flip_active, g_flip_guest, g_oadr_driven, nz, (unsigned)buf_score(g_fb_guest));
+            if (g_arch == ME_ARCH_MIPS && getenv("ME_MIPS_PCRING")) mips_ring_dump();
         }
     }
     if (g_flip_active) {              /* double-buffered: show the flipped-to front buffer only */

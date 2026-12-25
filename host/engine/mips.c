@@ -359,6 +359,11 @@ static __thread uint32_t g_ring[32]; static __thread unsigned g_ringi;
 static void mips_block_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *ud) {
     (void)uc; (void)size; (void)ud; g_ring[g_ringi++ & 31] = (uint32_t)addr;
 }
+void mips_ring_dump(void) {
+    fprintf(stderr, "  last blocks:");
+    for (unsigned i = 0; i < 32; i++) fprintf(stderr, " %08x", g_ring[(g_ringi + i) & 31]);
+    fprintf(stderr, "\n");
+}
 void mips_hooks(uc_engine *u) {
     static int on = -1;
     if (on < 0) on = getenv("ME_MIPS_PCRING") ? atoi(getenv("ME_MIPS_PCRING")) : 0;
