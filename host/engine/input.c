@@ -356,3 +356,44 @@ int input_state_load(struct scur *c) {
     }
     return c->failed ? -1 : 0;
 }
+
+/* ---- Dingux: the console keyboard. The Dingoo A320's buttons are keys of a tty keyboard
+   that SDL's fbcon driver reads in K_MEDIUMRAW mode: one byte per change, the keycode for a
+   press and keycode|0x80 for a release. ---- */
+static uint32_t g_tty_last;
+static uint8_t tty_keycode(int bit) {
+    switch (bit) {
+    case GP2X_UP: return 103;    case GP2X_DOWN: return 108;
+    case GP2X_LEFT: return 105;  case GP2X_RIGHT: return 106;
+    case GP2X_A: return 29;      /* LCTRL */      case GP2X_B: return 56;   /* LALT */
+    case GP2X_X: return 57;      /* SPACE */      case GP2X_Y: return 42;   /* LSHIFT */
+    case GP2X_L: return 15;      /* TAB */        case GP2X_R: return 14;   /* BACKSPACE */
+    case GP2X_START: return 28;  /* ENTER */      case GP2X_SELECT: return 1; /* ESC */
+    default: return 0;
+    }
+}
+/* the button word with the diagonals folded into the four directions */
+static uint32_t tty_buttons(void) {
+    uint32_t b = g_shm ? g_shm->buttons : 0, o = b & ~((1u << GP2X_UPLEFT) | (1u << GP2X_DOWNLEFT) |
+                                                       (1u << GP2X_DOWNRIGHT) | (1u << GP2X_UPRIGHT));
+    if (b & (1u << GP2X_UPLEFT))    o |= 1u << GP2X_UP | 1u << GP2X_LEFT;
+    if (b & (1u << GP2X_UPRIGHT))   o |= 1u << GP2X_UP | 1u << GP2X_RIGHT;
+    if (b & (1u << GP2X_DOWNLEFT))  o |= 1u << GP2X_DOWN | 1u << GP2X_LEFT;
+    if (b & (1u << GP2X_DOWNRIGHT)) o |= 1u << GP2X_DOWN | 1u << GP2X_RIGHT;
+    uint32_t m = 0;
+    for (int i = 0; i < 32; i++) if (tty_keycode(i)) m |= 1u << i;
+    return o & m;
+}
+int tty_kbd_pending(void) { return tty_buttons() != g_tty_last; }
+long tty_kbd_read(uint32_t gbuf, uint32_t n) {
+    uint32_t now = tty_buttons(), ch = now ^ g_tty_last;
+    uint8_t out[32]; uint32_t k = 0;
+    for (int i = 0; i < 32 && k < n && k < sizeof out; i++) {
+        if (!(ch >> i & 1)) continue;
+        out[k++] = (uint8_t)(tty_keycode(i) | ((now >> i & 1) ? 0 : 0x80));
+        g_tty_last ^= 1u << i;
+    }
+    if (!k) return -11;   /* EAGAIN */
+    uc_mem_write(g_uc, gbuf, out, k);
+    return (long)k;
+}
