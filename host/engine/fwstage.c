@@ -8,6 +8,7 @@
 #include "extract/untar.h"
 #include "extract/yaffs.h"
 #include "extract/ubifs.h"
+#include "extract/squashfs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,13 +96,22 @@ static int write_file(const char *path, const unsigned char *data, size_t n) {
 /* ---- collected entries (own their data: yaffs reassembles into transient buffers, tar points
    into the tar image -- copying lets us free the source buffers + treat both uniformly) ------- */
 struct ent { int type; char *path; char *link; unsigned char *data; size_t size; };
-struct collect { struct ent *e; int n, cap; int err; };
+struct collect { struct ent *e; int n, cap; int err;
+                 const char *const *only; };   /* NULL, or path prefixes to keep (others skipped) */
 
 static int collect_cb(void *ud, const char *path, int type, const char *link,
                       const unsigned char *data, size_t size, unsigned mode) {
     (void)mode;
     struct collect *c = ud;
     char np[2048]; if (norm_path(np, sizeof np, path) != 0 || !np[0]) return 0;
+    if (c->only) {
+        int keep = 0;
+        for (int i = 0; c->only[i] && !keep; i++) {
+            size_t n = strlen(c->only[i]);
+            keep = !strncmp(np, c->only[i], n) && (np[n] == 0 || np[n] == '/');
+        }
+        if (!keep) return 0;
+    }
     if (c->n >= c->cap) {
         int nc = c->cap ? c->cap * 2 : 1024;
         struct ent *ne = realloc(c->e, nc * sizeof *ne);
@@ -277,3 +287,66 @@ int fw_stage(const char *file, const char *device, const char *destdir, fw_progr
     free(buf);
     return rc;
 }
+
+/* An OpenPandora .pnd: a squashfs image (the PXML and icon appended after it are ignored) staged
+   into destdir as plain files, symlinks resolved into copies like the firmware trees. */
+int fw_stage_pnd(const char *pnd, const char *destdir) {
+    size_t n = 0; unsigned char *buf = slurp(pnd, &n);
+    if (!buf) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    int rc = -1;
+    if (squashfs_detect(buf, n)) {
+        mkdirs(destdir);
+        if (squashfs_mem(buf, n, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
+    }
+    collect_free(&c);
+    free(buf);
+    return rc;
+}
+
+/* 1 if `file` is OpenPandora firmware: GPH-style zip holding the bare UBIFS rootfs.img (the
+   SuperZaxxon releases), or that rootfs.img itself. */
+static int is_ubifs_sb(const unsigned char *b) {
+    return b[0] == 0x31 && b[1] == 0x18 && b[2] == 0x10 && b[3] == 0x06 && b[20] == 6;
+}
+int fw_is_pandora(const char *file) {
+    unsigned char h[24] = {0};
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (got == sizeof h && is_ubifs_sb(h)) return 1;
+    if (got < 4 || memcmp(h, "PK\3\4", 4)) return 0;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    int yes = 0;
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        yes = mz_zip_reader_locate_file(&z, "rootfs.img", NULL, 0) >= 0 &&
+              mz_zip_reader_locate_file(&z, "bootf.tgz", NULL, 0) >= 0;
+        mz_zip_reader_end(&z);
+    }
+    return yes;
+}
+
+/* Stage the libraries of OpenPandora firmware into destdir (lib/ and usr/lib/ only: games link
+   their SDL_mixer, SDL_image, libts... from there; the engine serves them after rootfs-eabi,
+   whose glibc and SDL shim keep winning). */
+int fw_stage_pandora(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    size_t n = 0; unsigned char *buf = NULL;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        buf = mz_zip_reader_extract_file_to_heap(&z, "rootfs.img", &n, 0);
+        mz_zip_reader_end(&z);
+    } else buf = slurp(file, &n);
+    if (!buf) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    int rc = -1;
+    mkdirs(destdir);
+    if (n > 24 && is_ubifs_sb(buf) && ubifs_mem(buf, n, collect_cb, &c) == 0)
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    collect_free(&c);
+    mz_free(buf);   /* miniz heap or slurp's malloc: both plain free() */
+    return rc;
+}
+

@@ -23,4 +23,11 @@ int fw_detect(const char *file, fw_info *out);
    detected guess. Returns 0 on success, negative on error (a message is sent via cb). */
 int fw_stage(const char *file, const char *device, const char *destdir, fw_progress cb, void *ud);
 
+/* OpenPandora: stage a .pnd (squashfs) into destdir as plain files; 0 on success. */
+int fw_stage_pnd(const char *pnd, const char *destdir);
+/* 1 if file is OpenPandora firmware (a SuperZaxxon zip, or its bare-UBIFS rootfs.img). */
+int fw_is_pandora(const char *file);
+/* Stage the firmware's lib/ and usr/lib/ into destdir; 0 on success. */
+int fw_stage_pandora(const char *file, const char *destdir);
+
 #endif

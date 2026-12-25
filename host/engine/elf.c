@@ -155,7 +155,8 @@ uint32_t load_elf(const char *path) {
     int dev = -1;
     const char *envdev = getenv("MAGICEYES_DEVICE");
     if (envdev) {
-        if (eq_ci(envdev, "caanoo")) dev = 2;
+        if (eq_ci(envdev, "pandora")) dev = 3;
+        else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200")) dev = 0;
     }
@@ -186,7 +187,7 @@ uint32_t load_elf(const char *path) {
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,
-                         dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
+                         dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
     /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X

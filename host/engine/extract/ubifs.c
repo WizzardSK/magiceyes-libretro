@@ -13,6 +13,7 @@
 #include "ubifs.h"
 #include "miniz.h"
 #include "minilzo.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,9 +45,25 @@ static int hm_get(struct hmap *h, uint64_t k) {            /* -1 if absent */
     uint64_t i = (k * 0x9E3779B97F4A7C15ull) & (h->cap - 1);
     for (;;) { if (!h->key[i]) return -1; if (h->key[i] == k) return h->val[i]; i = (i+1) & (h->cap-1); }
 }
+static void hm_put(struct hmap *h, uint64_t k, int v);
+/* Grow at half load. The table had a fixed size, which the Wiz image never filled; a 300 MB
+   image (OpenPandora's rootfs) has more data nodes than that, and a full open-addressing table
+   made hm_put/hm_get loop forever. */
+static void hm_grow(struct hmap *h) {
+    struct hmap o = *h;
+    h->cap = o.cap * 2; h->n = 0;
+    h->key = calloc(h->cap, sizeof(uint64_t)); h->val = malloc(h->cap * sizeof(int));
+    for (int i = 0; i < o.cap; i++) if (o.key[i]) hm_put(h, o.key[i], o.val[i]);
+    hm_free(&o);
+}
 static void hm_put(struct hmap *h, uint64_t k, int v) {
+    if ((h->n + 1) * 2 > h->cap) hm_grow(h);
     uint64_t i = (k * 0x9E3779B97F4A7C15ull) & (h->cap - 1);
-    for (;;) { if (!h->key[i] || h->key[i] == k) { h->key[i] = k; h->val[i] = v; return; } i = (i+1) & (h->cap-1); }
+    for (;;) {
+        if (!h->key[i]) { h->key[i] = k; h->val[i] = v; h->n++; return; }
+        if (h->key[i] == k) { h->val[i] = v; return; }
+        i = (i+1) & (h->cap-1);
+    }
 }
 
 struct ino_t  { uint64_t sqnum, size; uint32_t mode, dlen; const unsigned char *inl; };
@@ -150,7 +167,25 @@ static const char *path_of(struct ubifs *u, uint32_t ino, int depth) {
     return u->path[slot];
 }
 
+struct leb_rec { uint32_t lnum; const unsigned char *p; };
+static int ubifs_scan_lebs(const void *lebs, int nleb, size_t stride, size_t leb_size, tar_cb cb, void *ud);
+
 int ubifs_mem(const unsigned char *buf, size_t len, tar_cb cb, void *ud) {
+    /* A bare UBIFS image (the OpenPandora firmware's rootfs.img, made by mkfs.ubifs for a
+       NAND without UBI on top in the zip) starts with the superblock node: one volume whose
+       LEBs simply follow each other, leb_size taken from the superblock. */
+    if (len >= 4096 && le32(buf) == UBIFS_MAGIC && buf[20] == 6 /* superblock node */) {
+        size_t lebsz = le32(buf + 36);
+        if (lebsz < 4096 || lebsz > (8u << 20)) return -1;
+        struct ubi_raw { uint32_t lnum; const unsigned char *p; } *l = NULL;
+        size_t n = len / lebsz;
+        l = malloc(n * sizeof *l);
+        if (!l) return -1;
+        for (size_t i = 0; i < n; i++) { l[i].lnum = (uint32_t)i; l[i].p = buf + i * lebsz; }
+        int rc = ubifs_scan_lebs((const void *)l, (int)n, sizeof *l, lebsz, cb, ud);
+        free(l);
+        return rc;
+    }
     if (len < 4096 || memcmp(buf, "UBI#", 4) != 0) return -1;
     /* detect PEB size: smallest power-of-two-ish block where the next block also starts with UBI# */
     size_t peb = 0;
@@ -182,15 +217,24 @@ int ubifs_mem(const unsigned char *buf, size_t len, tar_cb cb, void *ud) {
     }
     int best = -1; for (int i = 0; i < nvol; i++) if (best < 0 || vols[i].n > vols[best].n) best = i;
     if (best < 0) { free(vols); return -1; }
+    int rc = ubifs_scan_lebs((const void *)vols[best].l, vols[best].n, sizeof *vols[best].l, leb_size, cb, ud);
+    for (int i = 0; i < nvol; i++) free(vols[i].l);
+    free(vols);
+    return rc;
+}
 
+/* Scan the LEBs (an array of {uint32 lnum; const unsigned char *p} records, `stride` bytes apart)
+   for nodes and emit the tree. */
+static int ubifs_scan_lebs(const void *lebs, int nleb, size_t stride, size_t leb_size, tar_cb cb, void *ud) {
     struct ubifs u; memset(&u, 0, sizeof u);
     hm_init(&u.ino_h, 4096); hm_init(&u.dent_by_inum, 4096); hm_init(&u.dedup, 4096);
     hm_init(&u.data_h, 1 << 16); hm_init(&u.path_for, 4096);
     lzo_init();
 
     /* scan each LEB of the chosen volume for nodes */
-    for (int i = 0; i < vols[best].n; i++) {
-        const unsigned char *leb = vols[best].l[i].p;
+    for (int i = 0; i < nleb; i++) {
+        const unsigned char *leb;
+        memcpy(&leb, (const unsigned char *)lebs + (size_t)i * stride + offsetof(struct leb_rec, p), sizeof leb);
         size_t off = 0;
         while (off + 24 <= leb_size) {
             if (le32(leb + off) != UBIFS_MAGIC) { off += 8; continue; }
@@ -248,7 +292,5 @@ int ubifs_mem(const unsigned char *buf, size_t len, tar_cb cb, void *ud) {
     for (int i = 0; i < u.npath; i++) free(u.path[i]); free(u.path);
     free(u.ino); free(u.dent); free(u.data);
     hm_free(&u.ino_h); hm_free(&u.dent_by_inum); hm_free(&u.dedup); hm_free(&u.data_h); hm_free(&u.path_for);
-    for (int i = 0; i < nvol; i++) free(vols[i].l);
-    free(vols);
     return rc;
 }

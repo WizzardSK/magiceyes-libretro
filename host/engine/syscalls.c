@@ -274,7 +274,17 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
-    if (stat(hp, &s) != 0) return 0;
+    if (stat(hp, &s) != 0) {
+        /* OpenPandora: the libraries rootfs-eabi lacks (SDL_mixer, SDL_image, libts-1.0...) come
+           from the installed firmware's lib dirs. Only as a fallback, so rootfs-eabi's glibc and
+           our SDL shim always win over the firmware's own. */
+        char wr[PATH_MAX];
+        if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9)) ||
+            !me_writable_root(wr, sizeof wr))
+            return 0;
+        snprintf(hp, sizeof hp, "%s/fw/pandora%s", wr, guest);
+        if (stat(hp, &s) != 0) return 0;
+    }
     snprintf(out, cap, "%s", hp);
     return 1;
 }
@@ -330,6 +340,17 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     const char *rest = NULL;
     if (!strncmp(guest, "/mnt/sd", 7) && (guest[7] == 0 || guest[7] == '/')) rest = guest + 7;
     else if (!strncmp(guest, "/mnt/nand", 9) && (guest[9] == 0 || guest[9] == '/')) rest = guest + 9;
+    else if (g_device == 3) {
+        /* OpenPandora: a running .pnd is mounted at /mnt/utmp/<appid> (its files, union-mounted
+           over its appdata dir /pandora/appdata/<appid>); launch scripts and games use both. */
+        const char *pfx[] = { "/mnt/utmp/", "/pandora/appdata/" };
+        for (int i = 0; i < 2 && !rest; i++) {
+            size_t n = strlen(pfx[i]);
+            if (strncmp(guest, pfx[i], n) || !guest[n]) continue;
+            rest = strchr(guest + n, '/');
+            if (!rest) rest = guest + strlen(guest);
+        }
+    }
     if (!rest) return guest;
     snprintf(buf, cap, "%s%s", g_game_root, rest);
     return buf;

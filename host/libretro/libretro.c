@@ -272,7 +272,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "magiceyes";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip";
+    info->valid_extensions = "gpe|zip|pnd";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -346,6 +346,15 @@ static void stage_device_firmware(const char *sysroot) {
         if (e->d_name[0] == '.') continue;
         join_path(f, sizeof f, fwdir, e->d_name);
         if (stat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
+            snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/pandora", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the OpenPandora firmware libraries from %s\n", f);
+            if (fw_stage_pandora(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: pandora firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            continue;
+        }
         if (fw_detect(f, &info) && info.ok) {
             if (!strcmp(info.device, "wiz") || !strcmp(info.device, "caanoo")) dev = info.device;
         } else {
@@ -374,6 +383,126 @@ static void stage_device_firmware(const char *sysroot) {
     }
     closedir(d);
 }
+
+/* ---- OpenPandora .pnd ----
+   A .pnd is a squashfs image with its PXML.xml (and icon) appended. It is unpacked once into
+   <save>/magiceyes/cache/pnd/<name> (re-unpacked when the .pnd changes; files the game wrote
+   there stay, as its appdata did on the device), and a launcher script naming the PXML <exec>
+   command is written beside it for the engine's launcher-script follower. */
+static int pnd_device_set = 0;
+
+/* value of attribute `name` inside the first <tag ...> element of xml, or "" */
+static void xml_attr(const char *xml, const char *tag, const char *name, char *out, size_t cap) {
+    out[0] = 0;
+    char open[64]; snprintf(open, sizeof open, "<%s", tag);
+    const char *t = xml;
+    while ((t = strstr(t, open)) != NULL) {
+        char c = t[strlen(open)];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' || c == '>') break;
+        t++;
+    }
+    if (!t) return;
+    const char *end = strchr(t, '>');
+    if (!end) return;
+    size_t nl = strlen(name);
+    for (const char *a = t; a + nl + 2 < end; a++) {
+        if (strncmp(a, name, nl) || (a[-1] != ' ' && a[-1] != '\t' && a[-1] != '\n' && a[-1] != '\r')) continue;
+        const char *v = a + nl;
+        while (*v == ' ') v++;
+        if (*v != '=') continue;
+        v++;
+        while (*v == ' ') v++;
+        char q = *v;
+        if (q != '"' && q != '\'') continue;
+        const char *ve = strchr(v + 1, q);
+        if (!ve || ve > end) return;
+        size_t n = (size_t)(ve - v - 1); if (n >= cap) n = cap - 1;
+        memcpy(out, v + 1, n); out[n] = 0;
+        return;
+    }
+}
+
+/* the PXML block appended to the .pnd (searched in the file's last 64 KiB) -> malloc'd string */
+static char *pnd_pxml(const char *pnd) {
+    FILE *f = fopen(pnd, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f), from = len > 65536 ? len - 65536 : 0;
+    fseek(f, from, SEEK_SET);
+    size_t n = (size_t)(len - from);
+    char *b = malloc(n + 1);
+    if (!b || fread(b, 1, n, f) != n) { free(b); fclose(f); return NULL; }
+    fclose(f);
+    for (size_t i = 0; i < n; i++) if (!b[i]) b[i] = ' ';   /* binary icon bytes around it */
+    b[n] = 0;
+    char *x = NULL;
+    for (char *p = b; (p = strstr(p, "<PXML")) != NULL; p++) x = p;   /* the last one */
+    if (!x) { free(b); return NULL; }
+    char *e = strstr(x, "</PXML>");
+    if (e) e[7] = 0;
+    char *r = strdup(x);
+    free(b);
+    return r;
+}
+
+/* unpack pnd (if needed) and write its launcher; out = the launcher's path */
+static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_t cap) {
+    char *xml = pnd_pxml(pnd);
+    if (!xml) { core_log(RETRO_LOG_ERROR, "magiceyes: no PXML in %s\n", pnd); return 0; }
+    char cmd[512], startdir[256];
+    xml_attr(xml, "exec", "command", cmd, sizeof cmd);
+    xml_attr(xml, "exec", "startdir", startdir, sizeof startdir);
+    free(xml);
+    if (!cmd[0]) { core_log(RETRO_LOG_ERROR, "magiceyes: the PXML of %s names no <exec command>\n", pnd); return 0; }
+
+    const char *base = strrchr(pnd, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(pnd, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : pnd;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/pnd/%s", cache_root, name);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-pnd", dir);
+    struct stat st;
+    if (stat(pnd, &st) != 0) return 0;
+    snprintf(want, sizeof want, "%lld %lld", (long long)st.st_size, (long long)st.st_mtime);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", pnd);
+        me_mkdirs(dir);
+        if (fw_stage_pnd(pnd, dir) != 0) {
+            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a gzip/LZO squashfs .pnd?)\n", pnd);
+            return 0;
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fputs("#!/bin/sh\n", f);
+    if (startdir[0] && startdir[0] != '/') fprintf(f, "cd %s\n", startdir);
+    fprintf(f, "./%s\n", cmd);
+    fclose(f);
+    return 1;
+}
+
+static int has_ext(const char *p, const char *ext) {
+    size_t n = strlen(p), e = strlen(ext);
+#ifdef _WIN32
+    return n > e && p[n - e - 1] == '.' && !_stricmp(p + n - e, ext);
+#else
+    return n > e && p[n - e - 1] == '.' && !strcasecmp(p + n - e, ext);
+#endif
+}
+#ifdef _WIN32
+static void me_setenv(const char *k, const char *v) { _putenv_s(k, v); }
+static void me_unsetenv(const char *k) { _putenv_s(k, ""); }
+#else
+static void me_setenv(const char *k, const char *v) { setenv(k, v, 1); }
+static void me_unsetenv(const char *k) { unsetenv(k); }
+#endif
 
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!game || !game->path || !*game->path || engine_thread_valid) return false;
@@ -409,6 +538,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     join_path(engine_argv0, sizeof engine_argv0, sysroot, "magiceyes_libretro");
     snprintf(content_path, sizeof content_path, "%s", game->path);
+    if (pnd_device_set) { me_unsetenv("MAGICEYES_DEVICE"); pnd_device_set = 0; }
+    if (has_ext(game->path, "pnd")) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!pnd_prepare(game->path, cache, content_path, sizeof content_path)) return false;
+        me_setenv("MAGICEYES_DEVICE", "pandora");
+        pnd_device_set = 1;
+    }
 
     static const struct retro_input_descriptor desc[] = {
         {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "A"},
