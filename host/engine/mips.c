@@ -406,7 +406,10 @@ void mips_intr(uc_engine *uc, uint32_t intno) {
             for (int i = 0; i < 32; i++) fprintf(stderr, " %08x", rr(UC_MIPS_REG_0 + i));
             fprintf(stderr, "\n");
         }
-        if (intno == 16 || intno == 2) return;   /* break / tracepoint-style traps: carry on */
+        /* Linux would deliver SIGSEGV/SIGILL/SIGBUS here; no title handles those, so end the
+           guest. Resuming re-ran the faulting instruction forever (a 3.5 GB log). */
+        g_exit = 1;
+        uc_emu_stop(uc);
         return;
     }
     uint32_t mnr = rr(UC_MIPS_REG_V0) - 4000u;
