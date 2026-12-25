@@ -18,7 +18,8 @@ NUMPROC=${NUMPROC:-$(nproc)}
 [ "$NUMPROC" -ge 1 ] 2>/dev/null || NUMPROC=1
 fork=$top/build-unicorn
 
-if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
+# the buildbot's Android image has its tools (NDK, CMake, Ninja, Python)
+if [ "$platform" != android ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   pkgs="build-essential ca-certificates cmake git ninja-build pkg-config python3"
   [ "$platform" = win ] && pkgs="$pkgs gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix"

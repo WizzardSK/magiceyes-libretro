@@ -1,6 +1,6 @@
 # DESCRIPTION: GitLab CI/CD for libRetro (NOT FOR GitLab-proper)
 #
-# Linux x64, Linux aarch64 and Windows x64.
+# Linux x64, Linux aarch64, Windows x64 and Android arm64-v8a / x86_64.
 #
 # The engine runs GP2X/Wiz/Caanoo programs on Unicorn 2.0.1 with the patches in
 # host/engine/fork-patches applied (patches.list, in order); Unicorn is built with CMake and
@@ -9,9 +9,10 @@
 # jobs run in Ubuntu 24.04 with them; the templates give the jobs their stage, runner tags and
 # artifacts, the script replaces their make step.
 #
-# No Android, Apple or console jobs yet: the engine is written for desktop Linux and Windows
-# hosts (host threads per guest thread, a large fixed address space, host files for the
-# guest's root file system).
+# The Android jobs use the buildbot's Android image as it is (NDK, CMake, Ninja and Python
+# are in it) and the same script. No 32-bit Android, Apple or console jobs yet: the engine
+# wants 64-bit hosts with host threads per guest thread, a large fixed address space and
+# host files for the guest's root file system.
 
 ##############################################################################
 ################################# BOILERPLATE ################################
@@ -34,6 +35,10 @@ include:
   # Linux 64-bit (ARM)
   - project: 'libretro-infrastructure/ci-templates'
     file: '/linux-aarch64.yml'
+
+  # Android
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/android-make.yml'
 
 stages:
   - build-prepare
@@ -80,3 +85,19 @@ libretro-build-linux-aarch64:
     - .core-defs-ubuntu
   script:
     - bash .ci/libretro-build.sh unix
+
+# Android ARMv8
+android-arm64-v8a:
+  extends:
+    - .libretro-android-make-arm64-v8a
+    - .core-defs
+  script:
+    - ANDROID_NDK_HOME="$NDK_ROOT" bash .ci/libretro-build.sh android arm64-v8a
+
+# Android x86_64
+android-x86_64:
+  extends:
+    - .libretro-android-make-x86_64
+    - .core-defs
+  script:
+    - ANDROID_NDK_HOME="$NDK_ROOT" bash .ci/libretro-build.sh android x86_64

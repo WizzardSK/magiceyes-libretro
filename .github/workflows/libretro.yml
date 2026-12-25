@@ -38,7 +38,7 @@ jobs:
           name: magiceyes-${{ matrix.name }}
           path: magiceyes_libretro_${{ matrix.name }}.*
 
-  # Android, with the runner's NDK (the buildbot's android template has its own)
+  # Android, with the runner's NDK; also the preflight of the buildbot's android jobs
   android:
     strategy:
       fail-fast: false
@@ -50,7 +50,9 @@ jobs:
       - name: Build
         run: |
           sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ninja-build
-          ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME bash .ci/libretro-build.sh android ${{ matrix.abi }}
+          # as the buildbot job runs it: its image sets only NDK_ROOT
+          env -u ANDROID_NDK -u ANDROID_NDK_ROOT -u ANDROID_NDK_HOME -u ANDROID_NDK_LATEST_HOME \
+            NDK_ROOT="$ANDROID_NDK_LATEST_HOME" sh -c 'ANDROID_NDK_HOME="$NDK_ROOT" bash .ci/libretro-build.sh android ${{ matrix.abi }}'
           cp magiceyes_libretro_android.so magiceyes_libretro_android-${{ matrix.abi }}.so
       - uses: actions/upload-artifact@v4
         with:
