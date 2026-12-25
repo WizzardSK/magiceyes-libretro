@@ -61,7 +61,6 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
             /* An instruction-count yield is not the end of the guest. A pause request is
                noticed at the park point at the top of the loop; otherwise resume at this PC. */
             uc_reg_read(uc, g_reg_pc, &pc);
-            if (g_arch == ME_ARCH_MIPS) pc = mips_resume_pc(uc, pc);
             continue;
         }
         if (!pause_stop && (!g_dbg_armed || !dbg_stop_pending())) {
@@ -69,7 +68,6 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
         }
         /* Stopped by a breakpoint/watchpoint/pause: re-enter where we left off after parking. */
         uc_reg_read(uc, g_reg_pc, &pc);
-        if (g_arch == ME_ARCH_MIPS && pause_stop) pc = mips_resume_pc(uc, pc);
     }
     return e;
 }

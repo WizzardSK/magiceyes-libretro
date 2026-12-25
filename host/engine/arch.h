@@ -24,7 +24,6 @@ uc_err me_uc_open(uc_engine **u);              /* uc_open for the current arch *
 /* ---- mips.c ---- */
 void mips_intr(uc_engine *uc, uint32_t intno);              /* the MIPS syscall entry */
 void mips_hooks(uc_engine *u);
-uint32_t mips_resume_pc(uc_engine *uc, uint32_t pc);   /* back into a split branch+delay slot */
 void mips_ring_dump(void);                                  /* print the ME_MIPS_PCRING ring */                               /* diagnostics hooks (ME_MIPS_PCRING) */
 void mips_set_sysret(long r);                                /* v0 / a3 from a Linux return value */
 void mips_clone_regs(uc_engine *parent, uc_engine *child, uint32_t sp);
