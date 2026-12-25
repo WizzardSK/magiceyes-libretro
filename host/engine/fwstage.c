@@ -20,6 +20,7 @@
 #define strncasecmp _strnicmp
 #else
 #include <strings.h>
+#include <unistd.h>
 #define ME_MKDIR(p) mkdir(p, 0755)
 #endif
 #ifndef PATH_MAX
@@ -97,7 +98,8 @@ static int write_file(const char *path, const unsigned char *data, size_t n) {
    into the tar image -- copying lets us free the source buffers + treat both uniformly) ------- */
 struct ent { int type; char *path; char *link; unsigned char *data; size_t size; };
 struct collect { struct ent *e; int n, cap; int err;
-                 const char *const *only; };   /* NULL, or path prefixes to keep (others skipped) */
+                 const char *const *only;   /* NULL, or dirs to keep: their own files only, no subdirs */
+                 int symlinks; };           /* POSIX: keep relative symlinks as symlinks, not copies */
 
 static int collect_cb(void *ud, const char *path, int type, const char *link,
                       const unsigned char *data, size_t size, unsigned mode) {
@@ -108,7 +110,7 @@ static int collect_cb(void *ud, const char *path, int type, const char *link,
         int keep = 0;
         for (int i = 0; c->only[i] && !keep; i++) {
             size_t n = strlen(c->only[i]);
-            keep = !strncmp(np, c->only[i], n) && (np[n] == 0 || np[n] == '/');
+            keep = !strncmp(np, c->only[i], n) && np[n] == '/' && !strchr(np + n + 1, '/');
         }
         if (!keep) return 0;
     }
@@ -222,9 +224,16 @@ static int stage_collect(struct collect *c, const char *destdir, fw_progress cb,
     for (int i = 0; i < c->n; i++) {
         struct ent *e = &c->e[i];
         if (e->type != TAR_SYMLINK && e->type != TAR_HARDLINK) continue;
+        snprintf(path, sizeof path, "%s/%s", destdir, e->path);
+#ifndef _WIN32
+        if (c->symlinks && e->type == TAR_SYMLINK && e->link[0] && e->link[0] != '/' &&
+            !strchr(e->link, '/')) {   /* a sibling: same dir on the host too */
+            remove(path);
+            if (symlink(e->link, path) == 0) { links++; continue; }
+        }
+#endif
         const struct ent *t = resolve_link(c, i, 0);
         if (!t) continue;   /* dangling link (e.g. into /dev or /proc) -- skip */
-        snprintf(path, sizeof path, "%s/%s", destdir, e->path);
         if (write_file(path, t->data, t->size) == 0) links++;
     }
     char msg[128]; snprintf(msg, sizeof msg, "staged %d files + %d links", files, links);
@@ -327,7 +336,8 @@ int fw_is_pandora(const char *file) {
     return yes;
 }
 
-/* Stage the libraries of OpenPandora firmware into destdir (lib/ and usr/lib/ only: games link
+/* Stage the libraries of OpenPandora firmware into destdir (the files of lib/ and usr/lib/, not
+   their subdirs, which hold Qt plugins, python and the like: games link
    their SDL_mixer, SDL_image, libts... from there; the engine serves them after rootfs-eabi,
    whose glibc and SDL shim keep winning). */
 int fw_stage_pandora(const char *file, const char *destdir) {
@@ -341,6 +351,7 @@ int fw_stage_pandora(const char *file, const char *destdir) {
     if (!buf) return -1;
     struct collect c; memset(&c, 0, sizeof c);
     c.only = keep;
+    c.symlinks = 1;
     int rc = -1;
     mkdirs(destdir);
     if (n > 24 && is_ubifs_sb(buf) && ubifs_mem(buf, n, collect_cb, &c) == 0)
