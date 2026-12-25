@@ -1,0 +1,60 @@
+name: libretro
+
+on:
+  push:
+    branches: [libretro]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            platform: unix
+            file: magiceyes_libretro.so
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            platform: unix
+            file: magiceyes_libretro.so
+          - name: windows-x86_64
+            os: ubuntu-24.04
+            platform: win
+            file: magiceyes_libretro.dll
+    runs-on: ${{ matrix.os }}
+    # the buildbot job's image
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          bash .ci/libretro-build.sh ${{ matrix.platform }}
+          f=${{ matrix.file }}
+          cp "$f" "${f%%.*}_${{ matrix.name }}.${f##*.}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magiceyes-${{ matrix.name }}
+          path: magiceyes_libretro_${{ matrix.name }}.*
+
+  release:
+    if: github.ref == 'refs/heads/libretro'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: libretro-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp magiceyes_libretro.info dist/
+          gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
+          gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \
+            --prerelease --title "libretro-latest" --notes "Built from ${{ github.sha }}." dist/*
