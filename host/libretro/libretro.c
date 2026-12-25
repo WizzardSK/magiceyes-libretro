@@ -104,6 +104,9 @@ static void update_variables(void) {
     struct retro_variable v = {"magiceyes_timing", NULL};
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         timing_synchronized = strcmp(v.value, "Asynchronous") != 0;
+    /* Dingux (MIPS) titles corrupt their own memory under the frame-stepped model (broken PNG
+       inflates, jumps to 0; never seen asynchronous), so they always run asynchronously. */
+    if (engine_thread_valid && g_arch == ME_ARCH_MIPS) timing_synchronized = 0;
     v.key = "magiceyes_pointer"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         pointer_enabled = strcmp(v.value, "Disabled") != 0;
@@ -628,6 +631,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     monitor_stop = core_paused = fastforward_active = 0;
     run_heartbeat = 0;
+    if (g_arch == ME_ARCH_MIPS && timing_synchronized) {   /* see update_variables */
+        timing_synchronized = 0;
+        dbg_set_quantum(0);
+        core_log(RETRO_LOG_INFO, "magiceyes: MIPS title, asynchronous timing\n");
+    }
     if (timing_synchronized && !pause_guest(1)) {
         engine_request_shutdown();
         pthread_join(engine_thread, NULL);

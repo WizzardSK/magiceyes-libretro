@@ -51,7 +51,7 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
             g_armed = 1;
             if (!cont) return UC_ERR_OK;
         }
-        unsigned quantum = dbg_quantum();
+        unsigned quantum = g_arch == ME_ARCH_MIPS ? 0 : dbg_quantum();   /* MIPS: always asynchronous (libretro.c) */
         e = (int)uc_emu_start(uc, pc, 0, 0, quantum);
         int pause_stop = dbg_consume_pause_stop();
         if (g_exit || g_shutdown) break;
