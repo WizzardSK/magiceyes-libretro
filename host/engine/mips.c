@@ -361,8 +361,9 @@ static void mips_block_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *ud)
 }
 void mips_hooks(uc_engine *u) {
     static int on = -1;
-    if (on < 0) on = getenv("ME_MIPS_PCRING") ? 1 : 0;
-    if (on) { uc_hook h; uc_hook_add(u, &h, UC_HOOK_BLOCK, mips_block_cb, NULL, 1, 0); }
+    if (on < 0) on = getenv("ME_MIPS_PCRING") ? atoi(getenv("ME_MIPS_PCRING")) : 0;
+    /* 1: block starts, 2: every instruction */
+    if (on) { uc_hook h; uc_hook_add(u, &h, on == 2 ? UC_HOOK_CODE : UC_HOOK_BLOCK, (void *)mips_block_cb, NULL, 1, 0); }
 }
 
 void mips_intr(uc_engine *uc, uint32_t intno) {
@@ -376,6 +377,8 @@ void mips_intr(uc_engine *uc, uint32_t intno) {
         if (getenv("ME_MIPS_PCRING")) {
             fprintf(stderr, "  last blocks:");
             for (unsigned i = 0; i < 32; i++) fprintf(stderr, " %08x", g_ring[(g_ringi + i) & 31]);
+            fprintf(stderr, "\n  gprs:");
+            for (int i = 0; i < 32; i++) fprintf(stderr, " %08x", rr(UC_MIPS_REG_0 + i));
             fprintf(stderr, "\n");
         }
         if (intno == 16 || intno == 2) return;   /* break / tracepoint-style traps: carry on */
