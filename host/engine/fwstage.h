@@ -30,4 +30,7 @@ int fw_is_pandora(const char *file);
 /* Stage the firmware's lib/ and usr/lib/ into destdir; 0 on success. */
 int fw_stage_pandora(const char *file, const char *destdir);
 
+/* Dingux: the setup-pack zip (or a bare romfs) -> its whole root filesystem in destdir */
+int fw_is_dingux(const char *file);
+int fw_stage_dingux(const char *file, const char *destdir);
 #endif

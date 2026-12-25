@@ -9,6 +9,7 @@
 #include "extract/yaffs.h"
 #include "extract/ubifs.h"
 #include "extract/squashfs.h"
+#include "extract/romfs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -361,3 +362,55 @@ int fw_stage_pandora(const char *file, const char *destdir) {
     return rc;
 }
 
+
+/* Dingux (Dingoo A320): the "Dingux Filesystem and GMENU2X setup pack" zip, whose rootfs is a
+   romfs image (uClibc 0.9.30, SDL 1.2 and its satellites, busybox). Also a bare romfs image. */
+static int zip_find_rootfs(mz_zip_archive *z) {
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(z); i++) {
+        char nm[512];
+        mz_zip_reader_get_filename(z, i, nm, sizeof nm);
+        const char *b = strrchr(nm, '/'); b = b ? b + 1 : nm;
+        if (!strcmp(b, "rootfs")) return (int)i;
+    }
+    return -1;
+}
+int fw_is_dingux(const char *file) {
+    unsigned char h[32] = {0};
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (got == sizeof h && romfs_detect(h, got)) return 1;
+    if (got < 4 || memcmp(h, "PK\3\4", 4)) return 0;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    int yes = 0;
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        int i = zip_find_rootfs(&z);
+        if (i >= 0) {   /* a file named rootfs that is a romfs */
+            unsigned char hb[8]; mz_zip_reader_extract_iter_state *it = mz_zip_reader_extract_iter_new(&z, (mz_uint)i, 0);
+            if (it) { yes = mz_zip_reader_extract_iter_read(it, hb, 8) == 8 && !memcmp(hb, "-rom1fs-", 8);
+                      mz_zip_reader_extract_iter_free(it); }
+        }
+        mz_zip_reader_end(&z);
+    }
+    return yes;
+}
+int fw_stage_dingux(const char *file, const char *destdir) {
+    size_t n = 0; unsigned char *buf = NULL;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        int i = zip_find_rootfs(&z);
+        if (i >= 0) buf = mz_zip_reader_extract_to_heap(&z, (mz_uint)i, &n, 0);
+        mz_zip_reader_end(&z);
+    } else buf = slurp(file, &n);
+    if (!buf) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.symlinks = 1;
+    int rc = -1;
+    mkdirs(destdir);
+    if (romfs_mem(buf, n, collect_cb, &c) == 0)
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    collect_free(&c);
+    mz_free(buf);
+    return rc;
+}

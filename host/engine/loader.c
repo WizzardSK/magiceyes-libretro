@@ -7,6 +7,7 @@
  * engine can't run them to self-extract; finalize() decompresses the appended UCL payload
  * offline (gpecomp.c) to the scratch dir and runs that static binary instead. */
 #include "engine.h"
+#include "arch.h"
 #include "gpecomp.h"
 #include "extract/miniz.h"
 #include <dirent.h>
@@ -102,7 +103,7 @@ static int file_is_runnable_elf(const char *path) {
     Elf32_Ehdr eh; int ok = 0;
     if (fread(&eh, 1, sizeof eh, f) == sizeof eh &&
         !memcmp(eh.e_ident, ELFMAG, SELFMAG) && eh.e_ident[EI_CLASS] == ELFCLASS32 &&
-        eh.e_machine == EM_ARM && (eh.e_type == ET_EXEC || eh.e_type == ET_DYN))
+        me_elf_machine_ok(eh.e_machine) && (eh.e_type == ET_EXEC || eh.e_type == ET_DYN))
         ok = 1;
     fclose(f);
     return ok;
@@ -655,7 +656,7 @@ int classify_elf(const char *path) {
     if (memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_ident[EI_CLASS] != ELFCLASS32) {
         fclose(f); fprintf(stderr, "magiceyes: '%s' is not a 32-bit ELF\n", path); return -1;
     }
-    if (eh.e_machine != EM_ARM) {
+    if (!me_elf_machine_ok(eh.e_machine)) {
         fclose(f); fprintf(stderr, "magiceyes: '%s' is not an ARM binary\n", path); return -1;
     }
     if (eh.e_type == ET_DYN) { fclose(f); return 1; }   /* PIE / shared object: dynamic */

@@ -10,6 +10,7 @@
  * from the device rootfs; libSDL is shadowed by our fake-SDL shim). This mirrors qemu-user's
  * loader; the difference is we redirect the lib opens at the rootfs (see syscalls.c). */
 #include "engine.h"
+#include "arch.h"
 #include <dirent.h>   /* bundled-libpng probe in setup_stack (works on Linux + MinGW-w64) */
 
 /* program-header info for the auxv (AT_PHDR/PHENT/PHNUM) — glibc's static-TLS setup
@@ -66,7 +67,7 @@ static uint8_t *slurp(const char *path, long *out_sz) {
 static int is_arm_elf(uint8_t *buf, long sz) {
     Elf32_Ehdr *eh = (Elf32_Ehdr *)buf;
     return (size_t)sz >= sizeof *eh && !memcmp(eh->e_ident, ELFMAG, SELFMAG) &&
-           eh->e_ident[EI_CLASS] == ELFCLASS32 && eh->e_machine == EM_ARM;
+           eh->e_ident[EI_CLASS] == ELFCLASS32 && me_elf_machine_ok(eh->e_machine);
 }
 
 /* Load ld-linux.so.2 (the PT_INTERP) from the device rootfs at INTERP_BASE; returns its
@@ -80,7 +81,7 @@ static uint32_t load_interp(const char *guest_interp) {
     }
     long sz; uint8_t *buf = slurp(host, &sz);
     if (!buf) return 0;
-    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: interp '%s' not ARM ELF\n", host); free(buf); return 0; }
+    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: interp '%s' not an ARM/MIPS ELF\n", host); free(buf); return 0; }
     Elf32_Ehdr *eh = (Elf32_Ehdr *)buf;
     map_loads(buf, eh, INTERP_BASE);
     uint32_t entry = INTERP_BASE + eh->e_entry;
@@ -118,7 +119,7 @@ static int buf_has(const uint8_t *buf, long sz, const char *s) {
 uint32_t load_elf(const char *path) {
     long sz; uint8_t *buf = slurp(path, &sz);
     if (!buf) return 0;
-    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: '%s' is not a 32-bit ARM ELF\n", path); free(buf); return 0; }
+    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: '%s' is not a 32-bit ARM or MIPS ELF\n", path); free(buf); return 0; }
     Elf32_Ehdr *eh = (Elf32_Ehdr *)buf;
     if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) {
         fprintf(stderr, "magiceyes: '%s' is not an executable ELF (e_type=%u)\n", path, eh->e_type); free(buf); return 0; }
@@ -152,8 +153,8 @@ uint32_t load_elf(const char *path) {
             with no Pollux soname (e.g. Liar: Redemption -- plain SDL, but needs Caanoo input).
             The rare so.3 Wiz title (Patissier) lands here too; override with MAGICEYES_DEVICE=wiz.
          6. otherwise (ld.so.2, no marker) -> GP2X (the unavoidable GP2X<->Wiz ambiguity). */
-    int dev = -1;
-    const char *envdev = getenv("MAGICEYES_DEVICE");
+    int dev = g_arch == ME_ARCH_MIPS ? 4 : -1;   /* MIPS = Dingux (Dingoo A320) */
+    const char *envdev = dev < 0 ? getenv("MAGICEYES_DEVICE") : NULL;
     if (envdev) {
         if (eq_ci(envdev, "pandora")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;

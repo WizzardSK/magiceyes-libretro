@@ -6,6 +6,7 @@
  * ldrex/strex, so the one atomic primitive is the kuser cmpxchg, done host-atomically
  * (see the 0xfff0 case in syscalls.c). This replaces the old cooperative scheduler. */
 #include "engine.h"
+#include "arch.h"
 
 pthread_mutex_t g_biglock = PTHREAD_MUTEX_INITIALIZER;   /* syscall + device layer lock */
 __thread int g_holds_biglock = 0;    /* this thread holds g_biglock (for the crash guard) */
@@ -23,11 +24,6 @@ static pthread_cond_t  g_sigc;
 
 /* process-wide signal disposition (shared across threads) */
 struct sigact g_sigact[65];
-const int g_sregs[17] = {
-    UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
-    UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
-    UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
-    UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR };
 
 /* ---- temporary: watch writes to up to 4 guest addresses (ME_WATCH=0xA,0xB,..) ---- */
 static uint32_t g_watch[4]; static int g_nwatch = 0;
@@ -117,8 +113,10 @@ void uc_hook_std(uc_engine *u) {
         uint32_t pcs[] = {0x40027e24u, 0x40028624u, 0x40028930u, 0x4002a1f4u};
         uc_hook_add(u, &h, UC_HOOK_CODE, mutex_cb, NULL, pcs[a], pcs[a]);
     }
-    uc_hook_add(u, &h, UC_HOOK_INSN_INVALID, fpa_invalid_cb, NULL, 1, 0);  /* FPA float emulation */
-    oabi_libm_register(u);                                                 /* OABI libm f0-return shim (bx lr + hook) */
+    if (g_arch == ME_ARCH_ARM) {
+        uc_hook_add(u, &h, UC_HOOK_INSN_INVALID, fpa_invalid_cb, NULL, 1, 0);  /* FPA float emulation */
+        oabi_libm_register(u);                                                 /* OABI libm f0-return shim (bx lr + hook) */
+    }
     if (!g_pchook) { const char *e = getenv("ME_PCHOOK"); if (e) g_pchook = strtoul(e, NULL, 0); }
     if (g_pchook) uc_hook_add(u, &h, UC_HOOK_CODE, pchook_cb, NULL, g_pchook, g_pchook);
     if (!g_looppc_on) { const char *e = getenv("ME_LOOPPC"); if (e) { g_looppc_on = 1; g_looppc_from = strtoul(e, NULL, 0); } }
@@ -137,7 +135,7 @@ void uc_hook_std(uc_engine *u) {
 
 uc_engine *uc_new_thread(void) {
     uc_engine *u;
-    if (uc_open(UC_ARCH_ARM, UC_MODE_ARM, &u)) die("uc_open(thread)", UC_ERR_OK);
+    if (me_uc_open(&u)) die("uc_open(thread)", UC_ERR_OK);
     uc_map_all(u);          /* share all guest RAM (same host backing) */
     uc_hook_std(u);
     return u;
@@ -148,7 +146,7 @@ void *thread_entry(void *arg) {
     struct thread *t = arg;
     g_self = t;
     g_uc = t->uc;
-    uc_mem_write(g_uc, 0xffff0ff0u, &t->tls, 4);   /* this thread's kuser TLS slot */
+    if (g_arch == ME_ARCH_ARM) uc_mem_write(g_uc, 0xffff0ff0u, &t->tls, 4);   /* this thread's kuser TLS slot */
     struct me_fault flt = {0};
     guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */
     if (flt.faulted) {       /* a worker host fault: flag the crash + tear the whole game down */
@@ -276,11 +274,14 @@ void deliver_signals(void) {
     if (g_siglog) fprintf(stderr, "SIG t%d deliver sig=%d handler=%08x%s\n",
         t->tid, sig, h, (h == 0 || h == 1) ? " -> DROP (SIG_DFL/IGN)" : "");
     if (h == 0 || h == 1) return;               /* SIG_DFL / SIG_IGN: drop */
-    for (int i = 0; i < 17; i++) t->sigsave[i] = gread(g_sregs[i]);
+    for (int i = 0; i < g_nsregs; i++) t->sigsave[i] = gread(g_sregs[i]);
     t->has_sigsave = 1;
-    gwrite(UC_ARM_REG_R0, (uint32_t)sig);
-    gwrite(UC_ARM_REG_LR, SIG_TRAMP);
-    gwrite(UC_ARM_REG_PC, h);
+    if (g_arch == ME_ARCH_MIPS) mips_enter_handler(h, sig);
+    else {
+        gwrite(UC_ARM_REG_R0, (uint32_t)sig);
+        gwrite(UC_ARM_REG_LR, SIG_TRAMP);
+        gwrite(UC_ARM_REG_PC, h);
+    }
     if (g_trace) fprintf(stderr, "  [signal %d -> handler %08x in tid %d]\n", sig, h, t->tid);
 }
 

@@ -3,6 +3,7 @@
  * NOT know what a palette or an fd table is -- each module serialises its own state.
  */
 #include "engine.h"
+#include "arch.h"
 #include <stdarg.h>
 
 #ifndef ME_VERSION
@@ -364,6 +365,7 @@ int me_state_save(const char *path, char *err, size_t ecap) {
     if (err && ecap) err[0] = 0;
     if (!path || !*path) { serr(err, ecap, "no savestate path"); return -1; }
     if (!g_cur_game[0] || !g_th[0].uc) { serr(err, ecap, "no game is running"); return -1; }
+    if (g_arch != ME_ARCH_ARM) { serr(err, ecap, "savestates are not supported for MIPS (Dingux) titles yet"); return -1; }
     if (g_holds_biglock) { serr(err, ecap, "save requested from inside the engine"); return -1; }
     if (g_reloading) { serr(err, ecap, "a reload is in progress"); return -1; }
     /* The inline fork child (ME_GP2X_FORKCHILD) is transient and drags a whole parallel snapshot
@@ -696,7 +698,7 @@ uint32_t engine_restore_state_apply(const char *path) {
     /* The main uc. Its kuser page is a registry region carrying the live TLS word, so it is
        mapped BY POINTER (uc_map_all_shared) rather than given a fresh private copy. */
     uc_engine *u = NULL;
-    if (uc_open(UC_ARCH_ARM, UC_MODE_ARM, &u) != UC_ERR_OK) {
+    if (me_uc_open(&u) != UC_ERR_OK) {
         for (int i = 0; i < ncpu; i++) free(cpus[i].ctx);
         return 0;
     }

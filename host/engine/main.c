@@ -3,6 +3,7 @@
  * run on their own host threads (threads.c); a helper thread presents the framebuffer.
  * g_uc/g_self/g_th/g_biglock live in threads.c. */
 #include "engine.h"
+#include "arch.h"
 #include <stdarg.h>
 #ifdef _WIN32
 #include <direct.h>
@@ -169,6 +170,7 @@ void gwrite(uint32_t reg, uint32_t v) { uc_reg_write(g_uc, reg, &v); }
 /* SVC handler: serialise the syscall/device layer under the big-engine lock. */
 void intr_cb(uc_engine *uc, uint32_t intno, void *user) {
     (void)user;
+    if (g_arch == ME_ARCH_MIPS) { mips_intr(uc, intno); return; }
     if (intno != 2) { fprintf(stderr, "me_unicorn: intr %u (not SWI)\n", intno); return; }
     uint32_t pc = gread(UC_ARM_REG_PC), insn = 0;
     uc_mem_read(uc, pc - 4, &insn, 4);
@@ -450,11 +452,12 @@ static void map_kuser_page(void) {
    Called once at startup and again by engine_reset_and_load on every reload. */
 static uint32_t engine_load_game(const char *path) {
     uc_engine *u;
-    uc_err e = uc_open(UC_ARCH_ARM, UC_MODE_ARM, &u);
+    me_arch_from_elf(path);
+    uc_err e = me_uc_open(&u);
     if (e) die("uc_open", e);
     g_uc = u;
     snprintf(g_cur_game, sizeof g_cur_game, "%s", path);   /* the game the crash guard names */
-    map_kuser_page();
+    if (g_arch == ME_ARCH_MIPS) mips_map_tramp(); else map_kuser_page();
     shm_reset_for_new_game();
     uint32_t entry = load_elf(path);
     me_log("[fw] engine_load_game '%s' -> entry=%08x device=%d firmware_mode=%d\n",
@@ -467,7 +470,7 @@ static uint32_t engine_load_game(const char *path) {
     char *av[1 + 8]; int ac = 0; av[ac++] = (char *)path;   /* + launcher-script args (BermudaSyndrome) */
     for (int i = 0; i < g_launch_nargs && ac < 1 + 8; i++) av[ac++] = g_launch_args[i];
     uint32_t sp = setup_stack(ac, av);
-    gwrite(UC_ARM_REG_SP, sp);
+    gwrite(g_reg_sp, sp);
     memset(&g_th[0], 0, sizeof g_th[0]);
     g_th[0].uc = u; g_th[0].th = 0; g_th[0].tid = g_next_tid++; g_th[0].ppid = 1;
     g_th[0].state = TH_RUN; g_self = &g_th[0]; g_nth = 1;

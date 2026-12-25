@@ -346,6 +346,15 @@ static void stage_device_firmware(const char *sysroot) {
         if (e->d_name[0] == '.') continue;
         join_path(f, sizeof f, fwdir, e->d_name);
         if (stat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (fw_is_dingux(f)) {                           /* Dingux: the whole romfs root filesystem */
+            snprintf(dest, sizeof dest, "%s/fw/dingux/lib/ld-uClibc.so.0", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/dingux", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the Dingux root filesystem from %s\n", f);
+            if (fw_stage_dingux(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: dingux rootfs ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            continue;
+        }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
             snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib", fwdir);
             if (stat(dest, &st) == 0) continue;

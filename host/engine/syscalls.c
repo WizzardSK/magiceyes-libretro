@@ -1,6 +1,7 @@
 /* magiceyes Unicorn engine — Linux-ARM (EABI/OABI) syscall shim. */
 
 #include "engine.h"
+#include "arch.h"
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>        /* _commit (fsync) */
@@ -129,8 +130,8 @@ static void rootfs_build_cands(void) {
     const char *env3 = getenv("ME_GP2X_ROOTFS_EABI");
     if (env  && g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s", env);
     if (env3 && g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s", env3);
-    static const char *names[] = { "rootfs", "rootfs-win", "rootfs-eabi" };
-    if (g_exe_dir[0]) for (size_t n = 0; n < 3; n++) {
+    static const char *names[] = { "rootfs", "rootfs-win", "rootfs-eabi", "rootfs-dingux" };
+    if (g_exe_dir[0]) for (size_t n = 0; n < 4; n++) {
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/%s", g_exe_dir, names[n]);
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/assets/%s", g_exe_dir, names[n]);
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/../assets/%s", g_exe_dir, names[n]);
@@ -145,8 +146,8 @@ static void rootfs_build_cands(void) {
        Caanoo titles (it only supplies fonts, via the data overlay in me_rootfs_resolve). */
     char wr[PATH_MAX];
     if (me_writable_root(wr, sizeof wr)) {
-        const char *dev[] = { "wiz", "f100", "f200" };
-        for (int d = 0; d < 3; d++)
+        const char *dev[] = { "wiz", "f100", "f200", "dingux" };   /* dingux: /lib/ld-uClibc.so.0, MIPS only */
+        for (int d = 0; d < 4; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -665,6 +666,7 @@ static int sd_fake_node(const char *p, struct stat *s) {
 }
 
 void fill_oabi_stat(uint32_t gbuf, struct stat *hs) {
+    if (mips_fill_stat(gbuf, hs, 0)) return;
     uint8_t b[88];
     size_t n = pack_oabi_stat(b, hs);
     uc_mem_write(g_uc, gbuf, b, n);
@@ -674,6 +676,7 @@ void fill_oabi_stat(uint32_t gbuf, struct stat *hs) {
    a live guest: the 96-vs-104 size difference and the 32-bit-safe inode are documented there,
    along with the crashes each one fixes. */
 void fill_stat64(uint32_t gbuf, struct stat *hs) {
+    if (mips_fill_stat(gbuf, hs, 1)) return;
     uint8_t b[PACK_STAT64_MAX];
     size_t n = pack_stat64(b, hs, g_eabi);
     if (getenv("ME_STATLOG"))
@@ -1669,7 +1672,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 119:  /* sigreturn */
     case 173: { /* rt_sigreturn: restore the pre-handler register state */
         struct thread *t = g_self;
-        if (t->has_sigsave) { for (int i = 0; i < 17; i++) gwrite(g_sregs[i], t->sigsave[i]);
+        if (t->has_sigsave) { for (int i = 0; i < g_nsregs; i++) gwrite(g_sregs[i], t->sigsave[i]);
                               t->has_sigsave = 0; }
         if (t->susp_active) { t->sig_blocked = t->susp_oldmask; t->susp_active = 0; }
         g_setpc = 1;   /* PC/regs restored; don't let intr_cb clobber R0 */
@@ -1841,15 +1844,18 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         c->ctid = (a0 & ME_CLONE_CHILD_CLEARTID) ? a4 : 0;
         c->sig_blocked = g_self->sig_blocked;
         c->sp = a1;
-        c->entry_pc = gread(UC_ARM_REG_PC);     /* child resumes after the svc, like the parent */
+        c->entry_pc = gread(g_reg_pc);          /* child resumes after the svc, like the parent */
         c->uc = uc_new_thread();
-        for (int i = 0; i < 15; i++) {          /* seed child regs = parent's (R0..R12,SP,LR) */
-            uint32_t v; uc_reg_read(g_uc, g_sregs[i], &v); uc_reg_write(c->uc, g_sregs[i], &v);
+        if (g_arch == ME_ARCH_MIPS) mips_clone_regs(g_uc, c->uc, c->sp);
+        else {
+            for (int i = 0; i < 15; i++) {      /* seed child regs = parent's (R0..R12,SP,LR) */
+                uint32_t v; uc_reg_read(g_uc, g_sregs[i], &v); uc_reg_write(c->uc, g_sregs[i], &v);
+            }
+            uint32_t cpsr; uc_reg_read(g_uc, UC_ARM_REG_CPSR, &cpsr);
+            uc_reg_write(c->uc, UC_ARM_REG_CPSR, &cpsr);
+            uc_reg_write(c->uc, UC_ARM_REG_SP, &c->sp);
+            uint32_t zero = 0; uc_reg_write(c->uc, UC_ARM_REG_R0, &zero);   /* child fork()==0 */
         }
-        uint32_t cpsr; uc_reg_read(g_uc, UC_ARM_REG_CPSR, &cpsr);
-        uc_reg_write(c->uc, UC_ARM_REG_CPSR, &cpsr);
-        uc_reg_write(c->uc, UC_ARM_REG_SP, &c->sp);
-        uint32_t zero = 0; uc_reg_write(c->uc, UC_ARM_REG_R0, &zero);   /* child fork()==0 */
         if ((a0 & ME_CLONE_PARENT_SETTID) && a2) { uint32_t t = c->tid; uc_mem_write(g_uc, a2, &t, 4); }
         if ((a0 & ME_CLONE_CHILD_SETTID) && a4) { uint32_t t = c->tid; uc_mem_write(g_uc, a4, &t, 4); }
         if (g_trace) fprintf(stderr, "  [clone] tid=%d stack=%08x flags=%08x (nth=%d)\n",
@@ -1878,7 +1884,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
            loader + all workers parked in __pthread_wait_for_restart_signal forever. */
         for (;;) {
             if (!(t->sig_pending & ~t->sig_blocked) && !g_exit) sigsuspend_wait();
-            gwrite(UC_ARM_REG_R0, (uint32_t)-4 /*EINTR*/);
+            if (g_arch == ME_ARCH_MIPS) mips_set_sysret(-4 /*EINTR*/);
+            else gwrite(UC_ARM_REG_R0, (uint32_t)-4 /*EINTR*/);
             deliver_signals();
             if (t->has_sigsave && !entered_in_handler) break;  /* handler frame pushed;
                                                                   sigreturn restores the mask */

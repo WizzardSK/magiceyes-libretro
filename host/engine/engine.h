@@ -287,7 +287,7 @@ struct thread {
     uint32_t entry_pc, sp, tls, ctid;
     uint64_t sig_pending, sig_blocked, susp_oldmask;
     int susp_active, has_sigsave;
-    uint32_t sigsave[17];   /* r0..r15 + cpsr, restored by (rt_)sigreturn */
+    uint32_t sigsave[40];   /* g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
     int enoent_streak;      /* consecutive failed opens -> back off (music worker) */
     uint32_t last_pc;       /* diagnostics */
     /* Syscall-in-flight record, filled on every SVC entry (intr_cb) and cleared on return. Two
@@ -318,7 +318,7 @@ extern __thread struct thread *g_self;   /* the calling host thread's guest-thre
 extern struct thread g_th[MAXTH];
 extern int g_nth, g_next_tid;
 extern struct sigact g_sigact[65];
-extern const int g_sregs[17];
+#include "arch.h"   /* g_sregs, g_nsregs */
 extern int g_threaddump;
 void uc_hook_std(uc_engine *u);
 uc_engine *uc_new_thread(void);
