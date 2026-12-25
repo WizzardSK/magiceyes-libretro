@@ -206,10 +206,18 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
     char line[512];
     while (fgets(line, sizeof line, f)) {
         char *save = NULL;
-        int was_cd = 0;
+        int was_cd = 0, was_assign = 0;
+        char assign_var[64] = "";
         for (char *tok = strtok_r(line, ME_SCRIPT_SEP, &save); tok;
              tok = strtok_r(NULL, ME_SCRIPT_SEP, &save)) {
             if (*tok == '#') break;                    /* comment: rest of line is dead */
+            /* the quoted value of an assignment (HOME="/mnt/utmp/blockrage": the quote splits it
+               off as its own token) is never the command: OpenPandora scripts export HOME and
+               XDG dirs that end in the game's name, which matched the binary by basename */
+            if (was_assign) {   /* rejoin VAR= with its quoted value for LD_LIBRARY_PATH="./lib" */
+                char joined[600]; snprintf(joined, sizeof joined, "%s%s", assign_var, tok);
+                was_assign = 0; note_libdir_assign(joined, cwd, elf); continue;
+            }
             if (was_cd) {                              /* the dir operand of a `cd` */
                 was_cd = 0;
                 if (*tok != '/' && !strchr(tok, '$')) {  /* relative only; device paths stay */
@@ -222,6 +230,11 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             }
             if (!strcmp(tok, "cd")) { was_cd = 1; continue; }
             note_libdir_assign(tok, cwd, elf);
+            if (strchr(tok, '=')) {                    /* VAR=value: an assignment, not a command */
+                if (tok[strlen(tok) - 1] == '=') { was_assign = 1; snprintf(assign_var, sizeof assign_var, "%s", tok); }
+                continue;
+            }
+            if (!strcmp(tok, "export")) continue;
             if (strchr(tok, '$')) continue;   /* unexpandable shell variable ($prg, $HOSTNAME) */
             const char *name = tok;
             while (*name == '.' || *name == '/' || *name == '\\') name++;   /* strip ./ ../ */
