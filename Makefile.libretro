@@ -26,6 +26,7 @@ else ifeq ($(platform),osx)
     CC := cc
   endif
   TARGET ?= magiceyes_libretro.dylib
+  CORE_INCLUDES += -Ihost/osx/compat
   UNICORN_LIB := $(ME_UNICORN_FORK)/build/libunicorn.a
   CORE_FLAGS += -fPIC $(ARCHFLAGS)
   SHARED_FLAGS := -dynamiclib $(ARCHFLAGS)
