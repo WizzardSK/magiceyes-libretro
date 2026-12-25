@@ -59,6 +59,27 @@ jobs:
           name: magiceyes-android-${{ matrix.abi }}
           path: magiceyes_libretro_android-${{ matrix.abi }}.so
 
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x86_64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          bash .ci/libretro-build.sh osx ${{ matrix.arch }}
+          cp magiceyes_libretro.dylib magiceyes_libretro_macos-${{ matrix.arch }}.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magiceyes-macos-${{ matrix.arch }}
+          path: magiceyes_libretro_macos-${{ matrix.arch }}.dylib
+
   # A freeware static GP2X title through the repository's tiny libretro host, on both Linux
   # architectures: frame hashes in the log, every 300th frame as an artifact.
   smoke:

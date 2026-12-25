@@ -4,6 +4,7 @@
 #
 #   .ci/libretro-build.sh unix   Linux, native (x86_64 or aarch64)
 #   .ci/libretro-build.sh win    Windows x64, cross-compiled with MinGW-w64
+#   .ci/libretro-build.sh osx [ARCH]   macOS (arm64 or x86_64, default: the host's)
 #   .ci/libretro-build.sh android [ABI]   Android (arm64-v8a, the default, or x86_64), with
 #                                the NDK in ANDROID_NDK_HOME (or NDK_ROOT)
 #
@@ -14,7 +15,7 @@ set -euo pipefail
 platform=${1:-unix}
 abi=${2:-arm64-v8a}
 top=$PWD
-NUMPROC=${NUMPROC:-$(nproc)}
+NUMPROC=${NUMPROC:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 [ "$NUMPROC" -ge 1 ] 2>/dev/null || NUMPROC=1
 fork=$top/build-unicorn
 
@@ -56,6 +57,20 @@ if [ "$platform" = android ]; then
   ls -la magiceyes_libretro_android.so
   "$bin/llvm-readelf" -d magiceyes_libretro_android.so | grep NEEDED
   "$bin/llvm-nm" -D --defined-only magiceyes_libretro_android.so | grep -q ' retro_run$'
+elif [ "$platform" = osx ]; then
+  arch=${2:-$(uname -m)}
+  gen=Ninja; command -v ninja >/dev/null || gen="Unix Makefiles"
+  cmake -S "$fork" -B "$fork/build" -G "$gen" \
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF
+  cmake --build "$fork/build" -j "$NUMPROC"
+  MACOSX_DEPLOYMENT_TARGET=10.15 make -f Makefile.libretro platform=osx ARCHFLAGS="-arch $arch" ME_UNICORN_FORK="$fork"
+  strip -x magiceyes_libretro.dylib
+  ls -la magiceyes_libretro.dylib
+  lipo -info magiceyes_libretro.dylib
+  otool -L magiceyes_libretro.dylib
+  nm -gU magiceyes_libretro.dylib | grep -q ' _retro_run$'
 elif [ "$platform" = win ]; then
   cmake -S "$fork" -B "$fork/build-win" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Windows \
