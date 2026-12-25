@@ -252,6 +252,8 @@ uint32_t setup_stack(int argc, char **argv) {
     envs[nenv++] = "LOGNAME=root";
     envs[nenv++] = "LANG=C";
     envs[nenv++] = "TMPDIR=/tmp";
+    /* Dingux: SDL's fbcon takes the one LCD mode as its mode list instead of probing modes */
+    if (g_device == 4) envs[nenv++] = "SDL_FB_BROKEN_MODES=1";
     if (g_is_dynamic) {
         /* Lib search order. Many titles SHIP libs beside the .gpe (wizpong/uqm ship
            libmikmod.so.2, jump_n_blob ships lib/libSDL_gfx.so.13, supertux/openjazz a whole
