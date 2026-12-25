@@ -434,11 +434,18 @@ Uint32 SDL_MapRGB(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b) {
 Uint32 SDL_MapRGBA(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b, Uint8 a) {
     (void)a; return rgb_to_raw(f, r, g, b);
 }
-void SDL_GetRGB(Uint32 px, SDL_PixelFormat *f, Uint8 *r, Uint8 *g, Uint8 *b) {
-    raw_to_rgb(f, px, r, g, b);
+/* ME_STOCK_SDL: built against stock SDL 1.2.15 headers (the OpenPandora shim), which declare
+   the pixel format const; the GPH SDK headers do not. Same ABI either way. */
+#ifdef ME_STOCK_SDL
+#define ME_FMT_CONST const SDL_PixelFormat * const
+#else
+#define ME_FMT_CONST SDL_PixelFormat *
+#endif
+void SDL_GetRGB(Uint32 px, ME_FMT_CONST f, Uint8 *r, Uint8 *g, Uint8 *b) {
+    raw_to_rgb((SDL_PixelFormat *)f, px, r, g, b);
 }
-void SDL_GetRGBA(Uint32 px, SDL_PixelFormat *f, Uint8 *r, Uint8 *g, Uint8 *b, Uint8 *a) {
-    raw_to_rgb(f, px, r, g, b); *a = 255;
+void SDL_GetRGBA(Uint32 px, ME_FMT_CONST f, Uint8 *r, Uint8 *g, Uint8 *b, Uint8 *a) {
+    raw_to_rgb((SDL_PixelFormat *)f, px, r, g, b); *a = 255;
 }
 
 int SDL_SetColorKey(SDL_Surface *s, Uint32 flag, Uint32 key) {
@@ -716,6 +723,60 @@ static Sint16 caanoo_axis(int axis) {
     return 0;
 }
 
+/* ---- OpenPandora keyboard ---------------------------------------------------
+   Pandora games read the controls as KEYS, the way the device's keyboard driver reports them:
+   the d-pad as the cursor keys, A/B/X/Y as Home/End/PageDown/PageUp, L/R as RShift/RCtrl,
+   Start/Select as LAlt/LCtrl. MAGICEYES_DEVICE=pandora (the engine sets it for a .pnd). The stick
+   click is Return, which menus everywhere want. Joystick events still go out as well. */
+static int dev_pandora(void) {
+    static int v = -1;
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && !strcmp(d, "pandora")) ? 1 : 0; }
+    return v;
+}
+static Uint8 g_keys[SDLK_LAST];
+static SDLMod g_mod = KMOD_NONE;
+/* which keys are down for a button bitmap (the 8-way d-pad bits folded into four directions) */
+static void pandora_keys(unsigned b, Uint8 *down) {
+    memset(down, 0, SDLK_LAST);
+    #define B(x) ((b >> (x)) & 1u)
+    down[SDLK_UP]    = (Uint8)(B(GP2X_UP) | B(GP2X_UPLEFT) | B(GP2X_UPRIGHT));
+    down[SDLK_DOWN]  = (Uint8)(B(GP2X_DOWN) | B(GP2X_DOWNLEFT) | B(GP2X_DOWNRIGHT));
+    down[SDLK_LEFT]  = (Uint8)(B(GP2X_LEFT) | B(GP2X_UPLEFT) | B(GP2X_DOWNLEFT));
+    down[SDLK_RIGHT] = (Uint8)(B(GP2X_RIGHT) | B(GP2X_UPRIGHT) | B(GP2X_DOWNRIGHT));
+    down[SDLK_HOME]     = (Uint8)B(GP2X_A);
+    down[SDLK_END]      = (Uint8)B(GP2X_B);
+    down[SDLK_PAGEDOWN] = (Uint8)B(GP2X_X);
+    down[SDLK_PAGEUP]   = (Uint8)B(GP2X_Y);
+    down[SDLK_RSHIFT]   = (Uint8)B(GP2X_L);
+    down[SDLK_RCTRL]    = (Uint8)B(GP2X_R);
+    down[SDLK_LALT]     = (Uint8)B(GP2X_START);
+    down[SDLK_LCTRL]    = (Uint8)B(GP2X_SELECT);
+    down[SDLK_RETURN]   = (Uint8)B(GP2X_CLICK);
+    #undef B
+}
+static void pump_pandora_keys(unsigned b) {
+    static const SDLKey order[] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_HOME, SDLK_END,
+        SDLK_PAGEDOWN, SDLK_PAGEUP, SDLK_RSHIFT, SDLK_RCTRL, SDLK_LALT, SDLK_LCTRL, SDLK_RETURN };
+    Uint8 now[SDLK_LAST];
+    pandora_keys(b, now);
+    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) {
+        SDLKey k = order[i];
+        if (now[k] == g_keys[k]) continue;
+        g_keys[k] = now[k];
+        SDLMod m = k == SDLK_RSHIFT ? KMOD_RSHIFT : k == SDLK_RCTRL ? KMOD_RCTRL :
+                   k == SDLK_LALT ? KMOD_LALT : k == SDLK_LCTRL ? KMOD_LCTRL : KMOD_NONE;
+        if (now[k]) g_mod = (SDLMod)(g_mod | m); else g_mod = (SDLMod)(g_mod & ~m);
+        SDL_Event e; memset(&e, 0, sizeof e);
+        e.type = now[k] ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.which = 0;
+        e.key.state = (Uint8)(now[k] ? SDL_PRESSED : SDL_RELEASED);
+        e.key.keysym.sym = k;
+        e.key.keysym.mod = g_mod;
+        e.key.keysym.unicode = k == SDLK_RETURN ? '\r' : 0;
+        push_event(&e);
+    }
+}
+
 static void pump(void) {
     if (!g_shm) return;
     if (g_shm->quit) { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push_event(&e); }
@@ -739,6 +800,7 @@ static void pump(void) {
       }
     }
     unsigned int b = g_shm->buttons, changed = b ^ g_prev_buttons, i;
+    if (dev_pandora()) pump_pandora_keys(b);
     if (joymap_caanoo()) {
         /* analog-stick motion events from the d-pad bits */
         static Sint16 ax = 0, ay = 0;
@@ -816,8 +878,8 @@ int SDL_PeepEvents(SDL_Event *events, int numevents, SDL_eventaction action, Uin
     return n;
 }
 Uint8 SDL_EventState(Uint8 type, int state) { (void)type; (void)state; return 1; }
-Uint8 *SDL_GetKeyState(int *n) { static Uint8 ks[512]; if (n) *n = 512; return ks; }
-SDLMod SDL_GetModState(void) { return KMOD_NONE; }
+Uint8 *SDL_GetKeyState(int *n) { if (n) *n = SDLK_LAST; return g_keys; }
+SDLMod SDL_GetModState(void) { return g_mod; }
 
 /* --------------------------------------------------------------- joystick */
 static int g_dummy_joy;

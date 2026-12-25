@@ -274,6 +274,16 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
+    if (g_device == 3) {
+        /* OpenPandora: our SDL shim built against stock SDL 1.2 headers, with the Pandora keys
+           (rootfs-eabi/pandora, from the core's release), in place of the Wiz/Caanoo one. */
+        const char *b = strrchr(guest, '/') + 1;
+        if ((!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9)) &&
+            !strncmp(b, "libSDL-1.2.so.0", 15)) {
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/pandora/libSDL-1.2.so.0", g_rootfs);
+            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+        }
+    }
     if (stat(hp, &s) != 0) {
         /* OpenPandora: the libraries rootfs-eabi lacks (SDL_mixer, SDL_image, libts-1.0...) come
            from the installed firmware's lib dirs. Only as a fallback, so rootfs-eabi's glibc and

@@ -128,6 +128,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: OpenPandora SDL shim
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi
+          bash .ci/build-pandora-shim.sh "$PWD/pandora-libSDL-1.2.so.0"
       - name: libretro-latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,6 +141,8 @@ jobs:
           # games need, from upstream's release assets, as a zip to unpack into system/magiceyes
           gh release download release-assets -R zdiemer/magiceyes -p release-assets.tar.gz
           mkdir eabi && tar xzf release-assets.tar.gz -C eabi --strip-components=1 assets/rootfs-eabi
+          # OpenPandora games get our stock-SDL shim with the Pandora keys (engine: rootfs-eabi/pandora)
+          mkdir -p eabi/rootfs-eabi/pandora && cp pandora-libSDL-1.2.so.0 eabi/rootfs-eabi/pandora/libSDL-1.2.so.0
           (cd eabi && zip -qr9 ../dist/magiceyes_rootfs-eabi.zip rootfs-eabi)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \

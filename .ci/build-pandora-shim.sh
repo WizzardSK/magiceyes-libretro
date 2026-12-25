@@ -1,0 +1,33 @@
+#!/bin/bash
+# Cross-compile the OpenPandora SDL shim: guest/src/fakesdl.c with -DME_STOCK_SDL against stock
+# SDL 1.2 headers (Debian Wheezy armel libsdl1.2-dev) and a Wheezy glibc sysroot, so its symbol
+# refs stay <= glibc 2.13 like rootfs-eabi's. Same flags as host/win/stage_rootfs_eabi.sh, which
+# builds the Wiz/Caanoo shim with the GPH SDK headers. Output: $1 (default libSDL-1.2.so.0).
+set -eu
+OUT="${1:-libSDL-1.2.so.0}"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+CC="${CC:-arm-linux-gnueabi-gcc}"
+BASE="${DEBIAN_MIRROR:-http://archive.debian.org/debian}"
+MA=arm-linux-gnueabi
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+command -v "$CC" >/dev/null || { echo "need $CC (apt install gcc-arm-linux-gnueabi)"; exit 1; }
+curl -sfL "$BASE/dists/wheezy/main/binary-armel/Packages.gz" -o "$W/P.gz"
+deb_path(){ zcat "$W/P.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
+SYS="$W/sys"; mkdir -p "$SYS"
+for p in libc6 libc6-dev linux-libc-dev libsdl1.2-dev; do
+  curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
+  dpkg-deb -x "$W/$p.deb" "$SYS"
+done
+GCCINC="$($CC -print-file-name=include)"
+$CC -shared -fPIC -O2 -std=gnu99 -D_GNU_SOURCE -DME_STOCK_SDL \
+   -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector -D_FORTIFY_SOURCE=0 \
+   --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" \
+   -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" \
+   -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
+   -Wl,-soname,libSDL-1.2.so.0 -o "$OUT" \
+   "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" -lpthread -lrt
+bad=$(readelf -W --dyn-syms "$OUT" | awk '$7=="UND"{print $8}' \
+      | grep -E '__gettimeofday64|__nanosleep64|__dlopen|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
+[ -z "$bad" ] || { echo "shim has too-new refs: $bad"; exit 1; }
+readelf -d "$OUT" | grep -E "NEEDED|SONAME"
+ls -la "$OUT"
