@@ -353,12 +353,31 @@ static long mips_translate(uint32_t mnr, uint32_t a[6]) {
     return sys_dispatch((uint32_t)anr, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
 
+/* ME_MIPS_PCRING=1: a ring of the last executed block starts, printed with each non-syscall
+   exception (diagnostics for the CPU bring-up) */
+static __thread uint32_t g_ring[32]; static __thread unsigned g_ringi;
+static void mips_block_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *ud) {
+    (void)uc; (void)size; (void)ud; g_ring[g_ringi++ & 31] = (uint32_t)addr;
+}
+void mips_hooks(uc_engine *u) {
+    static int on = -1;
+    if (on < 0) on = getenv("ME_MIPS_PCRING") ? 1 : 0;
+    if (on) { uc_hook h; uc_hook_add(u, &h, UC_HOOK_BLOCK, mips_block_cb, NULL, 1, 0); }
+}
+
 void mips_intr(uc_engine *uc, uint32_t intno) {
     if (g_mips_trace < 0) g_mips_trace = getenv("ME_MIPS_TRACE") ? 1 : 0;
     if (!mips_sig_a2m[1]) for (int s = 0; s <= 64; s++) mips_sig_a2m[mips_sig_m2a[s]] = (uint8_t)s;
     uint32_t pc = rr(UC_MIPS_REG_PC);
     if (intno != 17 /* EXCP_SYSCALL */) {
-        fprintf(stderr, "magiceyes: MIPS exception %u at pc=%08x\n", intno, pc);
+        uint32_t insn = 0; uc_mem_read(uc, pc, &insn, 4);
+        fprintf(stderr, "magiceyes: MIPS exception %u at pc=%08x insn=%08x ra=%08x sp=%08x\n", intno, pc, insn,
+                rr(UC_MIPS_REG_RA), rr(UC_MIPS_REG_SP));
+        if (getenv("ME_MIPS_PCRING")) {
+            fprintf(stderr, "  last blocks:");
+            for (unsigned i = 0; i < 32; i++) fprintf(stderr, " %08x", g_ring[(g_ringi + i) & 31]);
+            fprintf(stderr, "\n");
+        }
         if (intno == 16 || intno == 2) return;   /* break / tracepoint-style traps: carry on */
         return;
     }
