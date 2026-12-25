@@ -32,6 +32,7 @@ The core is preliminary and not on the libretro buildbot yet.
 | Savestates | ✅ upstream's fixed 96 MB state; rewind and run-ahead are heavy |
 | Linux x86_64, aarch64 | ✅ aarch64 tested in RetroArch; x86_64 runs the smoke test in CI |
 | Windows x86_64 | ⚠️ built, untested |
+| Android arm64-v8a, x86_64 | ⚠️ built, untested |
 | libretro buildbot | ⚠️ `.gitlab-ci.yml` written, not submitted yet |
 
 ## Installing
@@ -71,9 +72,10 @@ The core is built against magiceyes' patched Unicorn: `.ci/libretro-build.sh` cl
 ```
 bash .ci/libretro-build.sh unix    # magiceyes_libretro.so (x86_64 or aarch64, native)
 bash .ci/libretro-build.sh win     # magiceyes_libretro.dll (cross-compiled with MinGW-w64)
+bash .ci/libretro-build.sh android arm64-v8a   # magiceyes_libretro_android.so (the NDK in ANDROID_NDK_HOME; or x86_64)
 ```
 
-The workflow in `.github/workflows/libretro.yml` builds the three cores, runs Mad Bomber in the smoke host on both Linux architectures and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
+The workflow in `.github/workflows/libretro.yml` builds the Linux, Windows and Android cores, runs Mad Bomber in the smoke host on both Linux architectures and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
 
 ## License
 
