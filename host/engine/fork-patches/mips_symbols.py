@@ -10,7 +10,7 @@ Usage: python3 mips_symbols.py /path/to/me-unicorn-fork   (idempotent)
 """
 import os, sys
 
-ADDED = ["gp2x_smc_reset"]
+ADDED = ["gp2x_smc_reset", "mmap_lock", "mmap_unlock", "have_mmap_lock", "mmap_lock_reset"]
 
 def main(fork):
     for arch in ("mips", "mipsel", "mips64", "mips64el"):
