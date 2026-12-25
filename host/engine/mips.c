@@ -257,6 +257,12 @@ void mips_enter_handler(uint32_t handler, int arm_sig) {
     wr(UC_MIPS_REG_A1, 0); wr(UC_MIPS_REG_A2, 0);
     wr(UC_MIPS_REG_T9, handler);   /* PIC code finds its GOT from t9 */
     wr(UC_MIPS_REG_RA, MIPS_TRAMP_PAGE);
+    /* A frame of its own below the interrupted code's stack, as the kernel's sigframe gives it.
+       An o32 callee spills a0-a3 into the 16 bytes ABOVE its sp (its caller's arg area): run
+       on the interrupted sp, the handler overwrote live stack slots of whatever it interrupted
+       (a varargs wrapper's arguments, a leaf's spills) -- random heap/stack corruption, broken
+       PNG inflates and jumps to 0 in uClibc's LinuxThreads titles. sigreturn restores sp. */
+    wr(UC_MIPS_REG_SP, (rr(UC_MIPS_REG_SP) - 1024u) & ~15u);
     wr(UC_MIPS_REG_PC, handler);
 }
 
