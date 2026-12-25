@@ -480,7 +480,10 @@ static void fill_fscreeninfo(uint32_t gbuf, uint32_t smem_start) {
     *(uint32_t *)(b + 24) = 0;                      /* FB_TYPE_PACKED_PIXELS */
     *(uint32_t *)(b + 32) = g_fb8_mode ? 3 : 2;     /* FB_VISUAL_PSEUDOCOLOR : TRUECOLOR */
     *(uint32_t *)(b + 44) = (uint32_t)g_fbv_w * bypp; /* line_length */
-    uc_mem_write(g_uc, gbuf, b, sizeof b);
+    /* struct fb_fix_screeninfo is 68 bytes on a 32-bit guest: writing 80 overwrote the 12
+       bytes after it, which in the Dingux SDL is the fb_var_screeninfo's xres/yres/xres_virtual
+       (every SDL_SetVideoMode then failed with "Video mode smaller than requested"). */
+    uc_mem_write(g_uc, gbuf, b, 68);
 }
 /* FBIOPAN_DISPLAY: select the visible page by yoffset. Reuse the OADR flip-lock path
    so present() shows exactly the panned-to region (one complete frame, frame-synced). */
