@@ -21,6 +21,13 @@ ifeq ($(platform),win)
   SHARED_FLAGS := -shared -Wl,--out-implib,magiceyes_libretro.a
   CORE_LIBS := -static-libgcc -Wl,-Bstatic -lpthread -Wl,-Bdynamic \
                -lm -lws2_32 -lbcrypt -lwinmm
+else ifeq ($(platform),android)
+  # CC: the NDK's clang for the ABI (aarch64-linux-android24-clang, ...)
+  TARGET ?= magiceyes_libretro_android.so
+  UNICORN_LIB := $(ME_UNICORN_FORK)/build-android/libunicorn.a
+  CORE_FLAGS += -fPIC
+  SHARED_FLAGS := -shared -Wl,--no-undefined -Wl,--version-script=host/libretro/libretro.map
+  CORE_LIBS := -lm -llog -static-libstdc++
 else
   ifeq ($(origin CC),default)
     CC := cc
@@ -41,4 +48,4 @@ $(TARGET): $(CORE_SOURCES) host/libretro/audio.h host/libretro/libretro.h \
 		$(CORE_SOURCES) $(UNICORN_LIB) $(CORE_LIBS)
 
 clean:
-	rm -f magiceyes_libretro.so magiceyes_libretro.dll magiceyes_libretro.a
+	rm -f magiceyes_libretro.so magiceyes_libretro_android.so magiceyes_libretro.dll magiceyes_libretro.a

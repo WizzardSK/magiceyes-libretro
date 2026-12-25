@@ -4,12 +4,15 @@
 #
 #   .ci/libretro-build.sh unix   Linux, native (x86_64 or aarch64)
 #   .ci/libretro-build.sh win    Windows x64, cross-compiled with MinGW-w64
+#   .ci/libretro-build.sh android [ABI]   Android (arm64-v8a, the default, or x86_64), with
+#                                the NDK in ANDROID_NDK_HOME (or NDK_ROOT)
 #
 # Unicorn 2.0.1 with host/engine/fork-patches applied (patches.list, in order), built as a
 # static, position-independent library and linked into the core.
 set -euo pipefail
 
 platform=${1:-unix}
+abi=${2:-arm64-v8a}
 top=$PWD
 NUMPROC=${NUMPROC:-$(nproc)}
 [ "$NUMPROC" -ge 1 ] 2>/dev/null || NUMPROC=1
@@ -31,7 +34,28 @@ while read -r script _subject; do
   python3 "$top/host/engine/fork-patches/$script" "$fork"
 done < "$top/host/engine/fork-patches/patches.list"
 
-if [ "$platform" = win ]; then
+if [ "$platform" = android ]; then
+  ndk=${ANDROID_NDK_HOME:-${NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}
+  [ -d "$ndk" ] || { echo "no NDK: set ANDROID_NDK_HOME" >&2; exit 1; }
+  api=24
+  case "$abi" in
+    arm64-v8a) triple=aarch64-linux-android ;;
+    x86_64) triple=x86_64-linux-android ;;
+    *) echo "unsupported ABI $abi" >&2; exit 1 ;;
+  esac
+  bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
+  cmake -S "$fork" -B "$fork/build-android" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-$api \
+    -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+  ninja -C "$fork/build-android" -j "$NUMPROC"
+  make -f Makefile.libretro platform=android CC="$bin/$triple$api-clang" ME_UNICORN_FORK="$fork"
+  "$bin/llvm-strip" --strip-unneeded magiceyes_libretro_android.so
+  ls -la magiceyes_libretro_android.so
+  "$bin/llvm-readelf" -d magiceyes_libretro_android.so | grep NEEDED
+  "$bin/llvm-nm" -D --defined-only magiceyes_libretro_android.so | grep -q ' retro_run$'
+elif [ "$platform" = win ]; then
   cmake -S "$fork" -B "$fork/build-win" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Windows \
     -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \

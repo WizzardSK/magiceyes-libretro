@@ -38,6 +38,25 @@ jobs:
           name: magiceyes-${{ matrix.name }}
           path: magiceyes_libretro_${{ matrix.name }}.*
 
+  # Android, with the runner's NDK (the buildbot's android template has its own)
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          sudo apt-get -qy update && sudo apt-get -qy install --no-install-recommends ninja-build
+          ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME bash .ci/libretro-build.sh android ${{ matrix.abi }}
+          cp magiceyes_libretro_android.so magiceyes_libretro_android-${{ matrix.abi }}.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magiceyes-android-${{ matrix.abi }}
+          path: magiceyes_libretro_android-${{ matrix.abi }}.so
+
   # A freeware static GP2X title through the repository's tiny libretro host, on both Linux
   # architectures: frame hashes in the log, every 300th frame as an artifact.
   smoke:
@@ -76,7 +95,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/libretro'
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
