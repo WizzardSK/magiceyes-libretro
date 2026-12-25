@@ -364,7 +364,27 @@ void mips_ring_dump(void) {
     for (unsigned i = 0; i < 32; i++) fprintf(stderr, " %08x", g_ring[(g_ringi + i) & 31]);
     fprintf(stderr, "\n");
 }
+/* ME_MIPS_BREAK=<hex addr>[,<hex addr>...]: print the GPRs and 16 words at s0 and sp each time
+   one of those addresses runs (diagnostics) */
+static void mips_break_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *ud) {
+    (void)size; (void)ud;
+    fprintf(stderr, "MBRK %08x:", (uint32_t)addr);
+    for (int i = 0; i < 32; i++) { uint32_t v; uc_reg_read(uc, UC_MIPS_REG_0 + i, &v); fprintf(stderr, " %08x", v); }
+    uint32_t r[2]; uc_reg_read(uc, UC_MIPS_REG_16, &r[0]); uc_reg_read(uc, UC_MIPS_REG_29, &r[1]);
+    for (int k = 0; k < 2; k++) {
+        fprintf(stderr, "\n  @%s:", k ? "sp" : "s0");
+        for (int i = 0; i < 64; i++) { uint32_t w = 0; uc_mem_read(uc, r[k] + i * 4, &w, 4); fprintf(stderr, " %08x", w); }
+    }
+    fprintf(stderr, "\n");
+}
 void mips_hooks(uc_engine *u) {
+    const char *bk = getenv("ME_MIPS_BREAK");
+    while (bk && *bk) {
+        char *e; uint32_t a = (uint32_t)strtoul(bk, &e, 16);
+        if (e == bk) break;
+        uc_hook h; uc_hook_add(u, &h, UC_HOOK_CODE, (void *)mips_break_cb, NULL, a, a);
+        bk = *e == ',' ? e + 1 : e;
+    }
     static int on = -1;
     if (on < 0) on = getenv("ME_MIPS_PCRING") ? atoi(getenv("ME_MIPS_PCRING")) : 0;
     /* 1: block starts, 2: every instruction */
