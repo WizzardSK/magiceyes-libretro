@@ -8,6 +8,8 @@
 #include "audio.h"
 #include "engine.h"
 #include "paths.h"
+#include "fwstage.h"
+#include <dirent.h>
 
 #ifndef ME_VERSION
 #define ME_VERSION "0.2.0-dev"
@@ -285,6 +287,46 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
     info->timing.sample_rate = ME_LR_AUDIO_OUTPUT_RATE;
 }
 
+/* Dynamic GP2X titles run on the device's own glibc and libraries: <system>/magiceyes/rootfs.
+   When that has no dynamic linker yet and <system>/magiceyes/firmware holds a GP2X firmware
+   the engine can stage (GPH's F100/F200 full firmware zip, with gp2xfs.tar.gz), stage it there
+   once, so a frontend only has to put the firmware zip in place. */
+static void fw_log(void *ud, const char *msg, int pct) {
+    (void)ud; if (msg) core_log(RETRO_LOG_INFO, "magiceyes: firmware: %s (%d%%)\n", msg, pct);
+}
+static void stage_rootfs_from_firmware(const char *sysroot) {
+    char rootfs[PATH_MAX], probe[PATH_MAX], fwdir[PATH_MAX], part[PATH_MAX];
+    struct stat st;
+    join_path(rootfs, sizeof rootfs, sysroot, "rootfs");
+    join_path(probe, sizeof probe, rootfs, "lib/ld-linux.so.2");
+    if (stat(probe, &st) == 0) return;
+    join_path(fwdir, sizeof fwdir, sysroot, "firmware");
+    DIR *d = opendir(fwdir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char f[PATH_MAX]; fw_info info;
+        if (e->d_name[0] == '.') continue;
+        join_path(f, sizeof f, fwdir, e->d_name);
+        if (stat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (!fw_detect(f, &info) || !info.ok ||
+            (strcmp(info.device, "f100") && strcmp(info.device, "f200"))) continue;
+        core_log(RETRO_LOG_INFO, "magiceyes: staging %s (%s) into %s\n", f, info.detail, rootfs);
+        snprintf(part, sizeof part, "%s.part", rootfs);
+        if (fw_stage(f, "", part, fw_log, NULL) == 0) {
+            join_path(probe, sizeof probe, part, "lib/ld-linux.so.2");
+            if (stat(probe, &st) == 0 && rename(part, rootfs) == 0) {
+                core_log(RETRO_LOG_INFO, "magiceyes: rootfs ready\n");
+                break;
+            }
+            core_log(RETRO_LOG_WARN, "magiceyes: %s gave no lib/ld-linux.so.2 (rootfs not replaced)\n", f);
+        } else {
+            core_log(RETRO_LOG_WARN, "magiceyes: staging %s failed\n", f);
+        }
+    }
+    closedir(d);
+}
+
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!game || !game->path || !*game->path || engine_thread_valid) return false;
     enum retro_pixel_format pf = RETRO_PIXEL_FORMAT_RGB565;
@@ -304,6 +346,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (path_has_leaf(save_dir, "magiceyes")) snprintf(saveroot, sizeof saveroot, "%s", save_dir);
     else join_path(saveroot, sizeof saveroot, save_dir, "magiceyes");
     me_mkdirs(sysroot); me_mkdirs(saveroot);
+    stage_rootfs_from_firmware(sysroot);
     join_path(p, sizeof p, saveroot, "config");   me_paths_set_runtime(ME_PATH_SETTINGS, p);
     join_path(p, sizeof p, sysroot, "firmware"); me_paths_set_runtime(ME_PATH_FIRMWARE, p);
     join_path(p, sizeof p, saveroot, "cache");   me_paths_set_runtime(ME_PATH_CACHE, p);
