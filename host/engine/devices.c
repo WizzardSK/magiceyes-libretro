@@ -509,6 +509,10 @@ long fb_ioctl(int fd, uint32_t cmd, uint32_t arg) {
             fprintf(stderr, "PUT_VSCREENINFO xres=%u yres=%u xv=%u yv=%u xoff=%u yoff=%u bpp=%u\n",
                     v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
         }
+        /* Dingux: the jz4740 LCD has one mode, and its driver writes that mode back into every
+           PUT. SDL's fbcon reads the result to build its mode list; accepting every probe made
+           it pick 1024x768 for a 320x240 request ("Video mode smaller than requested"). */
+        if (arg && g_device == 4) fill_vscreeninfo(arg);
         return 0; }
     /* FBIOPUT/GETCMAP: the fbdev palette. The Wiz firmware libSDL's fbcon driver delivers
        SDL_SetColors here (its MLC writes at init only load an all-black + RGB332 ramp), so
