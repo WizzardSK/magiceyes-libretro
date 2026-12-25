@@ -83,7 +83,27 @@ static void scan_gpe(const char *dir, int depth, struct gpelist *gl) {
         if (stat(full, &st)) continue;
         if (S_ISDIR(st.st_mode)) { scan_gpe(full, depth - 1, gl); continue; }
         const char *ext = strrchr(de->d_name, '.');
-        if (ext && !strcasecmp(ext, ".gpe"))
+        /* .gpe: GPH; .dge: Dingux (Dingoo A320) */
+        if (ext && (!strcasecmp(ext, ".gpe") || !strcasecmp(ext, ".dge")))
+            snprintf(gl->paths[gl->n++], PATH_MAX, "%s", full);
+    }
+    closedir(d);
+}
+static int file_is_runnable_elf(const char *path);
+/* Dingux homebrew often ships a bare binary (no .dge): any runnable ELF without an extension */
+static void scan_bare_elf(const char *dir, int depth, struct gpelist *gl) {
+    if (depth < 0 || gl->n >= 16) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) && gl->n < 16) {
+        if (de->d_name[0] == '.') continue;
+        char full[PATH_MAX];
+        snprintf(full, sizeof full, "%s/%s", dir, de->d_name);
+        struct stat st;
+        if (stat(full, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { scan_bare_elf(full, depth - 1, gl); continue; }
+        if (!strchr(de->d_name, '.') && file_is_runnable_elf(full))
             snprintf(gl->paths[gl->n++], PATH_MAX, "%s", full);
     }
     closedir(d);
@@ -499,6 +519,7 @@ static long score_gpe(const char *path, const char *base) {
                                  "gp2xmenu","install","uninstall","setup","update",0};
     for (int i = 0; deny[i]; i++) if (!strcasecmp(stem, deny[i])) { s -= 1000; break; }
     if (strstr(ns, "pollux")) s -= 200;                  /* Caanoo build; prefer GP2X for default */
+    if (strstr(ns, "eng")) s += 50;                      /* durak_eng.dge over durak_rus.dge */
     struct stat st; if (!stat(path, &st)) s += (long)(st.st_size / 4096);   /* tie-break: bigger */
     return s;
 }
@@ -509,6 +530,7 @@ static long score_gpe(const char *path, const char *base) {
 static const char *resolve_dir(const char *dir, char *out, size_t cap) {
     struct gpelist gl; gl.n = 0;
     scan_gpe(dir, 4, &gl);
+    if (gl.n == 0) scan_bare_elf(dir, 4, &gl);
     if (gl.n == 0) { fprintf(stderr, "magiceyes: no .gpe found under '%s'\n", dir); return NULL; }
     int pick = 0;
     if (gl.n > 1) {
