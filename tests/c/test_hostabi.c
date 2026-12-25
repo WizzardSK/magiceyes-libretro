@@ -235,8 +235,8 @@ static void test_stat64_oabi_layout(void **st) {
     assert_int_equal(rd32(b, 12), 0xABCD);                   /* __st_ino @12 */
     assert_int_equal(rd32(b, 16), (uint32_t)s.st_mode);      /* st_mode @16 */
     assert_int_equal(rd32(b, 20), 2);                        /* st_nlink @20 */
-    assert_int_equal(rd32(b, 24), 1000);                     /* st_uid @24 */
-    assert_int_equal(rd32(b, 28), 100);                      /* st_gid @28 */
+    assert_int_equal(rd32(b, 24), 0);                        /* st_uid @24: root, like getuid() */
+    assert_int_equal(rd32(b, 28), 0);                        /* st_gid @28: root */
     assert_int_equal(rd64(b, 32), 0x99);                     /* st_rdev @32 (8) */
     assert_int_equal(rd64(b, 44), 1048576);                  /* st_size @44, 4-byte aligned */
     assert_int_equal(rd32(b, 52), 4096);                     /* st_blksize @52 */
@@ -278,8 +278,8 @@ static void test_stat64_eabi_layout(void **st) {
     assert_int_equal(rd32(b, 12), 0x4321);                   /* __st_ino @12 */
     assert_int_equal(rd32(b, 16), (uint32_t)s.st_mode);      /* st_mode @16 */
     assert_int_equal(rd32(b, 20), 3);                        /* st_nlink @20 */
-    assert_int_equal(rd32(b, 24), 7);                        /* st_uid @24 */
-    assert_int_equal(rd32(b, 28), 9);                        /* st_gid @28 */
+    assert_int_equal(rd32(b, 24), 0);                        /* st_uid @24: root, like getuid() */
+    assert_int_equal(rd32(b, 28), 0);                        /* st_gid @28: root */
     assert_int_equal(rd64(b, 32), 0x55);                     /* st_rdev @32 */
     assert_int_equal(rd64(b, 48), 2048);                     /* st_size @48, 8-byte aligned */
     assert_int_equal(rd32(b, 56), 4096);                     /* st_blksize @56 */
