@@ -48,8 +48,8 @@ if [ "$platform" = android ]; then
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-$api \
     -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF \
-    -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-  ninja -C "$fork/build-android" -j "$NUMPROC" unicorn   # the library only: its unit tests do not build for arm64 Android
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF   # its unit tests do not build for arm64 Android
+  ninja -C "$fork/build-android" -j "$NUMPROC"
   make -f Makefile.libretro platform=android CC="$bin/$triple$api-clang" ME_UNICORN_FORK="$fork"
   "$bin/llvm-strip" --strip-unneeded magiceyes_libretro_android.so
   ls -la magiceyes_libretro_android.so
