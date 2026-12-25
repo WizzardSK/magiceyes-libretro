@@ -46,10 +46,37 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data) {
         return false;
     }
 }
+/* ME_LIBRETRO_DUMP=<prefix>: every 300th frame as <prefix>-<n>.ppm, and a hash of every 120th
+   on stdout, to see where a title stops without a frontend. */
+static void dump_frame(const unsigned char *p, unsigned w, unsigned h, size_t pitch) {
+    const char *pre = getenv("ME_LIBRETRO_DUMP");
+    if (!pre) return;
+    if (g_frames % 120 == 0) {
+        unsigned long hsh = 5381;
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w * 2; x++) hsh = hsh * 33 + p[(size_t)y * pitch + x];
+        printf("frame %u %ux%u hash %08lx\n", g_frames, w, h, hsh & 0xffffffffUL);
+        fflush(stdout);
+    }
+    if (g_frames % 300) return;
+    char path[512]; snprintf(path, sizeof path, "%s-%05u.ppm", pre, g_frames);
+    FILE *f = fopen(path, "wb"); if (!f) return;
+    fprintf(f, "P6\n%u %u\n255\n", w, h);
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) {
+            unsigned v = p[(size_t)y * pitch + x * 2] | p[(size_t)y * pitch + x * 2 + 1] << 8;
+            unsigned char rgb[3] = { (unsigned char)((v >> 11) << 3), (unsigned char)(((v >> 5) & 63) << 2),
+                                     (unsigned char)((v & 31) << 3) };
+            fwrite(rgb, 1, 3, f);
+        }
+    fclose(f);
+}
+
 static void RETRO_CALLCONV video(const void *data, unsigned w, unsigned h, size_t pitch) {
     g_frames++;
     if (!data) return;
     const unsigned char *p = data;
+    dump_frame(p, w, h, pitch);
     for (unsigned y = 0; y < h; y += 16)
         for (unsigned x = 0; x < w * 2; x += 31)
             if (p[(size_t)y * pitch + x]) { g_nonzero++; return; }

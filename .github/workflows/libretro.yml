@@ -38,6 +38,42 @@ jobs:
           name: magiceyes-${{ matrix.name }}
           path: magiceyes_libretro_${{ matrix.name }}.*
 
+  # A freeware static GP2X title through the repository's tiny libretro host, on both Linux
+  # architectures: frame hashes in the log, every 300th frame as an artifact.
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: magiceyes-${{ matrix.name }}
+      - name: Smoke test (Mad Bomber)
+        run: |
+          apt-get -qy update && apt-get -qy install --no-install-recommends gcc libc6-dev curl ca-certificates unzip
+          cp magiceyes_libretro_${{ matrix.name }}.so magiceyes_libretro.so
+          mkdir -p bin game sys save frames
+          curl -sSfL --retry 5 -o game/madbomber.zip \
+            "https://archive.org/download/openhandhelds032019/openhandhelds.zip/openhandhelds%2Fdl.openhandhelds.org%2Fgp2x%2Fuploads%2FHome%2Fgp2x%20-%20Games%2FGames%20-%20Freeware%2FArcade%2Fmadbomber.zip"
+          unzip -q game/madbomber.zip -d game
+          gpe=$(find game -name madbomber.gpe | head -1)
+          ME_LIBRETRO_RUNS=2400 ME_LIBRETRO_DUMP=frames/madbomber \
+            timeout 600 bash tools/test/libretro_smoke.sh "$gpe" "$PWD/sys" "$PWD/save" || echo "smoke exit $?"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: frames/
+
   release:
     if: github.ref == 'refs/heads/libretro'
     needs: build
