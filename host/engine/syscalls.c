@@ -1180,6 +1180,16 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         int fd = (a4 == 0xffffffffu) ? -1 : (int)a4, t = dev_type(fd);
         if (t == DEV_SHMFB) return shmfb_mmap(a1);
         if (t) return dev_mmap(t, a0, a1, a3, (uint32_t)(a5 * 4096), dev_fbno(fd));
+        /* MAP_GROWSDOWN|MAP_FIXED anonymous (old LinuxThreads, uClibc on Dingux): the thread's
+           stack is the top 16 KB of a 2 MB segment, and the kernel grows the vma down on demand
+           up to the segment's guard page. We cannot grow on fault, so map the free part of the
+           segment below at once; a thread that outgrew 16 KB otherwise wrote past its stack. */
+        if (fd < 0 && (a3 & 0x130) == 0x130 && !(a0 & 0xfff)) {
+            uint32_t lo = (a0 & ~0x1fffffu) + 0x1000u, p = a0;
+            uint8_t b1;
+            while (p > lo && uc_mem_read(g_uc, p - 0x1000u, &b1, 1) != UC_ERR_OK) p -= 0x1000u;
+            if (p < a0 && do_mmap(p, a0 + a1 - p, a3 & ~0x100u, -1, 0) == (long)p) return (long)a0;
+        }
         long r = do_mmap(a0, a1, a3, fd, (uint64_t)a5 * 4096);
         /* ld.so maps a shared object at file offset 0 to establish its load base -- the one moment
            the debugger can learn where a .so landed, since nothing records it afterwards. Index it
