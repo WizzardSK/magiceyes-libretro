@@ -90,8 +90,21 @@ static size_t RETRO_CALLCONV audio_batch(const int16_t *p, size_t n) {
     g_audio_frames += used; return used;
 }
 static void RETRO_CALLCONV input_poll(void) {}
+/* ME_LIBRETRO_PRESS="frame:id,frame:id,...": hold joypad button `id` (RETRO_DEVICE_ID_JOYPAD_*)
+   on port 0 for 10 frames from callback `frame`, to get past "press a button" screens. */
 static int16_t RETRO_CALLCONV input_state(unsigned p, unsigned d, unsigned i, unsigned id) {
-    (void)p; (void)d; (void)i; (void)id; return 0;
+    (void)i;
+    const char *s = getenv("ME_LIBRETRO_PRESS");
+    if (!s || p || d != RETRO_DEVICE_JOYPAD) return 0;
+    while (*s) {
+        char *e; unsigned long f = strtoul(s, &e, 10);
+        if (*e != ':') break;
+        unsigned long b = strtoul(e + 1, &e, 10);
+        if (b == id && g_frames >= f && g_frames < f + 10) return 1;
+        if (*e != ',') break;
+        s = e + 1;
+    }
+    return 0;
 }
 
 static uint32_t get_u32(const unsigned char *p) {

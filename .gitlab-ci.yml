@@ -1,0 +1,82 @@
+# DESCRIPTION: GitLab CI/CD for libRetro (NOT FOR GitLab-proper)
+#
+# Linux x64, Linux aarch64 and Windows x64.
+#
+# The engine runs GP2X/Wiz/Caanoo programs on Unicorn 2.0.1 with the patches in
+# host/engine/fork-patches applied (patches.list, in order); Unicorn is built with CMake and
+# Ninja and linked into the core statically. .ci/libretro-build.sh does both, from a clean
+# checkout. The buildbot images do not have CMake, Ninja and a POSIX-threads MinGW, so the
+# jobs run in Ubuntu 24.04 with them; the templates give the jobs their stage, runner tags and
+# artifacts, the script replaces their make step.
+#
+# No Android, Apple or console jobs yet: the engine is written for desktop Linux and Windows
+# hosts (host threads per guest thread, a large fixed address space, host files for the
+# guest's root file system).
+
+##############################################################################
+################################# BOILERPLATE ################################
+##############################################################################
+
+.core-defs:
+  variables:
+    JNI_PATH: .
+    CORENAME: magiceyes
+
+include:
+  # Windows 64-bit
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/windows-x64-mingw.yml'
+
+  # Linux 64-bit
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/linux-x64.yml'
+
+  # Linux 64-bit (ARM)
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/linux-aarch64.yml'
+
+stages:
+  - build-prepare
+  - build-shared
+
+# A runner having a bad minute should not redden the pipeline; anything really
+# broken still fails three times over.
+default:
+  retry: 2
+
+##############################################################################
+#################################### STAGES ##################################
+##############################################################################
+
+# Defining before_script replaces the template's instead of adding to it, so
+# its NUMPROC is set again here.
+.core-defs-ubuntu:
+  extends: .core-defs
+  image: ubuntu:24.04
+  timeout: 1h
+  before_script:
+    - export NUMPROC=$(($(nproc)/5))
+
+# Windows 64-bit
+libretro-build-windows-x64:
+  extends:
+    - .libretro-windows-x64-mingw-make-default
+    - .core-defs-ubuntu
+  script:
+    - bash .ci/libretro-build.sh win
+
+# Linux 64-bit
+libretro-build-linux-x64:
+  extends:
+    - .libretro-linux-x64-make-default
+    - .core-defs-ubuntu
+  script:
+    - bash .ci/libretro-build.sh unix
+
+# Linux 64-bit (ARM)
+libretro-build-linux-aarch64:
+  extends:
+    - .libretro-linux-aarch64-make-default
+    - .core-defs-ubuntu
+  script:
+    - bash .ci/libretro-build.sh unix
