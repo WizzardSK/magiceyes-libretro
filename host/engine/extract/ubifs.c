@@ -135,8 +135,10 @@ static void add_data(struct ubifs *u, const unsigned char *node, uint32_t len) {
 static uint32_t decomp(const struct data_t *dn, unsigned char *out, uint32_t cap) {
     uint32_t want = dn->usize < cap ? dn->usize : cap;
     if (dn->compr == 0) { memcpy(out, dn->p, want); return want; }       /* none */
-    if (dn->compr == 2) {                                                /* zlib */
-        size_t got = tinfl_decompress_mem_to_mem(out, cap, dn->p, dn->clen, TINFL_FLAG_PARSE_ZLIB_HEADER);
+    if (dn->compr == 2) {   /* "zlib": the kernel's crypto deflate, i.e. RAW deflate (no zlib header) */
+        size_t got = tinfl_decompress_mem_to_mem(out, cap, dn->p, dn->clen, 0);
+        if (got == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED)   /* a wrapped stream, should a writer emit one */
+            got = tinfl_decompress_mem_to_mem(out, cap, dn->p, dn->clen, TINFL_FLAG_PARSE_ZLIB_HEADER);
         return got == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED ? 0 : (uint32_t)got;
     }
     if (dn->compr == 1) {                                                /* LZO1X */
