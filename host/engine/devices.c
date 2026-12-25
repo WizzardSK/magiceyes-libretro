@@ -372,6 +372,17 @@ void present_active(void) {
     double now = host_now();
     if (now - g_present_last < 0.008) return;  /* rate cap: allow up to ~100fps */
     g_present_last = now;
+    {   /* ME_FBDIAG=1: what present sees, about once a second */
+        static int diag = -1, nd = 0;
+        if (diag < 0) diag = getenv("ME_FBDIAG") ? 1 : 0;
+        if (diag && (nd++ % 100) == 0) {
+            uint32_t nz = 0, w = 0;
+            for (uint32_t o = 0; g_fb_guest && o < 320u * 240u * 2u; o += 64)
+                if (uc_mem_read(g_uc, g_fb_guest + o, &w, 4) == UC_ERR_OK && w) nz++;
+            fprintf(stderr, "FBDIAG fb=%08x fb2=%08x flip=%d/%08x oadr=%d nz=%u score=%u\n", g_fb_guest,
+                    g_fb_guest2, g_flip_active, g_flip_guest, g_oadr_driven, nz, (unsigned)buf_score(g_fb_guest));
+        }
+    }
     if (g_flip_active) {              /* double-buffered: show the flipped-to front buffer only */
         /* Staleness rescue: with no flip signal for >250ms (g_present_stale), check whether the
            pinned page is frozen while the OTHER fb page is the live one, and auto-pan to it.
