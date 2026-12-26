@@ -536,8 +536,19 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     base = base ? base + 1 : pnd;
     char name[256]; snprintf(name, sizeof name, "%s", base);
     char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+    /* A short folder name: the game sees this path (getcwd), and some size their buffer for the
+       device's /mnt/utmp/<appid> - Yamagi Quake 2 has 128 bytes and quit on a TOSEC name. The
+       name's letters and digits up to 16, then a hash of the whole name. A folder under the long
+       name (cores before this) is renamed, so what the game wrote there stays. */
+    char shortname[40]; { uint32_t h = 2166136261u; int n = 0;
+        for (const char *c = name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        for (const char *c = name; *c && *c != '(' && n < 16; c++)
+            if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')) shortname[n++] = *c;
+        snprintf(shortname + n, sizeof shortname - n, "-%08x", h); }
     char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
-    snprintf(dir, sizeof dir, "%s/pnd/%s", cache_root, name);
+    snprintf(dir, sizeof dir, "%s/pnd/%s", cache_root, shortname);
+    { char old[PATH_MAX]; struct stat ost; snprintf(old, sizeof old, "%s/pnd/%s", cache_root, name);
+      if (stat(dir, &ost) != 0 && stat(old, &ost) == 0) rename(old, dir); }
     snprintf(stamp, sizeof stamp, "%s/.magiceyes-pnd", dir);
     struct stat st;
     if (stat(pnd, &st) != 0) return 0;
