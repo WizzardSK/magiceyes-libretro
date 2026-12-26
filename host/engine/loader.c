@@ -280,6 +280,20 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             }
             if (was_cd) {                              /* the dir operand of a `cd` */
                 was_cd = 0;
+                /* OpenPandora: the package is mounted at /mnt/utmp/<appid>, the scripts' HOME;
+                   "cd /mnt/utmp/oki/games/oki" or "cd $HOME" lands in the unpacked package */
+                char utmp[PATH_MAX] = "";
+                if (!strcmp(tok, "$HOME") || !strcmp(tok, "${HOME}")) {
+                    for (const char *e = g_script_env; *e; e += strlen(e) + 1)
+                        if (!strncmp(e, "HOME=", 5)) snprintf(utmp, sizeof utmp, "%s", e + 5);
+                } else snprintf(utmp, sizeof utmp, "%s", tok);
+                if (!strncmp(utmp, "/mnt/utmp/", 10) && g_launcher_dir[0]) {
+                    const char *rest = strchr(utmp + 10, '/');
+                    char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s%s", g_launcher_dir, rest ? rest : "");
+                    struct stat st;
+                    if (!stat(cand, &st) && S_ISDIR(st.st_mode)) snprintf(cwd, PATH_MAX, "%s", cand);
+                    continue;
+                }
                 if (*tok != '/' && !strchr(tok, '$')) {  /* relative only; device paths stay */
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, tok);
                     struct stat st;
@@ -373,7 +387,8 @@ static const char *resolve_script(const char *gpe, char *out, size_t cap) {
 
     /* (1) follow the script (cwd tracked; may recurse one level into a sub-script). */
     char cwd[PATH_MAX]; snprintf(cwd, sizeof cwd, "%s", dir);
-    if (scan_script_file(gpe, cwd, &elf, 1, out, cap)) return out;
+    /* depth 2: OpenPandora's launch -> scripts/oki.sh -> bin/oki (OKi) */
+    if (scan_script_file(gpe, cwd, &elf, 2, out, cap)) return out;
 
     /* (2) fallback: pick the best runnable executable beside the launcher. */
     snprintf(g_launch_cwd, PATH_MAX, "%s", dir);   /* the wandering cwd doesn't apply */
