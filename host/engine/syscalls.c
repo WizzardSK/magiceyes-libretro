@@ -330,8 +330,11 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
            built against the firmware's 1.2.10 call (Forget-Me-Not); the firmware's wins */
         char wr2[PATH_MAX];
         if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
-            snprintf(pp, sizeof pp, "%s/fw/pandora%s", wr2, guest);
-            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+            static const char *const dirs[] = { "usr/lib", "lib" };   /* by name: ld.so tries /lib first */
+            for (int k = 0; k < 2; k++) {
+                snprintf(pp, sizeof pp, "%s/fw/pandora/%s/%s", wr2, dirs[k], b);
+                if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+            }
         }
     }
     if (stat(hp, &s) != 0) {
