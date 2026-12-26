@@ -304,6 +304,9 @@ static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
 
 int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     me_rootfs_init();
+    /* A packed binary (UPX: RetroFW's fruity.dge, xump.dge) has no PT_INTERP, so no rootfs was
+       chosen at load; its unpacker then opens the loader itself. Choose by that name now. */
+    if (g_rootfs_ok != 1 && guest && !strncmp(guest, "/lib/ld-", 8)) me_rootfs_select(guest);
     if (g_rootfs_ok != 1 || !guest || guest[0] != '/') return 0;
     if (caanoo_font_overlay(guest, out, cap)) return 1;   /* firmware font data, before g_rootfs */
     if (shared_asset_overlay(guest, out, cap)) return 1;  /* one copy for both rootfs trees */
