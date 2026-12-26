@@ -247,6 +247,10 @@ char *XGetAtomName(Display *d, Atom a) {
 #define FocusIn 9
 #define Expose 12
 #define MapNotify 19
+#ifndef UnmapNotify
+#define DestroyNotify 17
+#define UnmapNotify 18
+#endif
 #define ConfigureNotify 22
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window; } XAnyEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window, root, subwindow;
@@ -330,7 +334,7 @@ static long type_mask(int type) {
     case KeyPress: return 1L << 0;
     case KeyRelease: return 1L << 1;
     case Expose: return 1L << 15;
-    case MapNotify: case ConfigureNotify: return (1L << 17) | (1L << 19);
+    case MapNotify: case UnmapNotify: case DestroyNotify: case ConfigureNotify: return (1L << 17) | (1L << 19);
     case FocusIn: return 1L << 21;
     default: return 0;
     }
@@ -355,13 +359,19 @@ static int q_take(evmatch m, long a, long b, XEvent *out, int peek) {
     qunlock();
     return 0;
 }
-static void q_wait(evmatch m, long a, long b, XEvent *out, int peek) {
-    while (!q_take(m, a, b, out, peek)) { struct timespec t = { 0, 5000000 }; nanosleep(&t, NULL); }
-}
 static int m_mask(const XEvent *e, long mask, long unused) { (void)unused; return (type_mask(e->type) & mask) != 0; }
 static int m_win_mask(const XEvent *e, long w, long mask) { return ev_window(e) == (Window)w && (type_mask(e->type) & mask); }
 static int m_type(const XEvent *e, long t, long unused) { (void)unused; return e->type == t; }
 static int m_win_type(const XEvent *e, long w, long t) { return ev_window(e) == (Window)w && e->type == t; }
+static void q_wait(evmatch m, long a, long b, XEvent *out, int peek) {
+    for (int n = 0; !q_take(m, a, b, out, peek); n++) {
+        if (n == 400 && xlog())   /* two seconds with nothing that matches: say what it waits for */
+            fprintf(stderr, "fakex11: still waiting (%s a=%lx b=%lx, %d queued, first type %d)\n",
+                    m == NULL ? "any" : m == m_mask ? "mask" : m == m_win_mask ? "window+mask" : m == m_type ? "type"
+                    : m == m_win_type ? "window+type" : "predicate", a, b, g_qn, g_qn ? g_q[g_qh].type : 0);
+        struct timespec t = { 0, 5000000 }; nanosleep(&t, NULL);
+    }
+}
 
 int XPending(Display *d) { (void)d; qlock(); poll_keys_locked(); int n = g_qn; qunlock(); return n; }
 int XEventsQueued(Display *d, int mode) { (void)mode; return XPending(d); }
@@ -417,6 +427,24 @@ static int map_window(Display *d, Window w) {
 }
 int XMapWindow(Display *d, Window w) { if (xlog()) fprintf(stderr, "fakex11: XMapWindow %lx\n", w); return map_window(d, w); }
 int XMapRaised(Display *d, Window w) { return map_window(d, w); }
+/* Allegro's set_gfx_mode destroys its window before making the next one and waits for the
+   notify (White Butterfly hung there after its loading screen) */
+static int notify(Window w, int type) {
+    XEvent e;
+    qlock();
+    ev_head(&e, type, w);
+    ((XMapEvent *)&e)->window = w;   /* XUnmapEvent/XDestroyWindowEvent: event, window as XMapEvent */
+    q_push_locked(&e, 0);
+    if (g_focus == w) g_focus = 0;
+    qunlock();
+    return 1;
+}
+int XUnmapWindow(Display *d, Window w) { (void)d; if (xlog()) fprintf(stderr, "fakex11: XUnmapWindow %lx\n", w); return notify(w, UnmapNotify); }
+int XDestroyWindow(Display *d, Window w) {
+    (void)d; if (xlog()) fprintf(stderr, "fakex11: XDestroyWindow %lx\n", w);
+    notify(w, UnmapNotify);
+    return notify(w, DestroyNotify);
+}
 
 /* properties: nothing is stored, nothing is found */
 int XGetWindowProperty(Display *d, Window w, Atom p, long off, long len, Bool del, Atom req, Atom *type,
@@ -636,7 +664,7 @@ Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsign
 #define NOP(name) int name() { return 1; }
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
-NOP(XMapSubwindows) NOP(XUnmapWindow) NOP(XDestroyWindow) NOP(XRaiseWindow)
+NOP(XMapSubwindows) NOP(XRaiseWindow)
 NOP(XLowerWindow) NOP(XMoveWindow) NOP(XResizeWindow) NOP(XMoveResizeWindow) NOP(XConfigureWindow)
 NOP(XReparentWindow) NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
 NOP(XChangeWindowAttributes) NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
