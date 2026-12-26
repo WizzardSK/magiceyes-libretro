@@ -139,7 +139,11 @@ int me_vfs_import(const char *uri, const char *cachedir, char *out, size_t cap) 
     char *slash = strrchr(dir, '/');
     if (!slash || slash - dir < 4) return 0;
     *slash = 0;
-    snprintf(dst, sizeof dst, "%s/vfs/%s", cachedir, leaf(dir));   /* keyed by the game's folder */
+    /* keyed by the game's folder: its name (readable) and a hash of its whole path (many games
+       keep their binary in a folder called gp2x) */
+    uint32_t h = 2166136261u;
+    for (const char *c = dir; *c; c++) { h ^= (unsigned char)*c; h *= 16777619u; }
+    snprintf(dst, sizeof dst, "%s/vfs/%s-%08x", cachedir, leaf(dir), (unsigned)h);
     int whole = !has_ext(uri, "zip") && !has_ext(uri, "pnd") && !has_ext(uri, "opk") &&
                 folder_size(dir, 0, 0) <= FOLDER_BUDGET;
     int ok;
