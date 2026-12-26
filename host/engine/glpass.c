@@ -409,6 +409,9 @@ static uint32_t egl_call(int op, const uint32_t *a) {
         return (uint32_t)new_surface(w > 0 ? w : 1, h > 0 ? h : 1);
     }
     case EGLP_DestroySurface: {
+        /* EGL_NO_SURFACE / EGL_NO_CONTEXT: the Pandora ports' eglport "closes" before it opens
+           and then reads eglGetError, which the console's driver left at EGL_SUCCESS */
+        if (!a[1]) return 0;
         struct gsurf *s = surf(a[1]);
         if (!s) { t_err = EGL_BAD_SURFACE; return 0; }
         if ((int)a[1] == t_draw || (int)a[1] == t_read) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_draw = t_read = t_ctx = 0; }
@@ -471,6 +474,7 @@ static uint32_t egl_call(int op, const uint32_t *a) {
         return 0;
     }
     case EGLP_DestroyContext: {
+        if (!a[1]) return 0;   /* EGL_NO_CONTEXT, as EGL_NO_SURFACE above */
         struct gctx *c = ctx(a[1]);
         if (!c) { t_err = EGL_BAD_CONTEXT; return 0; }
         if ((int)a[1] == t_ctx) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_ctx = t_draw = t_read = 0; t_emu = NULL; }
