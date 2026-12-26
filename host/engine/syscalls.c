@@ -1659,6 +1659,11 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         char hp[PATH_MAX]; resolve_io(p, 0, hp, sizeof hp);
         struct stat s; return stat(hp, &s) == 0 ? 0 : LERR(ENOENT);
     }
+    case 332:   /* readlinkat(dirfd, path, buf, bufsiz): uClibc 1.0's ld.so reads /proc/self/exe
+                   with it (Miyoo). A relative path against another dir than the cwd is not met. */
+    {   char p[8] = ""; if (a1) read_cstr(a1, p, sizeof p);
+        if ((int)a0 != -100 /* AT_FDCWD */ && p[0] != '/') return LERR(ENOSYS);
+        return sys_dispatch(85, a1, a2, a3, 0, 0, 0); }
     case 85: {  /* readlink(path, buf, bufsiz): we don't expose host symlinks; report "not a
                    symlink" so glibc path-canonicalisation falls back to the literal path.
                    EXCEPT /proc/self/exe: games use it to locate their data dir relative to
@@ -2052,6 +2057,19 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (ok) return LERR(errno);
         if (s.st_dev == 0) s.st_dev = 1;                                /* ld.so keys on (dev,ino) */
         fill_stat64(a1, &s); return 0;
+    }
+    case 145: { /* readv(fd, iov, cnt): uClibc's stdio reads files with it (Miyoo). Each buffer
+                   goes through read() above, which knows the devices, pipes and memfds. */
+        long tot = 0;
+        for (uint32_t i = 0; i < a2; i++) {
+            uint32_t io[2]; uc_mem_read(g_uc, a1 + i * 8, io, 8);
+            if (!io[1]) continue;
+            long r = sys_dispatch(3, a0, io[0], io[1], 0, 0, 0);
+            if (r < 0) return tot ? tot : r;
+            tot += r;
+            if ((uint32_t)r < io[1]) break;   /* short read: EOF or no more data now */
+        }
+        return tot;
     }
     case 146: { /* writev(fd, iov, cnt) */
         if (!hostfd_guest_owned((int)a0)) {
