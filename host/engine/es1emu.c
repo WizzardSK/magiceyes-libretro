@@ -445,9 +445,10 @@ void es1_pointer(struct es1 *e, int which, int size, unsigned type, int stride, 
 }
 /* ME_GLPASS_LOG: the first draws, with what the host GL thought of them */
 static void draw_log(struct es1 *e, const char *what, unsigned mode, int count) {
-    static int n = -1;
-    if (n < 0) n = getenv("ME_GLPASS_LOG") ? 40 : 0;
+    static int n = -1, skip = 0;   /* ME_GLPASS_LOGSKIP=N: log the 40 draws after the first N */
+    if (n < 0) { n = getenv("ME_GLPASS_LOG") ? 40 : 0; if (getenv("ME_GLPASS_LOGSKIP")) skip = atoi(getenv("ME_GLPASS_LOGSKIP")); }
     if (!n) return;
+    if (skip > 0) { skip--; return; }
     n--;
     unsigned (*GetError)(void) = e->fn("glGetError");
     unsigned err = GetError ? GetError() : 0;

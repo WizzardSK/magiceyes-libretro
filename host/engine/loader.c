@@ -239,6 +239,34 @@ static void bgdi_default_dcb(const char *cwd) {
    cwd, else by basename in the collected candidate set). Recurses one level into a referenced
    sub-script ("./run.gpe" -> "./run-wiz"). Returns out or NULL. cwd is updated in place so a
    parent script's later lines continue from where the sub-script left the state. */
+/* "$HOME/scripts/pre_script.sh" -> the unpacked package, as `cd $HOME` maps it: OpenPandora
+   scripts export HOME=/mnt/utmp/<appid> and source their helpers through it */
+static int expand_home(const char *tok, char *out, size_t cap) {
+    const char *rest = NULL;
+    if (!strncmp(tok, "$HOME/", 6)) rest = tok + 5;
+    else if (!strncmp(tok, "${HOME}/", 8)) rest = tok + 7;
+    if (!rest || strchr(rest, '$')) return 0;
+    const char *home = NULL;
+    for (const char *e = g_script_env; *e; e += strlen(e) + 1)
+        if (!strncmp(e, "HOME=", 5)) home = e + 5;
+    if (!home || strncmp(home, "/mnt/utmp/", 10) || !g_launcher_dir[0]) return 0;
+    const char *sub = strchr(home + 10, '/');
+    snprintf(out, cap, "%s%s%s", g_launcher_dir, sub ? sub : "", rest);
+    return 1;
+}
+/* `cp a b` with relative names, run once when b is missing: Quasist's pre_script.sh makes the
+   save file the game opens (and fcloses unchecked) from a template (Deadly Caves, AAAA) */
+static void script_cp(const char *cwd, const char *a, const char *b) {
+    if (!a || !b || *a == '-' || *a == '/' || *b == '/' || strchr(a, '$') || strchr(b, '$')) return;
+    char src[PATH_MAX], dst[PATH_MAX];
+    snprintf(src, sizeof src, "%s/%s", cwd, a); snprintf(dst, sizeof dst, "%s/%s", cwd, b);
+    struct stat st;
+    if (stat(src, &st) || !S_ISREG(st.st_mode) || !stat(dst, &st)) return;
+    FILE *in = fopen(src, "rb"); if (!in) return;
+    FILE *o = fopen(dst, "wb");
+    if (o) { char buf[8192]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
+    fclose(in);
+}
 static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *elf,
                                     int depth, char *out, size_t cap) {
     FILE *f = fopen(gpe, "r");
@@ -310,6 +338,26 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 continue;
             }
             if (!strcmp(tok, "export")) continue;
+            if (!strcmp(tok, "cp")) {
+                char *a = strtok_r(NULL, ME_SCRIPT_SEP, &save);
+                char *b = a ? strtok_r(NULL, ME_SCRIPT_SEP, &save) : NULL;
+                script_cp(cwd, a, b);
+                break;
+            }
+            char homed[PATH_MAX];
+            if (expand_home(tok, homed, sizeof homed)) {   /* a sourced helper script: follow it */
+                FILE *sf = depth > 0 ? fopen(homed, "rb") : NULL;
+                if (sf) {
+                    char shebang[2] = {0, 0};
+                    size_t got = fread(shebang, 1, 2, sf); fclose(sf);
+                    if (got == 2 && shebang[0] == '#' && shebang[1] == '!') {
+                        char sub_cwd[PATH_MAX]; snprintf(sub_cwd, sizeof sub_cwd, "%s", cwd);
+                        const char *sub = scan_script_file(homed, sub_cwd, elf, depth - 1, out, cap);
+                        if (sub) { fclose(f); return sub; }
+                    }
+                }
+                continue;
+            }
             if (strchr(tok, '$')) continue;   /* unexpandable shell variable ($prg, $HOSTNAME) */
             const char *name = tok;
             while (*name == '.' || *name == '/' || *name == '\\') name++;   /* strip ./ ../ */
