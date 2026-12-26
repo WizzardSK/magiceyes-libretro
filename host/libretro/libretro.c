@@ -1071,10 +1071,15 @@ RETRO_API void retro_run(void) {
     }
     /* a webOS phone game drawing in landscape on the portrait screen says so through
        PDL_SetOrientation; turn the picture as the player would turn the phone */
-    if (g_me_rotation != video_rotation) {
-        unsigned r = (unsigned)g_me_rotation & 3;
+    /* PDL_ORIENTATION_90 (1) mostly means the picture is drawn for a phone turned right, so it
+       is turned 90 degrees clockwise (libretro 3), 270 (3) counter-clockwise (libretro 1): right
+       for Sparkle, Zombie Chain, Earth and Legend, Astraware Casino; Polarbit's games say 90 and
+       draw the other way. A game that set a landscape mode itself (Alien Blaster) is left as is. */
+    int want = h > w ? (4 - (g_me_rotation & 3)) & 3 : 0;
+    if (want != video_rotation) {
+        unsigned r = (unsigned)want;
         environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, &r);
-        video_rotation = g_me_rotation;
+        video_rotation = want;
     }
     video_cb(shm->pixels, w, h, GP2XSHM_MAXW * 2);
     drain_audio();
