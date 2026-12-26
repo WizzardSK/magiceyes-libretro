@@ -345,11 +345,15 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
            from the installed firmware's lib dirs. Only as a fallback, so rootfs-eabi's glibc and
            our SDL shim always win over the firmware's own. */
         char wr[PATH_MAX];
-        if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9)) ||
+        int alsa = !strncmp(guest, "/usr/share/alsa/", 16);
+        if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9) && !alsa) ||
             !me_writable_root(wr, sizeof wr))
-            return 0;
+            return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
         snprintf(hp, sizeof hp, "%s/fw/pandora%s", wr, guest);
-        if (stat(hp, &s) != 0) return 0;
+        if (stat(hp, &s) != 0) return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
+        /* ALSA's configuration never comes from the host: a newer alsa.conf than the guest's
+           alsa-lib reads ("id of field is not and integer") broke its parser, and libbass then
+           freed a bad pointer (Forget-Me-Not). Missing in the firmware too, the open fails. */
     }
     snprintf(out, cap, "%s", hp);
     return 1;

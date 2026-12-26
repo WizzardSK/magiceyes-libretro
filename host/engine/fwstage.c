@@ -364,7 +364,8 @@ int fw_is_pandora(const char *file) {
    their SDL_mixer, SDL_image, libts... from there; the engine serves them after rootfs-eabi,
    whose glibc and SDL shim keep winning). */
 int fw_stage_pandora(const char *file, const char *destdir) {
-    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
     size_t n = 0; unsigned char *buf = NULL;
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (mz_zip_reader_init_file(&z, file, 0)) {
