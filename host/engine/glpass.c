@@ -371,7 +371,11 @@ static uint32_t egl_call(int op, const uint32_t *a) {
             else if (att[i] == EGL_ALPHA_SIZE) al = att[i + 1];
         }
         if (r <= 5 && g <= 6 && b <= 5 && al <= 0) { order[0] = 0; order[1] = 1; }
-        for (int k = 0; k < 2; k++) {
+        /* eglChooseConfig gives the best match only: the console's driver had one config per
+           pixel format, and Pandora titles (Forget-Me-Not, Chromium B.S.U.) give up when more
+           than one comes back */
+        int kmax = op == EGLP_ChooseConfig ? 1 : 2;
+        for (int k = 0; k < 2 && n < kmax; k++) {
             const struct vcfg *c = &g_vcfg[order[k]];
             if (op == EGLP_ChooseConfig && !cfg_matches(c, att, na + 1)) continue;
             if (cfgs && (uint32_t)n < size) wr32(cfgs + n * 4, c->id);
