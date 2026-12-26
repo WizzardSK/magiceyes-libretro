@@ -244,6 +244,13 @@ long alsa_ctl_ioctl(uint32_t cmd, uint32_t arg) {
         pcm_info(b); uc_mem_write(g_uc, arg, b, sizeof b);
         return 0;
     }
+    case 0x16: {   /* SUBSCRIBE_EVENTS: accepted (no control ever changes); < 0 asks the state.
+                      Refused, snd_mixer_attach failed and Forget-Me-Not called
+                      snd_mixer_find_selem on the mixer it never got. */
+        int32_t v = 0; uc_mem_read(g_uc, arg, &v, 4);
+        if (v < 0) { v = 1; uc_mem_write(g_uc, arg, &v, 4); }
+        return 0;
+    }
     case 0x32: return 0;    /* PCM_PREFER_SUBDEVICE */
     case 0x40: case 0x60: { /* RAWMIDI/HWDEP_NEXT_DEVICE: none */
         int32_t d = -1; uc_mem_write(g_uc, arg, &d, 4); return 0;
