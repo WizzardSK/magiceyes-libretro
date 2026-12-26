@@ -685,6 +685,34 @@ NOP(XShmDetach) NOP(XFreeColors) NOP(XChangeGC)
 Status XGetWMNormalHints(Display *d, Window w, void *h, long *s) { (void)d; (void)w; (void)h; if (s) *s = 0; return 0; }
 void *XAllocSizeHints(void) { return calloc(1, 128); }
 void *XAllocWMHints(void) { return calloc(1, 64); }
+void *XGetWMHints(Display *d, Window w) { (void)d; (void)w; return calloc(1, 64); }   /* Qt 4 */
+/* libXext's helpers for extension libraries. The firmware's real libXrender, libXrandr and the
+   like call them through our libXext.so.6 (a link to this library); every extension is absent:
+   an info record without codes, so XextHasExtension() is false and they fall back (Golly, Qt) */
+typedef struct { int extension, major_opcode, first_event, first_error; } FakeXExtCodes;
+typedef struct fakexextdi { struct fakexextdi *next; Display *display; FakeXExtCodes *codes; void *data; } FakeXExtDisplayInfo;
+typedef struct { FakeXExtDisplayInfo *head, *cur; int ndisplays; } FakeXExtensionInfo;
+FakeXExtensionInfo *XextCreateExtension(void) { return calloc(1, sizeof(FakeXExtensionInfo)); }
+void XextDestroyExtension(FakeXExtensionInfo *i) { free(i); }
+FakeXExtDisplayInfo *XextFindDisplay(FakeXExtensionInfo *i, Display *d) {
+    if (!i) return NULL;
+    for (FakeXExtDisplayInfo *p = i->head; p; p = p->next) if (p->display == d) return p;
+    return NULL;
+}
+FakeXExtDisplayInfo *XextAddDisplay(FakeXExtensionInfo *i, Display *d, const char *name, void *hooks, int nevents, void *data) {
+    (void)name; (void)hooks; (void)nevents;
+    FakeXExtDisplayInfo *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    p->display = d; p->data = data;
+    if (i) { p->next = i->head; i->head = p; i->cur = p; i->ndisplays++; }
+    return p;
+}
+int XextRemoveDisplay(FakeXExtensionInfo *i, Display *d) {
+    if (!i) return 0;
+    for (FakeXExtDisplayInfo **pp = &i->head; *pp; pp = &(*pp)->next)
+        if ((*pp)->display == d) { FakeXExtDisplayInfo *p = *pp; *pp = p->next; free(p); i->ndisplays--; if (i->cur == p) i->cur = NULL; break; }
+    return 1;
+}
 void *XAllocClassHint(void) { return calloc(1, 16); }
 void *XCreateIC(void *im, ...) { (void)im; return NULL; }
 void *XGetModifierMapping(Display *d) { (void)d; return calloc(1, 64); }
