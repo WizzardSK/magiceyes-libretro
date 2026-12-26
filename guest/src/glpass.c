@@ -169,9 +169,12 @@ static long now_ms(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
+/* the SDL shim's audio pump (weak: a GL game without SDL has none) */
+extern void magiceyes_audio_pump(void) __attribute__((weak));
 EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     static long last = 0, frame_ms = -1;
     EGLBoolean r = egl(EGLP_SwapBuffers, U(d), U(s), 0, 0, 0);
+    if (magiceyes_audio_pump) magiceyes_audio_pump();
     if (frame_ms < 0) {   /* FAKESDL_FPS, as the SDL shim's flip */
         const char *e = getenv("FAKESDL_FPS"); int fps = e ? atoi(e) : 60;
         frame_ms = 1000 / (fps > 0 ? fps : 60);
@@ -181,6 +184,7 @@ EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
         while ((el = now_ms() - last) < frame_ms) {
             struct timespec ts = { 0, (frame_ms - el) * 1000000L };
             nanosleep(&ts, NULL);
+            if (magiceyes_audio_pump) magiceyes_audio_pump();
         }
     }
     last = now_ms();

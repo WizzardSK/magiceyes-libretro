@@ -203,6 +203,8 @@ int magiceyes_gl_active = 0;
 /* fake-SDL's YUV movie-overlay compositor (present-time). Weak: titles with no video layer just
    skip it. Lets a GLES-rendered title (Rhythmos) still show the SDL-shim's decoded video. */
 extern void magiceyes_video_composite(uint16_t *dst, int w, int h) __attribute__((weak));
+/* fake-SDL's audio pump (weak): GL titles never call SDL_Flip, which is where it normally runs */
+extern void magiceyes_audio_pump(void) __attribute__((weak));
 static int   g_fbw = 320, g_fbh = 240;
 static uint32_t *g_cbuf = NULL;     /* RGBA8888 colour buffer (g_fbw*g_fbh) */
 static unsigned long g_start_ms = 0;
@@ -1097,6 +1099,7 @@ EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
                 g_n_swap, g_n_draw, g_n_clear, g_n_tex, g_bound_tex, g_en_tex, nz);
     }
 framecap:;
+    if (magiceyes_audio_pump) magiceyes_audio_pump();   /* GL titles never reach SDL_Flip's pump */
     /* frame cap (FAKESDL_FPS, default 60) — GP2X eglSwapBuffers blocks on vsync */
     static long frame_ms = -1;
     if (frame_ms < 0) {

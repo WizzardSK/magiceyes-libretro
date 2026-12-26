@@ -1402,6 +1402,8 @@ int SDL_GetGphBoard(unsigned char *board_num) { if (board_num) *board_num = 0; r
    viewer has consumed (a_read). This self-paces to the host audio clock and
    eliminates the under-run crackle that wall-clock pacing caused. */
 #define AUDIO_CUSHION_CHUNKS 6
+/* GL titles never call SDL_Flip: their eglSwapBuffers (guest/src/glpass.c) pumps the audio */
+void magiceyes_audio_pump(void) { pump_audio(); }
 static void pump_audio(void) {
     if (!g_audio_opened || g_audio_paused || g_audio_lock || !g_audio_cb || !g_shm)
         return;
