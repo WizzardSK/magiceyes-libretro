@@ -400,6 +400,9 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
             rest = strchr(guest + n, '/');
             if (!rest) rest = guest + strlen(guest);
         }
+        /* the user's home from /etc/passwd (/root: Legend of Edgar's ~/.parallelrealities),
+           which the host would refuse: the game's own dir, its writes in the save overlay */
+        if (!rest && !strncmp(guest, "/root", 5) && (guest[5] == 0 || guest[5] == '/')) rest = guest + 5;
     }
     if (!rest) return guest;
     snprintf(buf, cap, "%s%s", g_game_root, rest);
