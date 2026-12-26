@@ -703,3 +703,97 @@ int fw_stage_miyoo(const char *file, const char *destdir) {
     free(tar);
     return rc;
 }
+
+/* FunKey S: FunKey-OS's SDK tarball (FunKey-sdk-<ver>.tar.gz, a GitHub release asset), whose
+   arm-funkey-linux-musleabihf/sysroot holds the console's libraries (musl armhf, SDL 1.2) as
+   the same buildroot build put them on the console. The firmware update itself (.fwu) is an
+   ext2 image, which nothing here reads. ~1 GB unpacked, so it is read as a stream and only the
+   shared libraries of lib and usr/lib are kept. */
+struct gzs { FILE *f; mz_stream s; unsigned char in[65536]; int end; };
+static int gzs_open(struct gzs *g, const char *file) {
+    memset(g, 0, sizeof *g);
+    if (!(g->f = fopen(file, "rb"))) return -1;
+    size_t n = fread(g->in, 1, sizeof g->in, g->f);
+    const unsigned char *b = g->in;
+    if (n < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8) { fclose(g->f); return -1; }
+    unsigned flg = b[3]; size_t p = 10;
+    if (flg & 4) p += 2 + (b[10] | (b[11] << 8));
+    if (flg & 8)  { while (p < n && b[p]) p++; p++; }
+    if (flg & 16) { while (p < n && b[p]) p++; p++; }
+    if (flg & 2)  p += 2;
+    if (p >= n || mz_inflateInit2(&g->s, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) { fclose(g->f); return -1; }
+    g->s.next_in = g->in + p; g->s.avail_in = (unsigned)(n - p);
+    return 0;
+}
+static int gzs_read(void *ud, void *buf, size_t n) {
+    struct gzs *g = ud;
+    g->s.next_out = buf; g->s.avail_out = (unsigned)n;
+    while (g->s.avail_out) {
+        if (g->end) return -1;
+        if (!g->s.avail_in) {
+            size_t k = fread(g->in, 1, sizeof g->in, g->f);
+            g->s.next_in = g->in; g->s.avail_in = (unsigned)k;
+        }
+        int r = mz_inflate(&g->s, MZ_NO_FLUSH);
+        if (r == MZ_STREAM_END) g->end = 1;
+        else if (r != MZ_OK && !(r == MZ_BUF_ERROR && g->s.avail_in)) return -1;
+    }
+    return 0;
+}
+static void gzs_close(struct gzs *g) { mz_inflateEnd(&g->s); fclose(g->f); }
+
+int fw_is_funkey(const char *file) {
+    unsigned char h[3];
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    return got == 3 && h[0] == 0x1f && h[1] == 0x8b && h[2] == 8;
+}
+/* the path below .../sysroot/ when it is a file to keep: lib/ or usr/lib/, a shared library */
+static const char *funkey_rel(const char *path) {
+    const char *r = strstr(path, "-linux-musleabihf/sysroot/");
+    if (!r) return NULL;
+    r += strlen("-linux-musleabihf/sysroot/");
+    const char *f;
+    if (!strncmp(r, "lib/", 4)) f = r + 4;
+    else if (!strncmp(r, "usr/lib/", 8)) f = r + 8;
+    else return NULL;
+    if (!*f || strchr(f, '/') || !strstr(f, ".so")) return NULL;
+    return r;
+}
+static int funkey_want(void *ud, const char *path) { (void)ud; return funkey_rel(path) != NULL; }
+static int funkey_cb(void *ud, const char *path, int type, const char *link,
+                     const unsigned char *data, size_t size, unsigned mode) {
+    const char *r = funkey_rel(path);
+    if (!r || type == TAR_DIR) return 0;
+    if (type == TAR_HARDLINK) {   /* a hard link names the other entry by its path in the tar */
+        const char *t = funkey_rel(link);
+        if (!t) return 0;
+        char rl[2048]; snprintf(rl, sizeof rl, "/%s", t);
+        return collect_cb(ud, r, TAR_SYMLINK, rl, NULL, 0, mode);
+    }
+    return collect_cb(ud, r, type, link, data, size, mode);
+}
+int fw_stage_funkey(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    struct gzs *g = malloc(sizeof *g);
+    if (!g) return -1;
+    if (gzs_open(g, file)) { free(g); return -1; }
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    c.symlinks = 1;
+    int rc = -1;
+    if (untar_stream(gzs_read, g, funkey_want, funkey_cb, &c) == 0 && !c.err) {
+        int idx = find_ent(&c, "lib/ld-musl-armhf.so.1");
+        const struct ent *ld = idx >= 0 ? resolve_link(&c, idx, 0) : NULL;
+        if (ld && ld->size > 20 && !memcmp(ld->data, "\x7f" "ELF", 4) && ld->data[18] == 40 /* EM_ARM */) {
+            mkdirs(destdir);
+            rc = stage_collect(&c, destdir, NULL, NULL);
+        }
+    }
+    collect_free(&c);
+    gzs_close(g);
+    free(g);
+    return rc;
+}

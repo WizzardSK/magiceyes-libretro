@@ -15,4 +15,11 @@ typedef int (*tar_cb)(void *ud, const char *path, int type, const char *link,
    callback's nonzero return. */
 int untar_mem(const unsigned char *buf, size_t len, tar_cb cb, void *ud);
 
+/* The same walk over a stream (a tarball too big to hold whole: the FunKey SDK is ~1 GB
+   unpacked). `rd` reads exactly n bytes (0 on success, -1 at the end or on an error). `want`
+   picks the regular files whose data is read into memory for `cb`; the others are skipped and
+   reach `cb` with no data. Links and dirs always reach `cb`. */
+typedef int (*tar_read)(void *rud, void *buf, size_t n);
+int untar_stream(tar_read rd, void *rud, int (*want)(void *ud, const char *path), tar_cb cb, void *ud);
+
 #endif

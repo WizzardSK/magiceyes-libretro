@@ -362,6 +362,15 @@ int input_state_load(struct scur *c) {
    press and keycode|0x80 for a release. ---- */
 static uint32_t g_tty_last;
 static uint8_t tty_keycode(int bit) {
+    if (g_device == 6) switch (bit) {   /* FunKey S: fkgpiod.conf maps each button to a letter key */
+    case GP2X_UP: return 22;     /* U */          case GP2X_DOWN: return 32;  /* D */
+    case GP2X_LEFT: return 38;   /* L */          case GP2X_RIGHT: return 19; /* R */
+    case GP2X_A: return 30;      /* A */          case GP2X_B: return 48;     /* B */
+    case GP2X_X: return 45;      /* X */          case GP2X_Y: return 21;     /* Y */
+    case GP2X_L: return 50;      /* M */          case GP2X_R: return 49;     /* N */
+    case GP2X_START: return 31;  /* S */          case GP2X_SELECT: return 37; /* K: the Fn key */
+    default: return 0;
+    }
     if (g_device == 5) switch (bit) {   /* Miyoo (MiyooCFW's key table): A/B the other way round, X/Y too */
     case GP2X_UP: return 103;    case GP2X_DOWN: return 108;
     case GP2X_LEFT: return 105;  case GP2X_RIGHT: return 106;

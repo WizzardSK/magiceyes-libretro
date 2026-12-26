@@ -387,6 +387,15 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a MiyooCFW rootfs, or installing it failed\n", f);
             continue;
         }
+        if (fw_is_funkey(f)) {                           /* FunKey S: FunKey-OS's SDK tarball */
+            snprintf(dest, sizeof dest, "%s/fw/funkey/lib/ld-musl-armhf.so.1", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/funkey", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the FunKey S libraries from %s\n", f);
+            if (fw_stage_funkey(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: funkey firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a FunKey-OS SDK, or installing it failed\n", f);
+            continue;
+        }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
             snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib", fwdir);
             if (stat(dest, &st) == 0) continue;
@@ -534,14 +543,34 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
    whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>.
    The desktop file found first also picks the console: an OPK built for both runs as the
    GCW Zero's, one with only default.retrofw.desktop on RetroFW. */
+/* the first file in dir whose name ends in suffix */
+static int find_suffix(const char *dir, const char *suffix, char *out, size_t cap) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *de;
+    size_t sl = strlen(suffix);
+    int found = 0;
+    while (!found && (de = readdir(d))) {
+        size_t n = strlen(de->d_name);
+        if (n > sl && !strcmp(de->d_name + n - sl, suffix)) {
+            snprintf(out, cap, "%s/%s", dir, de->d_name);
+            found = 1;
+        }
+    }
+    closedir(d);
+    return found;
+}
 static int opk_desktop_exec(const char *dir, char *cmd, size_t cap, const char **device) {
     static const char *const names[] = { "default.gcw0.desktop", "default.rg350.desktop",
-                                         "default.rs90.desktop", "default.retrofw.desktop", NULL };
-    static const char *const devices[] = { "gcw0", "gcw0", "gcw0", "retrofw" };
+                                         "default.rs90.desktop", "default.retrofw.desktop",
+                                         "*.funkey-s.desktop", NULL };
+    static const char *const devices[] = { "gcw0", "gcw0", "gcw0", "retrofw", "funkey" };
     char p[PATH_MAX], line[1024];
     cmd[0] = 0;
     for (int i = 0; names[i] && !cmd[0]; i++) {
-        snprintf(p, sizeof p, "%s/%s", dir, names[i]);
+        if (names[i][0] == '*') {   /* FunKey S: <anything>.funkey-s.desktop */
+            if (!find_suffix(dir, names[i] + 1, p, sizeof p)) continue;
+        } else snprintf(p, sizeof p, "%s/%s", dir, names[i]);
         FILE *f = fopen(p, "r");
         if (!f) continue;
         while (fgets(line, sizeof line, f)) {
@@ -588,7 +617,7 @@ static int opk_prepare(const char *opk, const char *cache_root, char *out, size_
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     if (!opk_desktop_exec(dir, cmd, sizeof cmd, device)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop or default.retrofw.desktop with an Exec= line\n", opk);
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop, default.retrofw.desktop or .funkey-s.desktop with an Exec= line\n", opk);
         return 0;
     }
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);

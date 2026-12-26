@@ -156,7 +156,8 @@ uint32_t load_elf(const char *path) {
     int dev = g_arch == ME_ARCH_MIPS ? 4 : -1;   /* MIPS = Dingux (Dingoo A320) */
     const char *envdev = dev < 0 ? getenv("MAGICEYES_DEVICE") : NULL;
     if (envdev) {
-        if (eq_ci(envdev, "miyoo")) dev = 5;
+        if (eq_ci(envdev, "funkey")) dev = 6;
+        else if (eq_ci(envdev, "miyoo")) dev = 5;
         else if (eq_ci(envdev, "pandora")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
@@ -166,6 +167,7 @@ uint32_t load_elf(const char *path) {
        GPH device or the Pandora (glibc) uses. A static EABI binary is a Miyoo build too: the GP2X
        and Wiz kernels are OABI-only, so their static titles are EABI version 0. */
     if (dev < 0 && strstr(interp, "ld-uClibc")) dev = 5;
+    if (dev < 0 && strstr(interp, "ld-musl-armhf")) dev = 6;   /* FunKey S: musl, hard float */
     if (dev < 0 && !interp[0] && (eh->e_flags & 0xff000000u) >= 0x04000000u) dev = 5;
     if (dev < 0 && !interp[0]) dev = 0;   /* static ELF -> GP2X */
     if (dev < 0) {
@@ -191,10 +193,11 @@ uint32_t load_elf(const char *path) {
         dev = caanoo ? 2 : (wiz ? 1 : (so3 ? 2 : 0));
     }
     g_device = dev;
+    if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,
-                         dev == 5 ? "Miyoo" : dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
+                         dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
     /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X
@@ -265,7 +268,7 @@ uint32_t setup_stack(int argc, char **argv) {
     if (g_device == 4 && getenv("MAGICEYES_DEVICE") && (!strcasecmp(getenv("MAGICEYES_DEVICE"), "gcw0") ||
                                                         !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
         envs[nenv++] = "SDL_NOMOUSE=1";
-    if (g_device == 5) {   /* Miyoo: one LCD mode, and no mouse */
+    if (g_device == 5 || g_device == 6) {   /* Miyoo, FunKey S: one LCD mode, and no mouse */
         envs[nenv++] = "SDL_FB_BROKEN_MODES=1";
         envs[nenv++] = "SDL_NOMOUSE=1";
     }
