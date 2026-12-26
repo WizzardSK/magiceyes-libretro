@@ -595,6 +595,9 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
+/* XSync extension (libXext): not there (Tubularix) */
+Bool XSyncQueryExtension(Display *d, int *ev, int *er) { (void)d; if (ev) *ev = 0; if (er) *er = 0; return False; }
+Status XSyncInitialize(Display *d, int *ma, int *mi) { (void)d; if (ma) *ma = 0; if (mi) *mi = 0; return 0; }
 /* no standard colormaps (TrueColor window): callers fall back to their own (Tubularix's GLUT-ish layer) */
 Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsigned long prop) {
     (void)d; (void)w; (void)prop; if (maps) *maps = NULL; if (n) *n = 0; return 0;
@@ -639,6 +642,50 @@ int XShmPixmapFormat(Display *d) { (void)d; return 2; }
 
 /* images: XPutImage of the screen is the frame */
 static int destroy_image(XImage *im) { if (!im) return 0; if (!im->obdata) free(im->data); free(im); return 1; }
+/* XGetPixel / XPutPixel / XAddPixel are macros over these (Allegro probes the visual's byte
+   layout with them: a NULL put_pixel was a jump to 0) */
+static unsigned long img_get_pixel(XImage *im, int x, int y) {
+    const uint8_t *row = (const uint8_t *)im->data + (size_t)y * im->bytes_per_line;
+    switch (im->bits_per_pixel) {
+    case 32: return ((const uint32_t *)row)[x];
+    case 16: return ((const uint16_t *)row)[x];
+    case 8: return row[x];
+    default: return 0;
+    }
+}
+static int img_put_pixel(XImage *im, int x, int y, unsigned long v) {
+    uint8_t *row = (uint8_t *)im->data + (size_t)y * im->bytes_per_line;
+    switch (im->bits_per_pixel) {
+    case 32: ((uint32_t *)row)[x] = (uint32_t)v; break;
+    case 16: ((uint16_t *)row)[x] = (uint16_t)v; break;
+    case 8: row[x] = (uint8_t)v; break;
+    }
+    return 1;
+}
+static int img_add_pixel(XImage *im, long v) {
+    for (int y = 0; y < im->height; y++)
+        for (int x = 0; x < im->width; x++) img_put_pixel(im, x, y, img_get_pixel(im, x, y) + (unsigned long)v);
+    return 1;
+}
+XImage *XCreateImage(Display *d, Visual *v, unsigned depth, int format, int offset, char *data, unsigned w,
+                     unsigned h, int pad, int bpl);
+static XImage *img_sub_image(XImage *im, int x, int y, unsigned w, unsigned h) {
+    XImage *s = XCreateImage(NULL, NULL, (unsigned)im->depth, im->format, 0, NULL, w, h, im->bitmap_pad, 0);
+    if (!s) return NULL;
+    s->data = calloc(1, (size_t)s->bytes_per_line * h);
+    if (!s->data) { free(s); return NULL; }
+    for (unsigned j = 0; j < h; j++)
+        for (unsigned i = 0; i < w; i++) img_put_pixel(s, (int)i, (int)j, img_get_pixel(im, x + (int)i, y + (int)j));
+    return s;
+}
+static void img_funcs(XImage *im) {
+    im->f.create_image = (XImage *(*)())XCreateImage;
+    im->f.destroy_image = destroy_image;
+    im->f.get_pixel = (unsigned long (*)())img_get_pixel;
+    im->f.put_pixel = (int (*)())img_put_pixel;
+    im->f.sub_image = (XImage *(*)())img_sub_image;
+    im->f.add_pixel = (int (*)())img_add_pixel;
+}
 XImage *XCreateImage(Display *d, Visual *v, unsigned depth, int format, int offset, char *data, unsigned w,
                      unsigned h, int pad, int bpl) {
     (void)d; (void)v; (void)offset;
@@ -650,7 +697,7 @@ XImage *XCreateImage(Display *d, Visual *v, unsigned depth, int format, int offs
     im->bytes_per_line = bpl ? bpl : (int)((w * im->bits_per_pixel / 8 + 3) & ~3u);
     im->red_mask = depth > 16 ? 0xFF0000 : 0xF800; im->green_mask = depth > 16 ? 0xFF00 : 0x07E0;
     im->blue_mask = depth > 16 ? 0xFF : 0x1F;
-    im->f.destroy_image = destroy_image;
+    img_funcs(im);
     return im;
 }
 XImage *XShmCreateImage(Display *d, Visual *v, unsigned depth, int format, char *data, XShmSegmentInfo *s,
@@ -660,7 +707,7 @@ XImage *XShmCreateImage(Display *d, Visual *v, unsigned depth, int format, char 
     return im;
 }
 int XDestroyImage(XImage *im) { return destroy_image(im); }
-int XInitImage(XImage *im) { if (im) im->f.destroy_image = destroy_image; return 1; }
+int XInitImage(XImage *im) { if (im) img_funcs(im); return 1; }
 
 static long now_ms(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
