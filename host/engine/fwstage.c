@@ -750,12 +750,19 @@ int fw_is_funkey(const char *file) {
     fclose(f);
     return got == 3 && h[0] == 0x1f && h[1] == 0x8b && h[2] == 8;
 }
-/* the path below .../sysroot/ when it is a file to keep: lib/ or usr/lib/, a shared library */
+/* the path below .../sysroot/ when it is a file to keep: a shared library of lib/ or usr/lib/,
+   or ALSA's configuration (usr/share/alsa, cards, pcm: without it the console's alsa-lib reads
+   the host's, which names a PipeWire plugin) */
 static const char *funkey_rel(const char *path) {
     const char *r = strstr(path, "-linux-musleabihf/sysroot/");
     if (!r) return NULL;
     r += strlen("-linux-musleabihf/sysroot/");
     const char *f;
+    static const char *const alsa[] = { "usr/share/alsa/cards/", "usr/share/alsa/pcm/", "usr/share/alsa/", NULL };
+    for (int i = 0; alsa[i]; i++) {
+        size_t n = strlen(alsa[i]);
+        if (!strncmp(r, alsa[i], n)) return r[n] && !strchr(r + n, '/') ? r : NULL;
+    }
     if (!strncmp(r, "lib/", 4)) f = r + 4;
     else if (!strncmp(r, "usr/lib/", 8)) f = r + 8;
     else return NULL;
@@ -776,7 +783,8 @@ static int funkey_cb(void *ud, const char *path, int type, const char *link,
     return collect_cb(ud, r, type, link, data, size, mode);
 }
 int fw_stage_funkey(const char *file, const char *destdir) {
-    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
     struct gzs *g = malloc(sizeof *g);
     if (!g) return -1;
     if (gzs_open(g, file)) { free(g); return -1; }
