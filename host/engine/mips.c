@@ -301,7 +301,11 @@ static long mips_translate(uint32_t mnr, uint32_t a[6]) {
         if (a[0] == 2001) {   /* MIPS_ATOMIC_SET(addr, new): old value; under the big lock */
             uint32_t old = rd32(a[1]); wr32(a[1], a[2]); return (long)old; }
         return 0;
-    case -6: return 0;                                                /* set_thread_area */
+    case -6: {   /* set_thread_area(tp): NPTL uClibc reads it back with rdhwr $29 (UserLocal) */
+        uc_reg_write(g_uc, UC_MIPS_REG_CP0_USERLOCAL, &a[0]);
+        g_self->tls = a[0];
+        return 0;
+    }
     case -7: {                                                        /* pipe(): fds in v0, v1 */
         uint32_t s = scratch();
         long r = sys_dispatch(42, s, 0, 0, 0, 0, 0);

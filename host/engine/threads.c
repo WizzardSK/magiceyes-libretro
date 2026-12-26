@@ -148,6 +148,7 @@ void *thread_entry(void *arg) {
     g_self = t;
     g_uc = t->uc;
     if (g_arch == ME_ARCH_ARM) uc_mem_write(g_uc, 0xffff0ff0u, &t->tls, 4);   /* this thread's kuser TLS slot */
+    else uc_reg_write(g_uc, UC_MIPS_REG_CP0_USERLOCAL, &t->tls);   /* MIPS: the thread pointer rdhwr $29 reads */
     struct me_fault flt = {0};
     guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */
     if (flt.faulted) {       /* a worker host fault: flag the crash + tear the whole game down */
