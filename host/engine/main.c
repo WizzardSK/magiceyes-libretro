@@ -293,6 +293,10 @@ static void *helper_thread(void *arg) {
                own ~60fps cap rate-limits this 2ms loop) until flips resume; a per-frame flipper
                (Payback) refreshes last_ready every frame and never takes this path. */
             if (fresh || now - last_ready > 0.25) guarded_present();
+        } else if (!g_reloading && g_drm_used) {
+            /* KMS: the plane scans out between commits, so a title that draws into the buffer
+               it committed once (SDL without SDL_DOUBLEBUF: the RS-90's Snake) still shows */
+            guarded_present();
         }
         if (!g_reloading && acaddr) { uint32_t *p = guest_to_host(acaddr); if (p) *p = 0; }
         pthread_mutex_unlock(&g_present_lock);
