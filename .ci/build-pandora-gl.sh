@@ -1,0 +1,42 @@
+#!/bin/bash
+# Cross-compile the OpenPandora GL and X11 stand-ins into $1 (default .): libglpass.so (EGL,
+# GLES 1.1 and GLES 2.0 passed through to the host GPU, guest/src/glpass.c), the sonames games
+# link against (libEGL, libGLES_CM, libGLESv1_CM, libGLESv2: empty libraries that only need
+# libglpass.so), and libX11.so.6 (guest/src/fakex11.c). Same Wheezy armel sysroot and flags as
+# build-pandora-shim.sh; the engine loads them from rootfs-eabi/pandora in place of the firmware's.
+set -eu
+OUT="$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+CC="${CC:-arm-linux-gnueabi-gcc}"
+BASE="${DEBIAN_MIRROR:-http://archive.debian.org/debian}"
+MA=arm-linux-gnueabi
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+command -v "$CC" >/dev/null || { echo "need $CC (apt install gcc-arm-linux-gnueabi)"; exit 1; }
+curl -sfL "$BASE/dists/wheezy/main/binary-armel/Packages.gz" -o "$W/P.gz"
+deb_path(){ zcat "$W/P.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
+SYS="$W/sys"; mkdir -p "$SYS"
+for p in libc6 libc6-dev linux-libc-dev; do
+  curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
+  dpkg-deb -x "$W/$p.deb" "$SYS"
+done
+GCCINC="$($CC -print-file-name=include)"
+cc(){ $CC -shared -fPIC -O2 -std=gnu99 -D_GNU_SOURCE \
+   -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector -D_FORTIFY_SOURCE=0 \
+   --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" -L "$OUT" \
+   -nostdinc -I "$REPO/guest/src" -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" \
+   -isystem "$SYS/usr/include" "$@"; }
+python3 "$REPO/tools/glpass/gen_glpass.py"
+cc -Wl,-soname,libglpass.so -o "$OUT/libglpass.so" "$REPO/guest/src/glpass.c"
+echo > "$W/empty.c"
+for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 \
+          libGLESv2.so libGLESv2.so.2; do
+  cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -lglpass
+done
+cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt
+for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6; do
+  bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
+        | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
+  [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
+done
+readelf -d "$OUT/libGLESv2.so.2" | grep -E "NEEDED|SONAME"
+ls -la "$OUT"

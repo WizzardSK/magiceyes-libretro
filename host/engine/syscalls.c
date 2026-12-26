@@ -288,15 +288,15 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
-    if (g_device == 3) {
-        /* OpenPandora: our SDL shim built against stock SDL 1.2 headers, with the Pandora keys
-           (rootfs-eabi/pandora, from the core's release), in place of the Wiz/Caanoo one. */
+    if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
+        /* OpenPandora: our libraries in rootfs-eabi/pandora (from the core's release) win over
+           the Wiz/Caanoo shim and the firmware's own: the SDL shim built against stock SDL 1.2
+           headers with the Pandora keys, EGL/GLES passed to the host GPU, the X11 stand-in. */
         const char *b = strrchr(guest, '/') + 1;
-        if ((!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9)) &&
-            !strncmp(b, "libSDL-1.2.so.0", 15)) {
-            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/pandora/libSDL-1.2.so.0", g_rootfs);
-            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
-        }
+        char pp[PATH_MAX];
+        snprintf(pp, sizeof pp, "%s/pandora/%s", g_rootfs,
+                 !strncmp(b, "libSDL-1.2.so.0", 15) ? "libSDL-1.2.so.0" : b);
+        if (*b && stat(pp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", pp); return 1; }
     }
     if (stat(hp, &s) != 0) {
         /* OpenPandora: the libraries rootfs-eabi lacks (SDL_mixer, SDL_image, libts-1.0...) come
@@ -1502,6 +1502,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case ME_NR_GL_CLEAR:   glr_clear(a0);  return 0;
     case ME_NR_GL_DRAW:    glr_draw(a0);   return 0;
     case ME_NR_GL_PRESENT: glr_present();  return 0;
+    case ME_NR_GLP:        return glp_syscall(a0, a1);
     case 5: {  /* open(path, flags, mode) */
         char p[1024]; read_cstr(a0, p, sizeof p);
         int d = dev_open(p); if (d >= 0) return d;

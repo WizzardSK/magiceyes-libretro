@@ -13,6 +13,14 @@
 #define ME_NR_GL_CLEAR    0x000E0002u   /* r0=packed RGBA8 (a<<24|b<<16|g<<8|r) : clear cbuf */
 #define ME_NR_GL_DRAW     0x000E0003u   /* r0=guest ptr to struct gl_draw : rasterize one draw */
 #define ME_NR_GL_PRESENT  0x000E0004u   /* present cbuf -> shm RGB565 (frame_seq++) */
+/* GLES pass-through (OpenPandora, guest/src/glpass.c -> host/engine/glpass.c): r0 = the call's
+   number (GLP_* from glpass_gen.h, or EGLP_* below), r1 = guest pointer to its argument words */
+#define ME_NR_GLP         0x000E0010u
+enum { EGLP_GetError = 0x10000, EGLP_GetDisplay, EGLP_Initialize, EGLP_Terminate, EGLP_QueryString,
+       EGLP_GetConfigs, EGLP_ChooseConfig, EGLP_GetConfigAttrib, EGLP_CreateWindowSurface,
+       EGLP_CreatePbufferSurface, EGLP_DestroySurface, EGLP_QuerySurface, EGLP_ReleaseThread,
+       EGLP_CreateContext, EGLP_DestroyContext, EGLP_MakeCurrent, EGLP_GetCurrent, EGLP_QueryContext,
+       EGLP_SwapBuffers, EGLP_END };
 
 /* Telemetry: the guest shims surface an unsupported feature into the engine's structured run
    report (host/engine/report.h) by writing a sentinel line to stderr -- "\x01MR <kind> <code>

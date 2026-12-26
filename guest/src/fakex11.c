@@ -1,0 +1,384 @@
+/* OpenPandora libX11 stand-in: an X server of one 800x480 screen and no clients.
+ *
+ * Pandora games open the X display for two reasons. GL games need a window to hand to
+ * eglCreateWindowSurface (our EGL, guest/src/glpass.c, ignores which). A few draw with XPutImage
+ * or MIT-SHM, and those images go into the shm framebuffer here, as the SDL shim's screen does.
+ * Input stays with the SDL shim: the event queue here is always empty.
+ *
+ * The Display and Screen structures are the public 32-bit Xlib layout (_XPrivDisplay in Xlib.h),
+ * because the DefaultScreen / RootWindow / DisplayWidth macros read their fields directly. Every
+ * other call is a stub that succeeds with nothing to report.
+ *
+ * Built for EABI only (OpenPandora): see .ci/build-pandora-shim.sh. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <time.h>
+#include <sys/mman.h>
+#include <sys/shm.h>
+#include "gp2xshm.h"
+
+typedef unsigned long XID, Window, Drawable, Pixmap, Cursor, Colormap, Atom, VisualID, Time, KeySym, Font;
+typedef int Bool, Status;
+typedef char *XPointer;
+typedef unsigned char KeyCode;
+#define True 1
+#define False 0
+#define SCR_W 800
+#define SCR_H 480
+#define ROOT 0x100
+#define VISUAL_ID 0x21
+
+typedef struct { void *ext_data; VisualID visualid; int class_; unsigned long red_mask, green_mask, blue_mask;
+                 int bits_per_rgb, map_entries; } Visual;
+typedef struct { int depth, nvisuals; Visual *visuals; } Depth;
+typedef struct {
+    void *ext_data; void *display; Window root; int width, height, mwidth, mheight, ndepths; Depth *depths;
+    int root_depth; Visual *root_visual; void *default_gc; Colormap cmap;
+    unsigned long white_pixel, black_pixel; int max_maps, min_maps, backing_store; Bool save_unders;
+    long root_input_mask;
+} Screen;
+typedef struct {
+    void *ext_data, *private1; int fd, private2, proto_major_version, proto_minor_version; char *vendor;
+    XID private3, private4, private5; int private6; XID (*resource_alloc)(void *);
+    int byte_order, bitmap_unit, bitmap_pad, bitmap_bit_order, nformats; void *pixmap_format;
+    int private8, release; void *private9, *private10; int qlen;
+    unsigned long last_request_read, request; XPointer private11, private12, private13, private14;
+    unsigned max_request_size; void *db; int (*private15)(void *); char *display_name;
+    int default_screen, nscreens; Screen *screens; unsigned long motion_buffer, private16;
+    int min_keycode, max_keycode; XPointer private17, private18; int private19; char *xdefaults;
+    /* ours, past the public part */
+    Screen screen; Visual visual; Depth depth; char gc[64];
+} Display;
+
+typedef struct { Visual *visual; VisualID visualid; int screen, depth, class_;
+                 unsigned long red_mask, green_mask, blue_mask; int colormap_size, bits_per_rgb; } XVisualInfo;
+typedef struct _XImage {
+    int width, height, xoffset, format; char *data; int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad;
+    int depth, bytes_per_line, bits_per_pixel; unsigned long red_mask, green_mask, blue_mask; XPointer obdata;
+    struct { struct _XImage *(*create_image)(); int (*destroy_image)(struct _XImage *);
+             unsigned long (*get_pixel)(); int (*put_pixel)(); struct _XImage *(*sub_image)(); int (*add_pixel)(); } f;
+} XImage;
+typedef struct { unsigned long shmseg; int shmid; char *shmaddr; Bool readOnly; } XShmSegmentInfo;
+typedef union { int type; long pad[24]; } XEvent;
+typedef struct { int x, y, width, height, border_width, depth; Visual *visual; Window root; int class_, bit_gravity,
+                 win_gravity, backing_store; unsigned long backing_planes, backing_pixel; Bool save_under;
+                 Colormap colormap; Bool map_installed; int map_state; long all_event_masks, your_event_mask,
+                 do_not_propagate_mask; Bool override_redirect; Screen *screen; } XWindowAttributes;
+
+static Display *g_dpy;
+static gp2x_shm_t *g_shm;
+static unsigned long g_next_id = 0x400000;
+
+static void shm_attach(void) {
+    if (g_shm) return;
+    char path[64]; snprintf(path, sizeof path, "/dev/shm%s", GP2XSHM_NAME);
+    int fd = open(path, O_RDWR);
+    if (fd < 0) return;
+    void *p = mmap(NULL, sizeof(gp2x_shm_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p != MAP_FAILED) g_shm = p;
+}
+
+Display *XOpenDisplay(const char *name) {
+    (void)name;
+    if (g_dpy) return g_dpy;
+    Display *d = calloc(1, sizeof *d);
+    if (!d) return NULL;
+    d->fd = -1; d->proto_major_version = 11; d->vendor = "magiceyes"; d->release = 1;
+    d->byte_order = 0; d->bitmap_unit = 32; d->bitmap_pad = 32; d->max_request_size = 65535;
+    d->display_name = ":0.0"; d->nscreens = 1; d->screens = &d->screen; d->min_keycode = 8; d->max_keycode = 255;
+    d->visual.visualid = VISUAL_ID; d->visual.class_ = 4; /* TrueColor */
+    d->visual.red_mask = 0xF800; d->visual.green_mask = 0x07E0; d->visual.blue_mask = 0x001F;
+    d->visual.bits_per_rgb = 6; d->visual.map_entries = 64;
+    d->depth.depth = 16; d->depth.nvisuals = 1; d->depth.visuals = &d->visual;
+    Screen *s = &d->screen;
+    s->display = d; s->root = ROOT; s->width = SCR_W; s->height = SCR_H; s->mwidth = 92; s->mheight = 55;
+    s->ndepths = 1; s->depths = &d->depth; s->root_depth = 16; s->root_visual = &d->visual;
+    s->default_gc = d->gc; s->cmap = 0x20; s->white_pixel = 0xFFFF; s->black_pixel = 0;
+    s->max_maps = s->min_maps = 1;
+    shm_attach();
+    return g_dpy = d;
+}
+int XCloseDisplay(Display *d) { (void)d; return 0; }
+char *XDisplayName(const char *s) { return (char *)(s ? s : ":0.0"); }
+int XDefaultScreen(Display *d) { (void)d; return 0; }
+Screen *XDefaultScreenOfDisplay(Display *d) { return &d->screen; }
+Screen *XScreenOfDisplay(Display *d, int n) { (void)n; return &d->screen; }
+Window XRootWindow(Display *d, int n) { (void)d; (void)n; return ROOT; }
+Window XDefaultRootWindow(Display *d) { (void)d; return ROOT; }
+Window XRootWindowOfScreen(Screen *s) { (void)s; return ROOT; }
+Visual *XDefaultVisual(Display *d, int n) { (void)n; return &d->visual; }
+int XDefaultDepth(Display *d, int n) { (void)d; (void)n; return 16; }
+Colormap XDefaultColormap(Display *d, int n) { (void)d; (void)n; return 0x20; }
+void *XDefaultGC(Display *d, int n) { (void)n; return d->gc; }
+int XDisplayWidth(Display *d, int n) { (void)d; (void)n; return SCR_W; }
+int XDisplayHeight(Display *d, int n) { (void)d; (void)n; return SCR_H; }
+int XDisplayWidthMM(Display *d, int n) { (void)d; (void)n; return 92; }
+int XDisplayHeightMM(Display *d, int n) { (void)d; (void)n; return 55; }
+int XScreenCount(Display *d) { (void)d; return 1; }
+int XConnectionNumber(Display *d) { (void)d; return -1; }
+unsigned long XBlackPixel(Display *d, int n) { (void)d; (void)n; return 0; }
+unsigned long XWhitePixel(Display *d, int n) { (void)d; (void)n; return 0xFFFF; }
+VisualID XVisualIDFromVisual(Visual *v) { return v ? v->visualid : VISUAL_ID; }
+
+static void fill_vinfo(Display *d, XVisualInfo *v) {
+    memset(v, 0, sizeof *v);
+    v->visual = &d->visual; v->visualid = VISUAL_ID; v->depth = 16; v->class_ = 4;
+    v->red_mask = 0xF800; v->green_mask = 0x07E0; v->blue_mask = 0x1F; v->colormap_size = 64; v->bits_per_rgb = 6;
+}
+XVisualInfo *XGetVisualInfo(Display *d, long mask, XVisualInfo *tmpl, int *n) {
+    (void)mask; (void)tmpl;
+    XVisualInfo *v = malloc(sizeof *v);
+    if (!v) { if (n) *n = 0; return NULL; }
+    fill_vinfo(d, v); if (n) *n = 1;
+    return v;
+}
+Status XMatchVisualInfo(Display *d, int screen, int depth, int class_, XVisualInfo *v) {
+    (void)screen; (void)depth; (void)class_; fill_vinfo(d, v); return 1;
+}
+int XFree(void *p) { free(p); return 1; }
+
+/* windows: ids only */
+Window XCreateWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw, int depth,
+                     unsigned cls, Visual *vis, unsigned long mask, void *attrs) {
+    (void)d; (void)parent; (void)x; (void)y; (void)w; (void)h; (void)bw; (void)depth; (void)cls; (void)vis;
+    (void)mask; (void)attrs;
+    return g_next_id++;
+}
+Window XCreateSimpleWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw,
+                           unsigned long border, unsigned long bg) {
+    (void)d; (void)parent; (void)x; (void)y; (void)w; (void)h; (void)bw; (void)border; (void)bg;
+    return g_next_id++;
+}
+Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; (void)w; (void)v; (void)alloc; return g_next_id++; }
+Pixmap XCreatePixmap(Display *d, Drawable w, unsigned wd, unsigned h, unsigned depth) {
+    (void)d; (void)w; (void)wd; (void)h; (void)depth; return g_next_id++;
+}
+Pixmap XCreateBitmapFromData(Display *d, Drawable w, const char *data, unsigned wd, unsigned h) {
+    (void)d; (void)w; (void)data; (void)wd; (void)h; return g_next_id++;
+}
+Cursor XCreatePixmapCursor(Display *d, Pixmap s, Pixmap m, void *fg, void *bg, unsigned x, unsigned y) {
+    (void)d; (void)s; (void)m; (void)fg; (void)bg; (void)x; (void)y; return g_next_id++;
+}
+Cursor XCreateFontCursor(Display *d, unsigned shape) { (void)d; (void)shape; return g_next_id++; }
+void *XCreateGC(Display *d, Drawable w, unsigned long mask, void *v) { (void)w; (void)mask; (void)v; return d->gc; }
+Status XGetWindowAttributes(Display *d, Window w, XWindowAttributes *a) {
+    (void)w; memset(a, 0, sizeof *a);
+    a->width = SCR_W; a->height = SCR_H; a->depth = 16; a->visual = &d->visual; a->root = ROOT;
+    a->class_ = 1; a->map_state = 2; a->screen = &d->screen; a->colormap = 0x20;
+    return 1;
+}
+Status XGetGeometry(Display *d, Drawable w, Window *root, int *x, int *y, unsigned *wd, unsigned *h,
+                    unsigned *bw, unsigned *depth) {
+    (void)d; (void)w;
+    if (root) *root = ROOT; if (x) *x = 0; if (y) *y = 0; if (wd) *wd = SCR_W; if (h) *h = SCR_H;
+    if (bw) *bw = 0; if (depth) *depth = 16;
+    return 1;
+}
+Bool XTranslateCoordinates(Display *d, Window a, Window b, int x, int y, int *dx, int *dy, Window *child) {
+    (void)d; (void)a; (void)b; if (dx) *dx = x; if (dy) *dy = y; if (child) *child = 0; return True;
+}
+Bool XQueryPointer(Display *d, Window w, Window *root, Window *child, int *rx, int *ry, int *wx, int *wy,
+                   unsigned *mask) {
+    (void)d; (void)w;
+    if (root) *root = ROOT; if (child) *child = 0; if (rx) *rx = 0; if (ry) *ry = 0;
+    if (wx) *wx = 0; if (wy) *wy = 0; if (mask) *mask = 0;
+    return True;
+}
+
+/* Atoms: a name table, so XGetAtomName gives back what XInternAtom was given */
+static char *g_atoms[512];
+static int g_natoms;
+Atom XInternAtom(Display *d, const char *name, Bool only_if_exists) {
+    (void)d;
+    if (!name) return 0;
+    for (int i = 0; i < g_natoms; i++) if (!strcmp(g_atoms[i], name)) return (Atom)(i + 100);
+    if (only_if_exists || g_natoms >= 512) return 0;
+    g_atoms[g_natoms] = strdup(name);
+    return (Atom)(100 + g_natoms++);
+}
+Status XInternAtoms(Display *d, char **names, int n, Bool only_if_exists, Atom *out) {
+    for (int i = 0; i < n; i++) out[i] = XInternAtom(d, names[i], only_if_exists);
+    return 1;
+}
+char *XGetAtomName(Display *d, Atom a) {
+    (void)d;
+    return a >= 100 && a < (Atom)(100 + g_natoms) ? strdup(g_atoms[a - 100]) : NULL;
+}
+
+/* events: none ever come; the SDL shim owns input */
+int XPending(Display *d) { (void)d; return 0; }
+int XEventsQueued(Display *d, int mode) { (void)d; (void)mode; return 0; }
+int XNextEvent(Display *d, XEvent *e) {
+    (void)d; memset(e, 0, sizeof *e);
+    for (;;) { struct timespec t = { 1, 0 }; nanosleep(&t, NULL); }
+    return 0;
+}
+int XPeekEvent(Display *d, XEvent *e) { return XNextEvent(d, e); }
+int XMaskEvent(Display *d, long mask, XEvent *e) { (void)mask; return XNextEvent(d, e); }
+int XWindowEvent(Display *d, Window w, long mask, XEvent *e) { (void)w; (void)mask; return XNextEvent(d, e); }
+Bool XCheckMaskEvent(Display *d, long m, XEvent *e) { (void)d; (void)m; (void)e; return False; }
+Bool XCheckWindowEvent(Display *d, Window w, long m, XEvent *e) { (void)d; (void)w; (void)m; (void)e; return False; }
+Bool XCheckTypedEvent(Display *d, int t, XEvent *e) { (void)d; (void)t; (void)e; return False; }
+Bool XCheckTypedWindowEvent(Display *d, Window w, int t, XEvent *e) { (void)d; (void)w; (void)t; (void)e; return False; }
+Bool XCheckIfEvent(Display *d, XEvent *e, Bool (*p)(Display *, XEvent *, XPointer), XPointer a) {
+    (void)d; (void)e; (void)p; (void)a; return False;
+}
+Status XSendEvent(Display *d, Window w, Bool prop, long mask, XEvent *e) { (void)d; (void)w; (void)prop; (void)mask; (void)e; return 1; }
+int XPutBackEvent(Display *d, XEvent *e) { (void)d; (void)e; return 0; }
+
+/* properties: nothing is stored, nothing is found */
+int XGetWindowProperty(Display *d, Window w, Atom p, long off, long len, Bool del, Atom req, Atom *type,
+                       int *fmt, unsigned long *n, unsigned long *after, unsigned char **prop) {
+    (void)d; (void)w; (void)p; (void)off; (void)len; (void)del; (void)req;
+    if (type) *type = 0; if (fmt) *fmt = 0; if (n) *n = 0; if (after) *after = 0; if (prop) *prop = NULL;
+    return 0;
+}
+Window XGetSelectionOwner(Display *d, Atom s) { (void)d; (void)s; return 0; }
+KeySym XLookupKeysym(void *ev, int index) { (void)ev; (void)index; return 0; }
+int XLookupString(void *ev, char *buf, int n, KeySym *ks, void *st) {
+    (void)ev; (void)buf; (void)n; (void)st; if (ks) *ks = 0; return 0;
+}
+KeySym XKeycodeToKeysym(Display *d, KeyCode k, int i) { (void)d; (void)k; (void)i; return 0; }
+KeyCode XKeysymToKeycode(Display *d, KeySym k) { (void)d; (void)k; return 0; }
+KeySym XStringToKeysym(const char *s) { (void)s; return 0; }
+char *XKeysymToString(KeySym k) { (void)k; return NULL; }
+int XGrabPointer(Display *d, Window w, Bool oe, unsigned m, int pm, int km, Window c, Cursor cu, Time t) {
+    (void)d; (void)w; (void)oe; (void)m; (void)pm; (void)km; (void)c; (void)cu; (void)t; return 0;   /* GrabSuccess */
+}
+int XGrabKeyboard(Display *d, Window w, Bool oe, int pm, int km, Time t) {
+    (void)d; (void)w; (void)oe; (void)pm; (void)km; (void)t; return 0;
+}
+typedef int (*XErrorHandler)(Display *, void *);
+typedef int (*XIOErrorHandler)(Display *);
+XErrorHandler XSetErrorHandler(XErrorHandler h) { (void)h; return NULL; }
+XIOErrorHandler XSetIOErrorHandler(XIOErrorHandler h) { (void)h; return NULL; }
+Status XInitThreads(void) { return 1; }
+void XLockDisplay(Display *d) { (void)d; }
+void XUnlockDisplay(Display *d) { (void)d; }
+int XGetErrorText(Display *d, int code, char *buf, int n) { (void)d; (void)code; if (n > 0) buf[0] = 0; return 0; }
+void *XSetLocaleModifiers(const char *m) { (void)m; return ""; }
+Bool XSupportsLocale(void) { return True; }
+void *XOpenIM(Display *d, void *db, char *rn, char *rc) { (void)d; (void)db; (void)rn; (void)rc; return NULL; }
+Bool XQueryExtension(Display *d, const char *name, int *op, int *ev, int *err) {
+    (void)d;
+    Bool shm = name && !strcmp(name, "MIT-SHM");
+    if (op) *op = shm ? 130 : 0; if (ev) *ev = shm ? 65 : 0; if (err) *err = shm ? 128 : 0;
+    return shm;
+}
+char **XListExtensions(Display *d, int *n) {
+    (void)d; char **l = malloc(2 * sizeof *l);
+    if (l) { l[0] = "MIT-SHM"; l[1] = NULL; }
+    if (n) *n = l ? 1 : 0;
+    return l;
+}
+int XFreeExtensionList(char **l) { free(l); return 1; }
+
+/* everything else that only talks to the server: succeeds, has no effect */
+#define NOP(name) int name() { return 1; }
+NOP(XMapWindow) NOP(XMapRaised) NOP(XMapSubwindows) NOP(XUnmapWindow) NOP(XDestroyWindow) NOP(XRaiseWindow)
+NOP(XLowerWindow) NOP(XMoveWindow) NOP(XResizeWindow) NOP(XMoveResizeWindow) NOP(XConfigureWindow)
+NOP(XReparentWindow) NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
+NOP(XChangeWindowAttributes) NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
+NOP(XSetWMProperties) NOP(XSetWMHints) NOP(XSetWMNormalHints) NOP(XSetNormalHints) NOP(XSetSizeHints)
+NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangeProperty) NOP(XDeleteProperty)
+NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell) NOP(XAutoRepeatOn)
+NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
+NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor) NOP(XFreePixmap) NOP(XFreeGC)
+NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetForeground) NOP(XSetBackground)
+NOP(XFillRectangle) NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XCopyArea) NOP(XStoreColors)
+NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors) NOP(XSetFunction) NOP(XSetClipMask) NOP(XSetClipOrigin)
+NOP(XSetGraphicsExposures) NOP(XIconifyWindow) NOP(XWithdrawWindow) NOP(XSetCloseDownMode) NOP(XRefreshKeyboardMapping)
+NOP(XCloseIM) NOP(XDestroyIC) NOP(XSetICFocus) NOP(XUnsetICFocus) NOP(XFreeModifiermap) NOP(XFreeStringList)
+NOP(XNoOp) NOP(XResetScreenSaver) NOP(XForceScreenSaver) NOP(XSetScreenSaver) NOP(XKillClient)
+NOP(XShmDetach) NOP(XFreeColors) NOP(XChangeGC)
+#undef NOP
+Status XGetWMNormalHints(Display *d, Window w, void *h, long *s) { (void)d; (void)w; (void)h; if (s) *s = 0; return 0; }
+void *XAllocSizeHints(void) { return calloc(1, 128); }
+void *XAllocWMHints(void) { return calloc(1, 64); }
+void *XAllocClassHint(void) { return calloc(1, 16); }
+void *XCreateIC(void *im, ...) { (void)im; return NULL; }
+void *XGetModifierMapping(Display *d) { (void)d; return calloc(1, 64); }
+Status XGetInputFocus(Display *d, Window *w, int *r) { (void)d; if (w) *w = ROOT; if (r) *r = 1; return 1; }
+int XFlushGC(Display *d, void *gc) { (void)d; (void)gc; return 1; }
+unsigned long XNextRequest(Display *d) { (void)d; return 1; }
+unsigned long XLastKnownRequestProcessed(Display *d) { (void)d; return 1; }
+Status XShmQueryExtension(Display *d) { (void)d; return True; }
+Bool XShmQueryVersion(Display *d, int *maj, int *min, Bool *pix) {
+    (void)d; if (maj) *maj = 1; if (min) *min = 1; if (pix) *pix = False; return True;
+}
+Bool XShmAttach(Display *d, XShmSegmentInfo *s) { (void)d; (void)s; return True; }
+int XShmPixmapFormat(Display *d) { (void)d; return 2; }
+
+/* images: XPutImage of the screen is the frame */
+static int destroy_image(XImage *im) { if (!im) return 0; if (!im->obdata) free(im->data); free(im); return 1; }
+XImage *XCreateImage(Display *d, Visual *v, unsigned depth, int format, int offset, char *data, unsigned w,
+                     unsigned h, int pad, int bpl) {
+    (void)d; (void)v; (void)offset;
+    XImage *im = calloc(1, sizeof *im);
+    if (!im) return NULL;
+    im->width = (int)w; im->height = (int)h; im->format = format; im->data = data; im->depth = (int)depth;
+    im->bits_per_pixel = depth > 16 ? 32 : depth > 8 ? 16 : 8;
+    im->bitmap_pad = pad; im->bitmap_unit = 32;
+    im->bytes_per_line = bpl ? bpl : (int)((w * im->bits_per_pixel / 8 + 3) & ~3u);
+    im->red_mask = depth > 16 ? 0xFF0000 : 0xF800; im->green_mask = depth > 16 ? 0xFF00 : 0x07E0;
+    im->blue_mask = depth > 16 ? 0xFF : 0x1F;
+    im->f.destroy_image = destroy_image;
+    return im;
+}
+XImage *XShmCreateImage(Display *d, Visual *v, unsigned depth, int format, char *data, XShmSegmentInfo *s,
+                        unsigned w, unsigned h) {
+    XImage *im = XCreateImage(d, v, depth, format, 0, data, w, h, 32, 0);
+    if (im) im->obdata = (XPointer)s;
+    return im;
+}
+int XDestroyImage(XImage *im) { return destroy_image(im); }
+int XInitImage(XImage *im) { if (im) im->f.destroy_image = destroy_image; return 1; }
+
+static long now_ms(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
+    (void)d; (void)w; (void)gc;
+    if (!g_shm) shm_attach();
+    if (!g_shm || !im || !im->data) return 0;
+    if (dx < 0) { sx -= dx; wd += (unsigned)dx; dx = 0; }
+    if (dy < 0) { sy -= dy; ht += (unsigned)dy; dy = 0; }
+    if (dx + (int)wd > SCR_W) wd = (unsigned)(SCR_W - dx);
+    if (dy + (int)ht > SCR_H) ht = (unsigned)(SCR_H - dy);
+    uint16_t *dst = (uint16_t *)g_shm->pixels;
+    for (unsigned y = 0; y < ht; y++) {
+        const uint8_t *row = (const uint8_t *)im->data + (size_t)(sy + (int)y) * im->bytes_per_line;
+        uint16_t *o = dst + (size_t)(dy + (int)y) * GP2XSHM_MAXW + dx;
+        if (im->bits_per_pixel == 16) memcpy(o, row + sx * 2, wd * 2);
+        else if (im->bits_per_pixel == 32)
+            for (unsigned x = 0; x < wd; x++) {
+                uint32_t p = ((const uint32_t *)row)[sx + (int)x];
+                o[x] = (uint16_t)(((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x1F));
+            }
+    }
+    extern int magiceyes_gl_active __attribute__((weak));
+    if (&magiceyes_gl_active && magiceyes_gl_active) return 1;
+    g_shm->width = SCR_W; g_shm->height = SCR_H; g_shm->frame_seq++;
+    /* a frame a vsync, as the SDL shim's flip */
+    static long last;
+    long el;
+    while (last && (el = now_ms() - last) < 16) { struct timespec t = { 0, (16 - el) * 1000000L }; nanosleep(&t, NULL); }
+    last = now_ms();
+    return 1;
+}
+Bool XShmPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd,
+                  unsigned ht, Bool send_event) {
+    (void)send_event; return XPutImage(d, w, gc, im, sx, sy, dx, dy, wd, ht) ? True : False;
+}
+XImage *XGetImage(Display *d, Drawable w, int x, int y, unsigned wd, unsigned h, unsigned long planes, int fmt) {
+    (void)w; (void)x; (void)y; (void)planes;
+    char *data = calloc(1, (size_t)wd * h * 2);
+    return data ? XCreateImage(d, &d->visual, 16, fmt, 0, data, wd, h, 32, 0) : NULL;
+}

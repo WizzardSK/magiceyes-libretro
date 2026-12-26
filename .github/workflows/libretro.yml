@@ -132,6 +132,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi
           bash .ci/build-pandora-shim.sh "$PWD/pandora-libSDL-1.2.so.0"
+          bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
       - name: libretro-latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -143,6 +144,8 @@ jobs:
           mkdir eabi && tar xzf release-assets.tar.gz -C eabi --strip-components=1 assets/rootfs-eabi
           # OpenPandora games get our stock-SDL shim with the Pandora keys (engine: rootfs-eabi/pandora)
           mkdir -p eabi/rootfs-eabi/pandora && cp pandora-libSDL-1.2.so.0 eabi/rootfs-eabi/pandora/libSDL-1.2.so.0
+          # ... and EGL/GLES on the host GPU plus an X11 stand-in (engine: host/engine/glpass.c)
+          cp pandora-gl/lib* eabi/rootfs-eabi/pandora/
           (cd eabi && zip -qr9 ../dist/magiceyes_rootfs-eabi.zip rootfs-eabi)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \

@@ -154,6 +154,7 @@ void glr_resize(int w, int h);
 void glr_clear(uint32_t packed_rgba);
 void glr_draw(uint32_t desc_guest_ptr);   /* struct gl_draw in guest memory */
 void glr_present(void);
+long glp_syscall(uint32_t op, uint32_t argp);   /* glpass.c: the OpenPandora GLES pass-through */
 int  gl_owns_screen(void);                /* a GLES title is presenting -> gate the 2D fb present */
 
 /* ---- syscalls.c: device rootfs for the dynamic-linker path ---- */

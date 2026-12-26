@@ -37,7 +37,7 @@ else ifeq ($(platform),android)
   UNICORN_LIB := $(ME_UNICORN_FORK)/build-android/libunicorn.a
   CORE_FLAGS += -fPIC
   SHARED_FLAGS := -shared -Wl,--no-undefined -Wl,--version-script=host/libretro/libretro.map
-  CORE_LIBS := -lm -llog -static-libstdc++
+  CORE_LIBS := -lm -ldl -llog -static-libstdc++
 else
   ifeq ($(origin CC),default)
     CC := cc
@@ -46,7 +46,7 @@ else
   UNICORN_LIB := $(ME_UNICORN_FORK)/build/libunicorn.a
   CORE_FLAGS += -fPIC
   SHARED_FLAGS := -shared -Wl,--no-undefined -Wl,--version-script=host/libretro/libretro.map
-  CORE_LIBS := -lpthread -lm -lrt
+  CORE_LIBS := -lpthread -lm -lrt -ldl
 endif
 
 .PHONY: all clean

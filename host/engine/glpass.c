@@ -1,0 +1,516 @@
+/* OpenPandora GLES pass-through, the host end (the guest end and the reasons are in
+ * guest/src/glpass.c).
+ *
+ * A guest GL call arrives as ME_NR_GLP with its number and its argument words, and is made on the
+ * host's GLES of the same version: the function is looked up by name once (eglGetProcAddress), a
+ * pointer argument becomes the host pointer behind the guest address. Each guest thread is a host
+ * thread of its own, so a guest context made current on one is a host context current on the
+ * same thread, and no call has to be passed between threads.
+ *
+ * EGL is emulated here over the host's EGL, on Mesa's surfaceless platform where it has one (no
+ * window system, so nothing of X11 or Wayland is touched), else on the default display. The game
+ * sees one display and two configs (RGB565 with a 16-bit depth buffer, RGBA8888 with 24-bit depth
+ * and 8-bit stencil); every surface is a host pbuffer of a config that renders both GLES 1 and 2,
+ * the window surface the size of the screen. eglSwapBuffers reads the frame back and writes it
+ * into the shm framebuffer the core presents, as the SDL shim does with its screen.
+ *
+ * Linux and Android only, where there is an EGL to load: elsewhere eglInitialize fails, and the
+ * game reports it has no GL. */
+#include "engine.h"
+#include "glcmd.h"
+
+#include "glpass_gen.h"
+
+static int glp_log(void) { static int v = -1; if (v < 0) v = getenv("ME_GLPASS_LOG") ? 1 : 0; return v; }
+
+#if defined(__linux__) && !defined(ME_NO_GLPASS)
+#include <dlfcn.h>
+#include <pthread.h>
+
+typedef void *EGLDisplay, *EGLConfig, *EGLSurface, *EGLContext;
+typedef int32_t EGLint;
+typedef unsigned EGLBoolean;
+#define EGL_SUCCESS 0x3000
+#define EGL_NOT_INITIALIZED 0x3001
+#define EGL_BAD_ALLOC 0x3003
+#define EGL_BAD_ATTRIBUTE 0x3004
+#define EGL_BAD_CONFIG 0x3005
+#define EGL_BAD_CONTEXT 0x3006
+#define EGL_BAD_DISPLAY 0x3008
+#define EGL_BAD_MATCH 0x3009
+#define EGL_BAD_PARAMETER 0x300C
+#define EGL_BAD_SURFACE 0x300D
+#define EGL_BUFFER_SIZE 0x3020
+#define EGL_ALPHA_SIZE 0x3021
+#define EGL_BLUE_SIZE 0x3022
+#define EGL_GREEN_SIZE 0x3023
+#define EGL_RED_SIZE 0x3024
+#define EGL_DEPTH_SIZE 0x3025
+#define EGL_STENCIL_SIZE 0x3026
+#define EGL_CONFIG_CAVEAT 0x3027
+#define EGL_CONFIG_ID 0x3028
+#define EGL_MAX_PBUFFER_HEIGHT 0x302A
+#define EGL_MAX_PBUFFER_PIXELS 0x302B
+#define EGL_MAX_PBUFFER_WIDTH 0x302C
+#define EGL_NATIVE_RENDERABLE 0x302D
+#define EGL_NATIVE_VISUAL_ID 0x302E
+#define EGL_SAMPLES 0x3031
+#define EGL_SAMPLE_BUFFERS 0x3032
+#define EGL_SURFACE_TYPE 0x3033
+#define EGL_NONE 0x3038
+#define EGL_MIN_SWAP_INTERVAL 0x303B
+#define EGL_MAX_SWAP_INTERVAL 0x303C
+#define EGL_COLOR_BUFFER_TYPE 0x303F
+#define EGL_RENDERABLE_TYPE 0x3040
+#define EGL_CONFORMANT 0x3042
+#define EGL_VENDOR 0x3053
+#define EGL_VERSION 0x3054
+#define EGL_EXTENSIONS 0x3055
+#define EGL_HEIGHT 0x3056
+#define EGL_WIDTH 0x3057
+#define EGL_RENDER_BUFFER 0x3086
+#define EGL_BACK_BUFFER 0x3084
+#define EGL_CLIENT_APIS 0x308D
+#define EGL_RGB_BUFFER 0x308E
+#define EGL_SWAP_BEHAVIOR 0x3093
+#define EGL_BUFFER_DESTROYED 0x3095
+#define EGL_CONTEXT_CLIENT_TYPE 0x3097
+#define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#define EGL_OPENGL_ES_API 0x30A0
+#define EGL_PBUFFER_BIT 0x0001
+#define EGL_WINDOW_BIT 0x0004
+#define EGL_OPENGL_ES_BIT 0x0001
+#define EGL_OPENGL_ES2_BIT 0x0004
+#define EGL_DONT_CARE (-1)
+#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+
+static struct {
+    void *(*GetProcAddress)(const char *);
+    EGLDisplay (*GetDisplay)(void *);
+    EGLDisplay (*GetPlatformDisplayEXT)(unsigned, void *, const EGLint *);
+    EGLBoolean (*Initialize)(EGLDisplay, EGLint *, EGLint *);
+    EGLBoolean (*BindAPI)(unsigned);
+    EGLBoolean (*ChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
+    EGLContext (*CreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
+    EGLBoolean (*DestroyContext)(EGLDisplay, EGLContext);
+    EGLSurface (*CreatePbufferSurface)(EGLDisplay, EGLConfig, const EGLint *);
+    EGLBoolean (*DestroySurface)(EGLDisplay, EGLSurface);
+    EGLBoolean (*MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+    EGLint (*GetError)(void);
+    const char *(*QueryString)(EGLDisplay, EGLint);
+} E;
+static EGLDisplay g_hdpy;
+static EGLConfig g_hcfg;
+static int g_init = 0;            /* 0 not tried, 1 ok, -1 failed */
+static void *g_libgl[2];
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#define MAXOBJ 64
+static struct gctx { int used, ver; EGLContext h; } g_ctx[MAXOBJ];
+static struct gsurf { int used, w, h; EGLSurface hs; uint32_t *rb; } g_surf[MAXOBJ];
+static __thread int t_ctx, t_draw, t_read;           /* guest handles current on this thread */
+static __thread EGLint t_err = EGL_SUCCESS;
+
+static void *G(uint32_t a) { return a ? guest_to_host(a) : NULL; }
+static float F(uint32_t a) { float f; memcpy(&f, &a, 4); return f; }
+#define GLP_APIENTRY
+#include "glpass_gen.inc"
+
+static void *glp_fp[GLP_NOPS];
+static void *resolve(int op) {
+    if (glp_fp[op]) return glp_fp[op];
+    void *p = E.GetProcAddress ? E.GetProcAddress(glp_fname[op]) : NULL;
+    for (int i = 0; !p && i < 2; i++) if (g_libgl[i]) p = dlsym(g_libgl[i], glp_fname[op]);
+    if (!p && glp_log()) fprintf(stderr, "[glpass] no host %s\n", glp_fname[op]);
+    return glp_fp[op] = p;
+}
+static void *fn(const char *name) {   /* a GL function the host end calls itself */
+    for (int i = 0; i < GLP_NOPS; i++) if (!strcmp(glp_fname[i], name)) return resolve(i);
+    return NULL;
+}
+
+static int host_init(void) {
+    pthread_mutex_lock(&g_lock);
+    if (g_init) { pthread_mutex_unlock(&g_lock); return g_init > 0; }
+    g_init = -1;
+    void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) lib = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) { fprintf(stderr, "magiceyes: no libEGL on the host, OpenGL ES games cannot run\n");
+                pthread_mutex_unlock(&g_lock); return 0; }
+    g_libgl[0] = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+    if (!g_libgl[0]) g_libgl[0] = dlopen("libGLESv2.so", RTLD_NOW | RTLD_LOCAL);
+    g_libgl[1] = dlopen("libGLESv1_CM.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!g_libgl[1]) g_libgl[1] = dlopen("libGLESv1_CM.so", RTLD_NOW | RTLD_LOCAL);
+#define L(n) *(void **)&E.n = dlsym(lib, "egl" #n)
+    L(GetProcAddress); L(GetDisplay); L(Initialize); L(BindAPI); L(ChooseConfig); L(CreateContext);
+    L(DestroyContext); L(CreatePbufferSurface); L(DestroySurface); L(MakeCurrent); L(GetError); L(QueryString);
+#undef L
+    if (!E.GetDisplay || !E.Initialize || !E.ChooseConfig || !E.CreateContext || !E.MakeCurrent ||
+        !E.CreatePbufferSurface) { pthread_mutex_unlock(&g_lock); return 0; }
+    const char *cext = E.QueryString ? E.QueryString(NULL, EGL_EXTENSIONS) : NULL;
+    if (E.GetProcAddress) *(void **)&E.GetPlatformDisplayEXT = E.GetProcAddress("eglGetPlatformDisplayEXT");
+    g_hdpy = NULL;
+    if (cext && strstr(cext, "EGL_MESA_platform_surfaceless") && E.GetPlatformDisplayEXT)
+        g_hdpy = E.GetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+    if (!g_hdpy) g_hdpy = E.GetDisplay(NULL);
+    EGLint maj = 0, min = 0;
+    if (!g_hdpy || !E.Initialize(g_hdpy, &maj, &min)) {
+        fprintf(stderr, "magiceyes: the host EGL does not initialize, OpenGL ES games cannot run\n");
+        pthread_mutex_unlock(&g_lock); return 0;
+    }
+    if (E.BindAPI) E.BindAPI(EGL_OPENGL_ES_API);
+    static const EGLint want[][15] = {
+        { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES_BIT | EGL_OPENGL_ES2_BIT,
+          EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_NONE },
+        { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES_BIT | EGL_OPENGL_ES2_BIT,
+          EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 16, EGL_NONE },
+        { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+          EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 16, EGL_NONE },
+    };
+    EGLint n = 0;
+    for (unsigned i = 0; i < sizeof want / sizeof want[0] && !n; i++)
+        if (!E.ChooseConfig(g_hdpy, want[i], &g_hcfg, 1, &n)) n = 0;
+    if (!n) { fprintf(stderr, "magiceyes: the host EGL has no pbuffer config for OpenGL ES\n");
+              pthread_mutex_unlock(&g_lock); return 0; }
+    fprintf(stderr, "magiceyes: OpenGL ES on the host's EGL %d.%d (%s)\n", maj, min,
+            E.QueryString ? E.QueryString(g_hdpy, EGL_VENDOR) : "?");
+    g_init = 1;
+    pthread_mutex_unlock(&g_lock);
+    return 1;
+}
+
+static int rd(uint32_t ga, void *dst, size_t n) { return ga && uc_mem_read(g_uc, ga, dst, n) == UC_ERR_OK; }
+static void wr32(uint32_t ga, int32_t v) { if (ga) uc_mem_write(g_uc, ga, &v, 4); }
+
+/* ---- the virtual configs ---- */
+static const struct vcfg { EGLint id, r, g, b, a, depth, stencil; } g_vcfg[2] = {
+    { 1, 5, 6, 5, 0, 16, 0 }, { 2, 8, 8, 8, 8, 24, 8 },
+};
+static EGLint cfg_attr(const struct vcfg *c, EGLint attr, int *known) {
+    *known = 1;
+    switch (attr) {
+    case EGL_BUFFER_SIZE: return c->r + c->g + c->b + c->a;
+    case EGL_RED_SIZE: return c->r; case EGL_GREEN_SIZE: return c->g; case EGL_BLUE_SIZE: return c->b;
+    case EGL_ALPHA_SIZE: return c->a; case EGL_DEPTH_SIZE: return c->depth; case EGL_STENCIL_SIZE: return c->stencil;
+    case EGL_CONFIG_ID: return c->id; case EGL_CONFIG_CAVEAT: return EGL_NONE;
+    case EGL_SURFACE_TYPE: return EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
+    case EGL_RENDERABLE_TYPE: case EGL_CONFORMANT: return EGL_OPENGL_ES_BIT | EGL_OPENGL_ES2_BIT;
+    case EGL_COLOR_BUFFER_TYPE: return EGL_RGB_BUFFER;
+    case EGL_SAMPLES: case EGL_SAMPLE_BUFFERS: case EGL_NATIVE_RENDERABLE: return 0;
+    case EGL_NATIVE_VISUAL_ID: return c->depth == 16 ? 16 : 32;
+    case EGL_MIN_SWAP_INTERVAL: return 0; case EGL_MAX_SWAP_INTERVAL: return 1;
+    case EGL_MAX_PBUFFER_WIDTH: case EGL_MAX_PBUFFER_HEIGHT: return 2048;
+    case EGL_MAX_PBUFFER_PIXELS: return 2048 * 2048;
+    }
+    *known = 0;
+    return 0;
+}
+static int cfg_matches(const struct vcfg *c, const EGLint *att, int n) {
+    for (int i = 0; i + 1 < n && att[i] != EGL_NONE; i += 2) {
+        EGLint k = att[i], v = att[i + 1];
+        if (v == EGL_DONT_CARE) continue;
+        int known; EGLint have = cfg_attr(c, k, &known);
+        if (!known) continue;
+        switch (k) {
+        case EGL_SURFACE_TYPE: case EGL_RENDERABLE_TYPE: case EGL_CONFORMANT:
+            if ((have & v) != v) return 0;
+            break;
+        case EGL_CONFIG_ID:
+            if (have != v) return 0;
+            break;
+        case EGL_SAMPLES: case EGL_SAMPLE_BUFFERS: break;   /* asked for multisampling: take it without */
+        case EGL_BUFFER_SIZE: case EGL_RED_SIZE: case EGL_GREEN_SIZE: case EGL_BLUE_SIZE:
+        case EGL_ALPHA_SIZE: case EGL_DEPTH_SIZE: case EGL_STENCIL_SIZE:
+            if (have < v) return 0;
+            break;
+        }
+    }
+    return 1;
+}
+
+static int screen_w(void) { return g_shm && g_shm->width >= 320 ? (int)g_shm->width : 800; }
+static int screen_h(void) { return g_shm && g_shm->height >= 240 ? (int)g_shm->height : 480; }
+
+static int new_surface(int w, int h) {
+    EGLint att[] = { EGL_WIDTH, w, EGL_HEIGHT, h, EGL_NONE };
+    EGLSurface s = E.CreatePbufferSurface(g_hdpy, g_hcfg, att);
+    if (!s) { t_err = EGL_BAD_ALLOC; return 0; }
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < MAXOBJ; i++)
+        if (!g_surf[i].used) {
+            g_surf[i].used = 1; g_surf[i].w = w; g_surf[i].h = h; g_surf[i].hs = s; g_surf[i].rb = NULL;
+            pthread_mutex_unlock(&g_lock);
+            return i + 1;
+        }
+    pthread_mutex_unlock(&g_lock);
+    E.DestroySurface(g_hdpy, s);
+    t_err = EGL_BAD_ALLOC;
+    return 0;
+}
+static struct gsurf *surf(uint32_t id) { return id >= 1 && id <= MAXOBJ && g_surf[id - 1].used ? &g_surf[id - 1] : NULL; }
+static struct gctx *ctx(uint32_t id) { return id >= 1 && id <= MAXOBJ && g_ctx[id - 1].used ? &g_ctx[id - 1] : NULL; }
+
+/* the window surface's frame -> the shm framebuffer (RGB565, top row first) */
+static void present(struct gsurf *s) {
+    void (*GetIntegerv)(unsigned, int *) = fn("glGetIntegerv");
+    void (*PixelStorei)(unsigned, int) = fn("glPixelStorei");
+    void (*ReadPixels)(int, int, int, int, unsigned, unsigned, void *) = fn("glReadPixels");
+    struct gctx *c = ctx((uint32_t)t_ctx);
+    if (!GetIntegerv || !PixelStorei || !ReadPixels || !c || !g_shm) return;
+    void (*BindFramebuffer)(unsigned, unsigned) = fn(c->ver >= 2 ? "glBindFramebuffer" : "glBindFramebufferOES");
+    int fbo = 0, pack = 4;
+    GetIntegerv(0x8CA6, &fbo);                              /* GL_FRAMEBUFFER_BINDING */
+    if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, 0);
+    GetIntegerv(0x0D05, &pack); PixelStorei(0x0D05, 4);    /* GL_PACK_ALIGNMENT */
+    int w = s->w < GP2XSHM_MAXW ? s->w : GP2XSHM_MAXW, h = s->h < GP2XSHM_MAXH ? s->h : GP2XSHM_MAXH;
+    if (!s->rb) s->rb = malloc((size_t)s->w * s->h * 4);
+    if (s->rb) {
+        ReadPixels(0, 0, s->w, s->h, 0x1908, 0x1401, s->rb);   /* GL_RGBA, GL_UNSIGNED_BYTE */
+        uint16_t *dst = (uint16_t *)g_shm->pixels;
+        for (int y = 0; y < h; y++) {
+            const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - y) * s->w);
+            uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
+            for (int x = 0; x < w; x++, p += 4)
+                d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
+        }
+        g_shm->width = w; g_shm->height = h; g_shm->frame_seq++;
+    }
+    PixelStorei(0x0D05, pack);
+    if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, (unsigned)fbo);
+}
+
+static uint32_t egl_call(int op, const uint32_t *a) {
+    EGLint att[128];
+    switch (op) {
+    case EGLP_GetError: { EGLint e = t_err; t_err = EGL_SUCCESS; return (uint32_t)e; }
+    case EGLP_GetDisplay: return 1;
+    case EGLP_Initialize:
+        if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
+        wr32(a[1], 1); wr32(a[2], 4);
+        return 1;
+    case EGLP_Terminate: return 1;
+    case EGLP_QueryString: {
+        const char *s = a[1] == EGL_VENDOR ? "magiceyes" : a[1] == EGL_VERSION ? "1.4 magiceyes" :
+                        a[1] == EGL_CLIENT_APIS ? "OpenGL_ES" : a[1] == EGL_EXTENSIONS ? "" : NULL;
+        if (!s || !a[3]) { t_err = EGL_BAD_PARAMETER; return 0; }
+        size_t n = strlen(s) + 1; if (n > a[3]) n = a[3];
+        uc_mem_write(g_uc, a[2], s, n);
+        return 1;
+    }
+    case EGLP_GetConfigs: case EGLP_ChooseConfig: {
+        int n = 0, order[2] = { 1, 0 };
+        uint32_t cfgs = op == EGLP_GetConfigs ? a[1] : a[2], size = op == EGLP_GetConfigs ? a[2] : a[3];
+        uint32_t np = op == EGLP_GetConfigs ? a[3] : a[4];
+        int na = 0;
+        if (op == EGLP_ChooseConfig && a[1]) {
+            while (na < 126 && rd(a[1] + na * 4, &att[na], 4) && att[na] != EGL_NONE) {
+                rd(a[1] + na * 4 + 4, &att[na + 1], 4); na += 2;
+            }
+        }
+        att[na] = EGL_NONE;
+        /* a 16-bit request (no alpha, at most 5/6/5) gets the 565 config first, as on the console */
+        int r = 0, g = 0, b = 0, al = 0;
+        for (int i = 0; i < na; i += 2) {
+            if (att[i] == EGL_RED_SIZE) r = att[i + 1];
+            else if (att[i] == EGL_GREEN_SIZE) g = att[i + 1];
+            else if (att[i] == EGL_BLUE_SIZE) b = att[i + 1];
+            else if (att[i] == EGL_ALPHA_SIZE) al = att[i + 1];
+        }
+        if (r <= 5 && g <= 6 && b <= 5 && al <= 0) { order[0] = 0; order[1] = 1; }
+        for (int k = 0; k < 2; k++) {
+            const struct vcfg *c = &g_vcfg[order[k]];
+            if (op == EGLP_ChooseConfig && !cfg_matches(c, att, na + 1)) continue;
+            if (cfgs && (uint32_t)n < size) wr32(cfgs + n * 4, c->id);
+            if (cfgs && (uint32_t)n >= size) break;
+            n++;
+        }
+        wr32(np, n);
+        return 1;
+    }
+    case EGLP_GetConfigAttrib: {
+        if (a[1] < 1 || a[1] > 2) { t_err = EGL_BAD_CONFIG; return 0; }
+        int known; EGLint v = cfg_attr(&g_vcfg[a[1] - 1], (EGLint)a[2], &known);
+        if (!known) { t_err = EGL_BAD_ATTRIBUTE; return 0; }
+        wr32(a[3], v);
+        return 1;
+    }
+    case EGLP_CreateWindowSurface: {
+        if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
+        int id = new_surface(screen_w(), screen_h());
+        if (glp_log()) fprintf(stderr, "[glpass] window surface %d: %dx%d\n", id, screen_w(), screen_h());
+        return (uint32_t)id;
+    }
+    case EGLP_CreatePbufferSurface: {
+        if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
+        int w = 1, h = 1;
+        for (int i = 0; i < 62 && a[2]; i += 2) {
+            EGLint kv[2];
+            if (!rd(a[2] + i * 4, kv, 8) || kv[0] == EGL_NONE) break;
+            if (kv[0] == EGL_WIDTH) w = kv[1]; else if (kv[0] == EGL_HEIGHT) h = kv[1];
+        }
+        return (uint32_t)new_surface(w > 0 ? w : 1, h > 0 ? h : 1);
+    }
+    case EGLP_DestroySurface: {
+        struct gsurf *s = surf(a[1]);
+        if (!s) { t_err = EGL_BAD_SURFACE; return 0; }
+        if ((int)a[1] == t_draw || (int)a[1] == t_read) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_draw = t_read = t_ctx = 0; }
+        E.DestroySurface(g_hdpy, s->hs);
+        free(s->rb); memset(s, 0, sizeof *s);
+        return 1;
+    }
+    case EGLP_QuerySurface: {
+        struct gsurf *s = surf(a[1]);
+        if (!s) { t_err = EGL_BAD_SURFACE; return 0; }
+        EGLint v = 0;
+        switch (a[2]) {
+        case EGL_WIDTH: v = s->w; break; case EGL_HEIGHT: v = s->h; break;
+        case EGL_CONFIG_ID: v = 2; break; case EGL_RENDER_BUFFER: v = EGL_BACK_BUFFER; break;
+        case EGL_SWAP_BEHAVIOR: v = EGL_BUFFER_DESTROYED; break;
+        }
+        wr32(a[3], v);
+        return 1;
+    }
+    case EGLP_ReleaseThread:
+        if (g_init > 0) E.MakeCurrent(g_hdpy, NULL, NULL, NULL);
+        t_ctx = t_draw = t_read = 0;
+        return 1;
+    case EGLP_CreateContext: {
+        if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
+        int ver = 1;
+        for (int i = 0; i < 62 && a[3]; i += 2) {
+            EGLint kv[2];
+            if (!rd(a[3] + i * 4, kv, 8) || kv[0] == EGL_NONE) break;
+            if (kv[0] == EGL_CONTEXT_CLIENT_VERSION) ver = kv[1];
+        }
+        struct gctx *share = ctx(a[2]);
+        EGLint catt[] = { EGL_CONTEXT_CLIENT_VERSION, ver >= 2 ? 2 : 1, EGL_NONE };
+        EGLContext h = E.CreateContext(g_hdpy, g_hcfg, share ? share->h : NULL, catt);
+        if (!h) { t_err = EGL_BAD_MATCH; fprintf(stderr, "magiceyes: the host has no OpenGL ES %d context\n", ver); return 0; }
+        pthread_mutex_lock(&g_lock);
+        for (int i = 0; i < MAXOBJ; i++)
+            if (!g_ctx[i].used) {
+                g_ctx[i].used = 1; g_ctx[i].ver = ver >= 2 ? 2 : 1; g_ctx[i].h = h;
+                pthread_mutex_unlock(&g_lock);
+                if (glp_log()) fprintf(stderr, "[glpass] context %d: OpenGL ES %d\n", i + 1, g_ctx[i].ver);
+                return (uint32_t)(i + 1);
+            }
+        pthread_mutex_unlock(&g_lock);
+        E.DestroyContext(g_hdpy, h);
+        t_err = EGL_BAD_ALLOC;
+        return 0;
+    }
+    case EGLP_DestroyContext: {
+        struct gctx *c = ctx(a[1]);
+        if (!c) { t_err = EGL_BAD_CONTEXT; return 0; }
+        if ((int)a[1] == t_ctx) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_ctx = t_draw = t_read = 0; }
+        E.DestroyContext(g_hdpy, c->h);
+        memset(c, 0, sizeof *c);
+        return 1;
+    }
+    case EGLP_MakeCurrent: {
+        if (g_init <= 0) { t_err = EGL_NOT_INITIALIZED; return 0; }
+        struct gsurf *d = surf(a[1]), *r = surf(a[2]);
+        struct gctx *c = ctx(a[3]);
+        if (a[3] && !c) { t_err = EGL_BAD_CONTEXT; return 0; }
+        if ((a[1] && !d) || (a[2] && !r)) { t_err = EGL_BAD_SURFACE; return 0; }
+        if (!E.MakeCurrent(g_hdpy, d ? d->hs : NULL, r ? r->hs : NULL,
+                           c ? c->h : NULL)) {
+            t_err = E.GetError ? E.GetError() : EGL_BAD_MATCH;
+            return 0;
+        }
+        t_ctx = (int)a[3]; t_draw = (int)a[1]; t_read = (int)a[2];
+        return 1;
+    }
+    case EGLP_GetCurrent: return a[0] == 0 ? (uint32_t)t_ctx : a[0] == 1 ? (uint32_t)t_draw : (g_init > 0 ? 1u : 0u);
+    case EGLP_QueryContext: {
+        struct gctx *c = ctx(a[1]);
+        if (!c) { t_err = EGL_BAD_CONTEXT; return 0; }
+        EGLint v = a[2] == EGL_CONFIG_ID ? 2 : a[2] == EGL_CONTEXT_CLIENT_TYPE ? EGL_OPENGL_ES_API :
+                   a[2] == EGL_CONTEXT_CLIENT_VERSION ? c->ver : a[2] == EGL_RENDER_BUFFER ? EGL_BACK_BUFFER : 0;
+        wr32(a[3], v);
+        return 1;
+    }
+    case EGLP_SwapBuffers: {
+        struct gsurf *s = surf(a[1]);
+        if (!s) { t_err = EGL_BAD_SURFACE; return 0; }
+        if ((int)a[1] == t_draw) present(s);
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* the calls the generated table leaves to us (gen_glpass.py SPECIAL) */
+static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
+    void (*GetIntegerv)(unsigned, int *) = fn("glGetIntegerv");
+    int bound = 0;
+    switch (op) {
+    case GLP_glGetString: {
+        const char *s = ((const char *(*)(unsigned))fp)(a[0]);
+        if (!s || !a[2]) return 0;
+        size_t n = strlen(s) + 1; if (n > a[2]) n = a[2];
+        uc_mem_write(g_uc, a[1], s, n);
+        uint8_t z = 0; uc_mem_write(g_uc, a[1] + (uint32_t)n - 1, &z, 1);
+        return 1;
+    }
+    case GLP_glShaderSource: {
+        int count = (int)a[1];
+        if (count < 0 || count > 4096) return 0;
+        const char **src = calloc((size_t)count + 1, sizeof *src);
+        if (!src) return 0;
+        for (int i = 0; i < count; i++) { uint32_t p = 0; rd(a[2] + i * 4, &p, 4); src[i] = G(p); }
+        ((void (*)(unsigned, int, const char **, const int *))fp)(a[0], count, src, G(a[3]));
+        free(src);
+        return 0;
+    }
+    case GLP_glVertexPointer: case GLP_glColorPointer: case GLP_glTexCoordPointer:
+    case GLP_glMatrixIndexPointerOES: case GLP_glWeightPointerOES:
+        if (GetIntegerv) GetIntegerv(0x8894, &bound);   /* GL_ARRAY_BUFFER_BINDING: a buffer offset */
+        ((void (*)(int, unsigned, int, const void *))fp)((int)a[0], a[1], (int)a[2],
+            bound ? (const void *)(uintptr_t)a[3] : G(a[3]));
+        return 0;
+    case GLP_glNormalPointer: case GLP_glPointSizePointerOES:
+        if (GetIntegerv) GetIntegerv(0x8894, &bound);
+        ((void (*)(unsigned, int, const void *))fp)(a[0], (int)a[1], bound ? (const void *)(uintptr_t)a[2] : G(a[2]));
+        return 0;
+    case GLP_glVertexAttribPointer:
+        if (GetIntegerv) GetIntegerv(0x8894, &bound);
+        ((void (*)(unsigned, int, unsigned, unsigned char, int, const void *))fp)(a[0], (int)a[1], a[2],
+            (unsigned char)a[3], (int)a[4], bound ? (const void *)(uintptr_t)a[5] : G(a[5]));
+        return 0;
+    case GLP_glDrawElements:
+        if (GetIntegerv) GetIntegerv(0x8895, &bound);   /* GL_ELEMENT_ARRAY_BUFFER_BINDING */
+        ((void (*)(unsigned, int, unsigned, const void *))fp)(a[0], (int)a[1], a[2],
+            bound ? (const void *)(uintptr_t)a[3] : G(a[3]));
+        return 0;
+    }
+    return 0;
+}
+
+long glp_syscall(uint32_t op, uint32_t argp) {
+    uint32_t a[16] = { 0 };
+    int n = op < GLP_NOPS ? glp_nargs[op] : 5;
+    if (op >= GLP_NOPS && (op < EGLP_GetError || op >= EGLP_END)) return 0;
+    if (n > 16) n = 16;
+    if (n && argp && uc_mem_read(g_uc, argp, a, (size_t)n * 4) != UC_ERR_OK) return 0;
+    uint32_t r;
+    BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
+    if (op >= GLP_NOPS) r = egl_call((int)op, a);
+    else {
+        void *fp = g_init > 0 ? resolve((int)op) : NULL;
+        if (!fp) r = 0;
+        else if (glp_special[op]) r = gl_special((int)op, fp, a);
+        else r = glp_dispatch((int)op, fp, a);
+    }
+    BIGLOCK_LOCK();
+    return (long)r;
+}
+#else
+long glp_syscall(uint32_t op, uint32_t argp) {
+    (void)argp;
+    if (op == EGLP_GetError) return 0x3001;   /* EGL_NOT_INITIALIZED */
+    if (op == EGLP_GetDisplay) return 1;
+    if (glp_log()) fprintf(stderr, "[glpass] no OpenGL ES pass-through on this host\n");
+    return 0;
+}
+#endif
