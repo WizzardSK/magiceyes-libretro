@@ -325,6 +325,7 @@ static const char *resolve_script(const char *gpe, char *out, size_t cap) {
     snprintf(g_launch_cwd, PATH_MAX, "%s", dir);   /* default: the game runs from the script dir */
 
     scan_940_firmware(gpe, dir);   /* note an ARM940 (load940 gpu940) launch for the engine */
+    me_script_mount_cramfs(gpe, dir);   /* loop-mounted cramfs data (cramfs_mount.c) */
 
     /* the runnable executables that live beside the launcher (immediate subdirs included) */
     struct gpelist elf; elf.n = 0;
