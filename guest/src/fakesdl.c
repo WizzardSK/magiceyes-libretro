@@ -659,6 +659,24 @@ int SDL_SetPalette(SDL_Surface *s, int flags, SDL_Color *colors, int first, int 
 
 char *SDL_VideoDriverName(char *buf, int n) { strncpy(buf, "gp2xshm", n); return buf; }
 void SDL_WM_SetCaption(const char *t, const char *i) { (void)t; (void)i; }
+/* OpenPandora GL games ask SDL for its X11 display and window to hand to EGL: give them the X11
+   stand-in's display (guest/src/fakex11.c, weak: only Pandora has it) and a window id. Our EGL
+   ignores both. Layout of SDL_SysWMinfo for SDL_SYSWM_X11, from SDL 1.2's SDL_syswm.h. */
+extern void *XOpenDisplay(const char *) __attribute__((weak));
+struct me_syswm_x11 {
+    unsigned char version[3]; int subsystem;
+    void *display; unsigned long window; void (*lock_func)(void); void (*unlock_func)(void);
+    unsigned long fswindow, wmwindow; void *gfxdisplay;
+};
+int SDL_GetWMInfo(void *info) {
+    struct me_syswm_x11 *w = info;
+    if (!w) return -1;
+    w->subsystem = 0;   /* SDL_SYSWM_X11 */
+    w->display = w->gfxdisplay = XOpenDisplay ? XOpenDisplay(NULL) : NULL;
+    w->window = w->fswindow = w->wmwindow = 0x400001;
+    w->lock_func = w->unlock_func = NULL;
+    return 1;
+}
 void SDL_WM_SetIcon(SDL_Surface *s, Uint8 *m) { (void)s; (void)m; }
 int SDL_ShowCursor(int toggle) { return toggle; }
 /* No hardware cursor on the handhelds -- keep a current-cursor pointer so Create/Set/Get
