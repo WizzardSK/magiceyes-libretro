@@ -2192,3 +2192,95 @@ int SDL_WebOsHookGetDisplayRect(SDL_Rect *r) {
     if (r) { r->x = 0; r->y = 0; r->w = g_screen ? (Uint16)g_screen->w : 1024; r->h = g_screen ? (Uint16)g_screen->h : 768; }
     return 0;
 }
+
+/* The rest of what Palm's libSDL exports and the shim lacked (webOS games link against them):
+   multi-touch reads finger 0 as the mouse; haptics, YUV overlays, CD audio and the CPU feature
+   tests answer "none"; the libc wrappers SDL's headers turn into macros get real symbols. */
+Uint8 SDL_GetMultiMouseState(int which, int *x, int *y) {
+    if (which == 0) return SDL_GetMouseState(x, y);
+    if (x) *x = 0; if (y) *y = 0;
+    return 0;
+}
+Uint8 SDL_GetRelativeMultiMouseState(int which, int *x, int *y) {
+    if (which == 0) return SDL_GetRelativeMouseState(x, y);
+    if (x) *x = 0; if (y) *y = 0;
+    return 0;
+}
+void SDL_SetModState(SDLMod m) { g_mod = m; }
+void SDL_GetKeyRepeat(int *delay, int *interval) { if (delay) *delay = 0; if (interval) *interval = 0; }
+int SDL_AudioInit(const char *driver) { (void)driver; return 0; }
+void SDL_AudioQuit(void) { }
+int SDL_CDPlay(SDL_CD *cd, int start, int length) { (void)cd; (void)start; (void)length; return -1; }
+SDL_Overlay *SDL_CreateYUVOverlay(int w, int h, Uint32 format, SDL_Surface *display) {
+    (void)w; (void)h; (void)format; (void)display; SDL_SetError("no YUV overlays"); return NULL;
+}
+int SDL_LockYUVOverlay(SDL_Overlay *o) { (void)o; return -1; }
+void SDL_UnlockYUVOverlay(SDL_Overlay *o) { (void)o; }
+int SDL_DisplayYUVOverlay(SDL_Overlay *o, SDL_Rect *r) { (void)o; (void)r; return -1; }
+void SDL_FreeYUVOverlay(SDL_Overlay *o) { (void)o; }
+void SDL_GL_Lock(void) { }
+void SDL_GL_Unlock(void) { }
+void SDL_GL_UpdateRects(int n, SDL_Rect *r) { (void)n; (void)r; }
+Uint32 SDL_GetThreadID(SDL_Thread *t) { (void)t; return 0; }
+void SDL_KillThread(SDL_Thread *t) { (void)t; }
+SDL_bool SDL_HasRDTSC(void) { return SDL_FALSE; }
+SDL_bool SDL_HasMMX(void) { return SDL_FALSE; }
+SDL_bool SDL_HasMMXExt(void) { return SDL_FALSE; }
+SDL_bool SDL_Has3DNow(void) { return SDL_FALSE; }
+SDL_bool SDL_Has3DNowExt(void) { return SDL_FALSE; }
+SDL_bool SDL_HasSSE(void) { return SDL_FALSE; }
+SDL_bool SDL_HasSSE2(void) { return SDL_FALSE; }
+SDL_bool SDL_HasAltiVec(void) { return SDL_FALSE; }
+static Uint64 rw_u64(SDL_RWops *rw, int big) {
+    Uint8 b[8] = { 0 }; Uint64 v = 0;
+    SDL_RWread(rw, b, 1, 8);
+    for (int i = 0; i < 8; i++) v |= (Uint64)b[big ? i : 7 - i] << (8 * (7 - i));
+    return v;
+}
+static int rw_w64(SDL_RWops *rw, Uint64 v, int big) {
+    Uint8 b[8];
+    for (int i = 0; i < 8; i++) b[big ? i : 7 - i] = (Uint8)(v >> (8 * (7 - i)));
+    return SDL_RWwrite(rw, b, 1, 8) == 8 ? 1 : 0;
+}
+Uint64 SDL_ReadLE64(SDL_RWops *rw) { return rw_u64(rw, 0); }
+Uint64 SDL_ReadBE64(SDL_RWops *rw) { return rw_u64(rw, 1); }
+int SDL_WriteLE64(SDL_RWops *rw, Uint64 v) { return rw_w64(rw, v, 0); }
+int SDL_WriteBE64(SDL_RWops *rw, Uint64 v) { return rw_w64(rw, v, 1); }
+#undef SDL_memcmp
+#undef SDL_revcpy
+#undef SDL_strtod
+int SDL_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
+void *SDL_revcpy(void *dst, const void *src, size_t n) { return memmove(dst, src, n); }
+double SDL_strtod(const char *s, char **e) { return strtod(s, e); }
+/* SDL_iconv: only conversions between identical encodings, which copy */
+#include <iconv.h>
+#undef SDL_iconv
+#undef SDL_iconv_string
+size_t SDL_iconv(iconv_t cd, const char **in, size_t *inleft, char **out, size_t *outleft) {
+    return iconv(cd, (char **)in, inleft, out, outleft);
+}
+char *SDL_iconv_string(const char *to, const char *from, const char *in, size_t len) {
+    (void)to; (void)from;
+    char *o = malloc(len + 4);
+    if (o) { memcpy(o, in, len); memset(o + len, 0, 4); }
+    return o;
+}
+/* force feedback (Palm's backport of SDL 1.3's haptic API): no devices */
+int SDL_NumHaptics(void) { return 0; }
+const char *SDL_HapticName(int i) { (void)i; return NULL; }
+void *SDL_HapticOpen(int i) { (void)i; SDL_SetError("no haptic devices"); return NULL; }
+void *SDL_HapticOpenFromMouse(void) { return NULL; }
+void *SDL_HapticOpenFromJoystick(void *j) { (void)j; return NULL; }
+int SDL_HapticOpened(int i) { (void)i; return 0; }
+int SDL_MouseIsHaptic(void) { return 0; }
+int SDL_JoystickIsHaptic(void *j) { (void)j; return 0; }
+#define HAPTIC_NO(name) int name() { return -1; }
+HAPTIC_NO(SDL_HapticIndex) HAPTIC_NO(SDL_HapticNumEffects) HAPTIC_NO(SDL_HapticNumEffectsPlaying)
+HAPTIC_NO(SDL_HapticQuery) HAPTIC_NO(SDL_HapticNumAxes) HAPTIC_NO(SDL_HapticEffectSupported)
+HAPTIC_NO(SDL_HapticNewEffect) HAPTIC_NO(SDL_HapticUpdateEffect) HAPTIC_NO(SDL_HapticRunEffect)
+HAPTIC_NO(SDL_HapticStopEffect) HAPTIC_NO(SDL_HapticGetEffectStatus) HAPTIC_NO(SDL_HapticSetGain)
+HAPTIC_NO(SDL_HapticSetAutocenter) HAPTIC_NO(SDL_HapticPause) HAPTIC_NO(SDL_HapticUnpause)
+HAPTIC_NO(SDL_HapticStopAll) HAPTIC_NO(SDL_HapticMaxDuration) HAPTIC_NO(SDL_HapticMinDuration)
+#undef HAPTIC_NO
+void SDL_HapticClose(void *h) { (void)h; }
+void SDL_HapticDestroyEffect(void *h, int e) { (void)h; (void)e; }
