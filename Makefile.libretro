@@ -5,7 +5,8 @@ platform ?= unix
 
 CORE_SOURCES := $(wildcard host/engine/*.c) \
                 $(wildcard host/engine/extract/*.c) \
-                host/state_file.c host/libretro/audio.c host/libretro/libretro.c
+                host/state_file.c host/libretro/audio.c host/libretro/libretro.c \
+                host/libretro/vfs.c
 CORE_INCLUDES := -Ihost/libretro -Ihost/engine -Ihost/engine/extract -Ihost \
                  -Iguest/src -I$(ME_UNICORN_FORK)/include
 CORE_FLAGS := -O2 -Wall -Wextra -fvisibility=hidden -DME_LIBRETRO

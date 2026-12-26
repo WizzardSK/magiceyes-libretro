@@ -9,6 +9,7 @@
 #include "engine.h"
 #include "paths.h"
 #include "fwstage.h"
+#include "vfs.h"
 #include "extract/miniz.h"
 #include <dirent.h>
 
@@ -241,6 +242,7 @@ RETRO_API unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 RETRO_API void retro_set_environment(retro_environment_t cb) {
     environ_cb = cb;
     if (environ_cb) environ_cb(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)core_variables);
+    me_vfs_init(cb);
 }
 RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb ? cb : null_video; }
 RETRO_API void retro_set_audio_sample(retro_audio_sample_t cb) { audio_cb = cb ? cb : null_audio; }
@@ -665,27 +667,36 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         return false;
     }
     join_path(engine_argv0, sizeof engine_argv0, sysroot, "magiceyes_libretro");
-    snprintf(content_path, sizeof content_path, "%s", game->path);
+    /* content on the frontend's storage (Android SAF): a copy in the cache, run from there */
+    static char vfs_local[PATH_MAX];
+    const char *gpath = game->path;
+    if (me_vfs_is_uri(gpath)) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!me_vfs_import(gpath, cache, vfs_local, sizeof vfs_local)) return false;
+        gpath = vfs_local;
+    }
+    snprintf(content_path, sizeof content_path, "%s", gpath);
     if (pnd_device_set) { me_unsetenv("MAGICEYES_DEVICE"); pnd_device_set = 0; }
     char pnd_in_zip[PATH_MAX] = "";
-    if (has_ext(game->path, "zip")) {
+    if (has_ext(gpath, "zip")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!zip_pnd(game->path, cache, pnd_in_zip, sizeof pnd_in_zip)) pnd_in_zip[0] = 0;
+        if (!zip_pnd(gpath, cache, pnd_in_zip, sizeof pnd_in_zip)) pnd_in_zip[0] = 0;
     }
-    if (has_ext(game->path, "pnd") || pnd_in_zip[0]) {
+    if (has_ext(gpath, "pnd") || pnd_in_zip[0]) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!pnd_prepare(pnd_in_zip[0] ? pnd_in_zip : game->path, cache, content_path, sizeof content_path))
+        if (!pnd_prepare(pnd_in_zip[0] ? pnd_in_zip : gpath, cache, content_path, sizeof content_path))
             return false;
         me_setenv("MAGICEYES_DEVICE", "pandora");
         pnd_device_set = 1;
     }
-    if (has_ext(game->path, "opk")) {
+    if (has_ext(gpath, "opk")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
         const char *device = "gcw0";
-        if (!opk_prepare(game->path, cache, content_path, sizeof content_path, &device)) return false;
+        if (!opk_prepare(gpath, cache, content_path, sizeof content_path, &device)) return false;
         me_setenv("MAGICEYES_DEVICE", device);
         pnd_device_set = 1;
     }
