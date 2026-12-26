@@ -399,6 +399,10 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
+/* no standard colormaps (TrueColor window): callers fall back to their own (Tubularix's GLUT-ish layer) */
+Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsigned long prop) {
+    (void)d; (void)w; (void)prop; if (maps) *maps = NULL; if (n) *n = 0; return 0;
+}
 /* everything else that only talks to the server: succeeds, has no effect */
 #define NOP(name) int name() { return 1; }
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
