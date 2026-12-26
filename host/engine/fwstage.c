@@ -234,6 +234,22 @@ static int stage_collect(struct collect *c, const char *destdir, fw_progress cb,
             remove(path);
             if (symlink(e->link, path) == 0) { links++; continue; }
         }
+        /* an absolute link into the image (RetroFW: lib/libm.so.0, libpthread.so.0, libdl.so.0
+           -> /lib/libc.so.0) stays a link, made relative: written as copies, the uClibc loader,
+           which knows a library by its inode, loaded libc three times with three malloc states,
+           and the first malloc divided by zero (fruity.dge) */
+        if (c->symlinks && e->type == TAR_SYMLINK && e->link[0] == '/' && e->link[1]) {
+            char norm[2048], self[2048];
+            if (norm_path(norm, sizeof norm, e->link) == 0 && find_ent(c, norm) >= 0 &&
+                norm_path(self, sizeof self, e->path) == 0) {
+                char rel[2048] = "";   /* one ../ per directory above the link (tar's ./ dropped) */
+                for (const char *q = strchr(self, '/'); q; q = strchr(q + 1, '/'))
+                    strncat(rel, "../", sizeof rel - strlen(rel) - 1);
+                strncat(rel, norm, sizeof rel - strlen(rel) - 1);
+                remove(path);
+                if (symlink(rel, path) == 0) { links++; continue; }
+            }
+        }
 #endif
         const struct ent *t = resolve_link(c, i, 0);
         if (!t) continue;   /* dangling link (e.g. into /dev or /proc) -- skip */
