@@ -81,6 +81,12 @@ void *_Xglobal_lock = NULL;
 int _Xdebug = 0;
 
 static Display *g_dpy;
+/* FAKEX11_LOG (ME_FAKEX11_LOG on the host): what is drawn, mapped and copied */
+static int xlog(void) {
+    static int v = -1;
+    if (v < 0) v = getenv("FAKEX11_LOG") != NULL;
+    return v;
+}
 static gp2x_shm_t *g_shm;
 static unsigned long g_next_id = 0x400000;
 
@@ -409,7 +415,7 @@ static int map_window(Display *d, Window w) {
     qunlock();
     return 1;
 }
-int XMapWindow(Display *d, Window w) { return map_window(d, w); }
+int XMapWindow(Display *d, Window w) { if (xlog()) fprintf(stderr, "fakex11: XMapWindow %lx\n", w); return map_window(d, w); }
 int XMapRaised(Display *d, Window w) { return map_window(d, w); }
 
 /* properties: nothing is stored, nothing is found */
@@ -595,6 +601,28 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
+/* XCopyArea: drawing between pixmaps and windows is not kept, so it only shows in the log */
+int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy) {
+    (void)d; (void)gc;
+    if (xlog()) fprintf(stderr, "fakex11: XCopyArea %lx -> %lx %ux%u %d,%d -> %d,%d\n", src, dst, w, h, sx, sy, dx, dy);
+    return 1;
+}
+/* window titles and the like: the first string as the property (Tubularix) */
+typedef struct { unsigned char *value; Atom encoding; int format; unsigned long nitems; } FakeXTextProperty;
+int XmbTextListToTextProperty(Display *d, char **list, int n, int style, FakeXTextProperty *tp) {
+    (void)d; (void)style;
+    if (!tp) return -1;
+    const char *s0 = n > 0 && list && list[0] ? list[0] : "";
+    tp->value = (unsigned char *)strdup(s0); tp->encoding = 31 /* XA_STRING */; tp->format = 8;
+    tp->nitems = strlen(s0);
+    return 0;
+}
+int Xutf8TextListToTextProperty(Display *d, char **list, int n, int style, FakeXTextProperty *tp) {
+    return XmbTextListToTextProperty(d, list, n, style, tp);
+}
+Status XStringListToTextProperty(char **list, int n, FakeXTextProperty *tp) {
+    return XmbTextListToTextProperty(NULL, list, n, 0, tp) == 0;
+}
 /* X resources: none set (Tubularix) */
 char *XGetDefault(Display *d, const char *prog, const char *opt) { (void)d; (void)prog; (void)opt; return NULL; }
 /* XSync extension (libXext): not there (Tubularix) */
@@ -618,7 +646,7 @@ NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell)
 NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
 NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor) NOP(XFreePixmap) NOP(XFreeGC)
 NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetForeground) NOP(XSetBackground)
-NOP(XFillRectangle) NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XCopyArea) NOP(XStoreColors)
+NOP(XFillRectangle) NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XStoreColors)
 NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors) NOP(XSetFunction) NOP(XSetClipMask) NOP(XSetClipOrigin)
 NOP(XSetGraphicsExposures) NOP(XIconifyWindow) NOP(XWithdrawWindow) NOP(XSetCloseDownMode) NOP(XRefreshKeyboardMapping)
 NOP(XCloseIM) NOP(XDestroyIC) NOP(XSetICFocus) NOP(XUnsetICFocus) NOP(XFreeModifiermap) NOP(XFreeStringList)
@@ -716,7 +744,8 @@ static long now_ms(void) {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
 int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
-    (void)d; (void)w; (void)gc;
+    (void)d; (void)gc;
+    if (xlog()) fprintf(stderr, "fakex11: XPutImage win=%lx %ux%u at %d,%d from %d,%d bpp=%d\n", w, wd, ht, dx, dy, sx, sy, im ? im->bits_per_pixel : 0);
     if (!g_shm) shm_attach();
     if (!g_shm || !im || !im->data) return 0;
     if (dx < 0) { sx -= dx; wd += (unsigned)dx; dx = 0; }

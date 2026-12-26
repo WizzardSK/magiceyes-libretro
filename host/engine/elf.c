@@ -393,7 +393,7 @@ uint32_t setup_stack(int argc, char **argv) {
         static const char *fwd[] = { "FAKESDL_BLIT_LOG", "FAKESDL_PRESENT_LOG", "FAKESDL_NO_COLORKEY",
                                      "FAKESDL_SRC_DUMP", "FAKESDL_AUDIO_DUMP", "FAKEGLES_LOG",
                                      "FAKEGLES_NORAST", "FAKESDL_VTIME", "FAKESDL_FBLOG",
-                                     "FAKESDL_TIDLOG" };
+                                     "FAKESDL_TIDLOG", "FAKEX11_LOG" };
         for (int i = 0; i < (int)(sizeof fwd / sizeof fwd[0]) && nenv < 26; i++) {
             char host[64]; snprintf(host, sizeof host, "ME_%s", fwd[i]);
             const char *v = getenv(host);
