@@ -261,7 +261,12 @@ static void script_cp(const char *cwd, const char *a, const char *b) {
     char src[PATH_MAX], dst[PATH_MAX];
     snprintf(src, sizeof src, "%s/%s", cwd, a); snprintf(dst, sizeof dst, "%s/%s", cwd, b);
     struct stat st;
-    if (stat(src, &st) || !S_ISREG(st.st_mode) || !stat(dst, &st)) return;
+    if (stat(src, &st) || !S_ISREG(st.st_mode)) return;
+    if (!stat(dst, &st) && S_ISDIR(st.st_mode)) {   /* "cp -n defconf/.Whitebutterfly ." */
+        size_t l = strlen(dst);
+        snprintf(dst + l, sizeof dst - l, "/%s", path_base(a));
+    }
+    if (!stat(dst, &st)) return;
     FILE *in = fopen(src, "rb"); if (!in) return;
     FILE *o = fopen(dst, "wb");
     if (o) { char buf[8192]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
@@ -338,8 +343,9 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 continue;
             }
             if (!strcmp(tok, "export")) continue;
-            if (!strcmp(tok, "cp")) {
+            if (!strcmp(tok, "cp")) {   /* options (-n, -f) skipped */
                 char *a = strtok_r(NULL, ME_SCRIPT_SEP, &save);
+                while (a && *a == '-') a = strtok_r(NULL, ME_SCRIPT_SEP, &save);
                 char *b = a ? strtok_r(NULL, ME_SCRIPT_SEP, &save) : NULL;
                 script_cp(cwd, a, b);
                 break;

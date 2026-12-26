@@ -686,6 +686,22 @@ Status XGetWMNormalHints(Display *d, Window w, void *h, long *s) { (void)d; (voi
 void *XAllocSizeHints(void) { return calloc(1, 128); }
 void *XAllocWMHints(void) { return calloc(1, 64); }
 void *XGetWMHints(Display *d, Window w) { (void)d; (void)w; return calloc(1, 64); }   /* Qt 4 */
+/* XInitExtension: no extension here (libXfixes and the like ask for theirs; Golly) */
+void *XInitExtension(Display *d, const char *name) { (void)d; (void)name; return NULL; }
+/* the SYNC extension's value helpers (libXext): Qt 4 links them even with no SYNC server */
+typedef struct { int hi; unsigned int lo; } FakeXSyncValue;
+void XSyncIntToValue(FakeXSyncValue *v, int i) { v->hi = i < 0 ? -1 : 0; v->lo = (unsigned)i; }
+void XSyncIntsToValue(FakeXSyncValue *v, unsigned int l, int h) { v->hi = h; v->lo = l; }
+int XSyncValueLow32(FakeXSyncValue v) { return (int)v.lo; }
+int XSyncValueHigh32(FakeXSyncValue v) { return v.hi; }
+int XSyncValueIsZero(FakeXSyncValue v) { return !v.hi && !v.lo; }
+void XSyncValueAdd(FakeXSyncValue *r, FakeXSyncValue a, FakeXSyncValue b, int *of) {
+    unsigned long long x = ((unsigned long long)(unsigned)a.hi << 32 | a.lo) + ((unsigned long long)(unsigned)b.hi << 32 | b.lo);
+    r->hi = (int)(x >> 32); r->lo = (unsigned)x; if (of) *of = 0;
+}
+void *XSyncCreateCounter(Display *d, FakeXSyncValue v) { (void)d; (void)v; return NULL; }
+int XSyncSetCounter(Display *d, unsigned long c, FakeXSyncValue v) { (void)d; (void)c; (void)v; return 1; }
+int XSyncDestroyCounter(Display *d, unsigned long c) { (void)d; (void)c; return 1; }
 /* libXext's helpers for extension libraries. The firmware's real libXrender, libXrandr and the
    like call them through our libXext.so.6 (a link to this library); every extension is absent:
    an info record without codes, so XextHasExtension() is false and they fall back (Golly, Qt) */
