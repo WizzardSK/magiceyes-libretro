@@ -1825,6 +1825,9 @@ SDL_Surface *SDL_LoadBMP_RW(SDL_RWops *src, int freesrc) {
     }
     SDL_Surface *s;
     if (bpp <= 8) { s = alloc_surface(0, w, h, 8, 0, 0, 0, 0); SDL_SetColors(s, pal, 0, ncols); }
+    /* a 24-bit BMP stays 24-bit, as SDL loads it: GL games upload surface->pixels as GL_RGB
+       (BeastieWorker's textures came out as diagonal stripes from a 32-bit surface) */
+    else if (bpp == 24) { s = alloc_surface(0, w, h, 24, 0xFF0000, 0x00FF00, 0x0000FF, 0); }
     else          { s = alloc_surface(0, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0); }
     int srcrow = ((w * bpp + 31) / 32) * 4;   /* rows padded to 4 bytes */
     Uint8 *rb = (Uint8 *)malloc(srcrow);
