@@ -444,6 +444,12 @@ void gp2x_cacheflush(uint32_t guest) {
    is what smem_start reports -- titles mix fbdev with /dev/mem views of the same RAM.
    Other devices keep a synthetic phys (FB0_PHYS/FB1_PHYS); either way the phys is
    recorded so an MLC OADR flip to it resolves back to the surface. */
+/* RetroFW's LCD driver (jz4760 + IPU) takes 640x480 and 320x480 too and scales them to the
+   panel; Super Mario War asks for 640x480 */
+static int fb_retrofw(void) {
+    const char *d = getenv("MAGICEYES_DEVICE");
+    return g_device == 4 && d && !strcasecmp(d, "retrofw");
+}
 #define FB0_PHYS 0x04000000u
 #define FB1_PHYS 0x04040000u
 #define FB_LEN_  (320 * 240 * 2)
@@ -480,6 +486,9 @@ static void fill_fscreeninfo(uint32_t gbuf, uint32_t smem_start) {
     memcpy(b + 0, "MagicEyes-MLC", 13);            /* id[16] */
     *(uint32_t *)(b + 16) = smem_start;            /* smem_start (phys base) */
     *(uint32_t *)(b + 20) = (uint32_t)g_fbv_w * (uint32_t)g_fbv_h * bypp * 2; /* smem_len (2 pages) */
+    /* RetroFW: SDL maps the framebuffer once, before any mode is set, so the memory has to hold
+       two pages of its largest mode (640x480) from the start */
+    if (fb_retrofw() && *(uint32_t *)(b + 20) < 640u * 480u * 2u * 2u) *(uint32_t *)(b + 20) = 640u * 480u * 2u * 2u;
     *(uint32_t *)(b + 24) = 0;                      /* FB_TYPE_PACKED_PIXELS */
     *(uint32_t *)(b + 32) = g_fb8_mode ? 3 : 2;     /* FB_VISUAL_PSEUDOCOLOR : TRUECOLOR */
     *(uint32_t *)(b + 44) = (uint32_t)g_fbv_w * bypp; /* line_length */
@@ -518,6 +527,19 @@ long fb_ioctl(int fd, uint32_t cmd, uint32_t arg) {
         /* Dingux: the jz4740 LCD has one mode, and its driver writes that mode back into every
            PUT. SDL's fbcon reads the result to build its mode list; accepting every probe made
            it pick 1024x768 for a 320x240 request ("Video mode smaller than requested"). */
+        if (arg && fb_retrofw()) {
+            /* xres yres xres_v yres_v xoff yoff bpp ... activate @84 */
+            uint32_t v[22]; memset(v, 0, sizeof v); uc_mem_read(g_uc, arg, v, sizeof v);
+            int ok = v[6] == 16 && ((v[0] == 320 && v[1] == 240) || (v[0] == 640 && v[1] == 480) ||
+                                    (v[0] == 320 && v[1] == 480));
+            if (ok && (v[21] & 0xf) != 2 /* FB_ACTIVATE_TEST */ &&
+                ((int)v[0] != g_fbv_w || (int)v[1] != g_fbv_h)) {
+                g_fbv_w = (int)v[0]; g_fbv_h = (int)v[1]; g_fb_stride = v[0] * 2;
+                fprintf(stderr, "fbdev: mode %ux%u\n", v[0], v[1]);
+            }
+            if (!ok) fill_vscreeninfo(arg);
+            return 0;
+        }
         if (arg && g_device == 4) fill_vscreeninfo(arg);
         return 0; }
     /* FBIOPUT/GETCMAP: the fbdev palette. The Wiz firmware libSDL's fbcon driver delivers

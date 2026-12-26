@@ -253,7 +253,8 @@ uint32_t setup_stack(int argc, char **argv) {
     envs[nenv++] = "LANG=C";
     envs[nenv++] = "TMPDIR=/tmp";
     /* Dingux: SDL's fbcon takes the one LCD mode as its mode list instead of probing modes */
-    if (g_device == 4) envs[nenv++] = "SDL_FB_BROKEN_MODES=1";
+    if (g_device == 4 && !(getenv("MAGICEYES_DEVICE") && !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
+        envs[nenv++] = "SDL_FB_BROKEN_MODES=1";   /* RetroFW: several modes (devices.c fb_retrofw) */
     /* GCW Zero and RetroFW: their SDL's fbcon video fails without a mouse device (none has one) */
     if (g_device == 4 && getenv("MAGICEYES_DEVICE") && (!strcasecmp(getenv("MAGICEYES_DEVICE"), "gcw0") ||
                                                         !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
