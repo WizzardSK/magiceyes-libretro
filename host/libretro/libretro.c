@@ -12,6 +12,9 @@
 #include "vfs.h"
 #include "extract/miniz.h"
 #include <dirent.h>
+#ifndef RETRO_ENVIRONMENT_SET_ROTATION
+#define RETRO_ENVIRONMENT_SET_ROTATION 1   /* const unsigned *: 0..3 x 90 deg counter-clockwise */
+#endif
 
 #ifndef ME_VERSION
 #define ME_VERSION "0.2.0-dev"
@@ -59,6 +62,7 @@ static int pointer_enabled = 1;
 static int webos_pre;   /* run webOS apps as a Palm Pre (320x480) instead of a TouchPad */
 static int controller_enabled = 1;
 static unsigned video_width, video_height;
+static int video_rotation;   /* rotation last passed to the frontend (0..3 x 90 deg CCW) */
 
 static const struct retro_variable core_variables[] = {
     {"magiceyes_timing", "Timing model; Synchronized|Asynchronous"},
@@ -909,6 +913,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     guest_clock_reset();
     me_lr_audio_reset(&audio_state);
     video_width = video_height = 0;
+    if (video_rotation) { unsigned r0 = 0; environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, &r0); }
+    video_rotation = 0;
     update_variables();
     dbg_set_quantum(timing_synchronized ? 50000 : 0);
     if (pthread_create(&engine_thread, NULL, engine_entry, NULL) != 0) {
@@ -1062,6 +1068,13 @@ RETRO_API void retro_run(void) {
         };
         environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geometry);
         video_width = w; video_height = h;
+    }
+    /* a webOS phone game drawing in landscape on the portrait screen says so through
+       PDL_SetOrientation; turn the picture as the player would turn the phone */
+    if (g_me_rotation != video_rotation) {
+        unsigned r = (unsigned)g_me_rotation & 3;
+        environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, &r);
+        video_rotation = g_me_rotation;
     }
     video_cb(shm->pixels, w, h, GP2XSHM_MAXW * 2);
     drain_audio();

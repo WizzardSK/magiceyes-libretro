@@ -1600,6 +1600,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case ME_NR_GL_DRAW:    glr_draw(a0);   return 0;
     case ME_NR_GL_PRESENT: glr_present();  return 0;
     case ME_NR_GLP:        return glp_syscall(a0, a1);
+    case ME_NR_ORIENT:
+        if (g_trace || getenv("ME_ORIENTLOG")) fprintf(stderr, "magiceyes: orientation %u\n", a0 & 3);
+        g_me_rotation = (int)(a0 & 3);
+        return 0;
     case 5: {  /* open(path, flags, mode) */
         char p[1024]; read_cstr(a0, p, sizeof p);
         int d = dev_open(p); if (d >= 0) return d;

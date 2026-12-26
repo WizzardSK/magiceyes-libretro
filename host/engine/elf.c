@@ -98,6 +98,7 @@ static uint32_t load_interp(const char *guest_interp) {
    failure (bad path/format) so the caller can go idle instead of killing the GUI process. */
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
+volatile int g_me_rotation = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
 /* case-insensitive equality (MinGW lacks a portable strcasecmp in <string.h> here). */
@@ -195,6 +196,7 @@ uint32_t load_elf(const char *path) {
     }
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
+    g_me_rotation = 0;
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
     if (dev == 4 && getenv("MAGICEYES_DEVICE") && eq_ci(getenv("MAGICEYES_DEVICE"), "rs90")) {

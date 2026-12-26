@@ -16,6 +16,9 @@
 /* GLES pass-through (OpenPandora, guest/src/glpass.c -> host/engine/glpass.c): r0 = the call's
    number (GLP_* from glpass_gen.h, or EGLP_* below), r1 = guest pointer to its argument words */
 #define ME_NR_GLP         0x000E0010u
+/* webOS (fakepdl.c): r0 = the orientation the game draws in (PDL_ORIENTATION_0/90/180/270 = 0..3);
+   the core turns the picture to match, as the player would turn the phone */
+#define ME_NR_ORIENT      0x000E0020u
 enum { EGLP_GetError = 0x10000, EGLP_GetDisplay, EGLP_Initialize, EGLP_Terminate, EGLP_QueryString,
        EGLP_GetConfigs, EGLP_ChooseConfig, EGLP_GetConfigAttrib, EGLP_CreateWindowSurface,
        EGLP_CreatePbufferSurface, EGLP_DestroySurface, EGLP_QuerySurface, EGLP_ReleaseThread,

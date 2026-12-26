@@ -148,6 +148,7 @@ extern uint32_t g_at_base;   /* AT_BASE: interpreter (ld.so) load base; 0 = stat
 extern int g_is_dynamic;     /* 1 once load_elf has loaded a dynamically-linked title */
 extern int g_eabi;           /* current syscall ABI: 1 = EABI (svc #0), 0 = legacy OABI */
 extern int g_caanoo_dev;     /* 1 if the loaded binary is a Caanoo title (Pollux/DGE sonames) */
+extern volatile int g_me_rotation;   /* picture rotation the guest asked for (0..3 x 90 deg), webOS */
 extern int g_webos;          /* webOS (TouchPad, Pre): the Pandora device (3) with its own firmware dir and paths */
 extern int g_device;         /* viewer-header device: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo (set in load_elf) */
 

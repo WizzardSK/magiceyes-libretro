@@ -24,6 +24,14 @@ static int copy_str(char *buf, int len, const char *s) {
     return PDL_NOERROR;
 }
 
+/* the orientation the game draws in goes to the core, which turns the picture (glcmd.h) */
+static void me_orient(int o) {
+    register long r7 __asm__("r7") = 0x000E0020;   /* ME_NR_ORIENT */
+    register long r0 __asm__("r0") = o & 3;
+    __asm__ volatile("swi 0" : "+r"(r0) : "r"(r7) : "memory");
+}
+void magiceyes_set_orientation(int o) { me_orient(o); }
+PDL_Err PDL_SetOrientation(int o) { me_orient(o); return PDL_NOERROR; }
 PDL_Err PDL_Init(unsigned int flags) { (void)flags; return PDL_NOERROR; }
 PDL_Err PDL_InitConfig(void *cfg) { (void)cfg; return PDL_NOERROR; }
 void PDL_Quit(void) {}
@@ -100,7 +108,7 @@ void PDL_Log(const char *fmt, ...) { (void)fmt; }
 /* settings that only matter on the device: accepted */
 #define OK(name) PDL_Err name() { return PDL_NOERROR; }
 OK(PDL_BannerMessagesEnable) OK(PDL_CustomPauseUiEnable) OK(PDL_GesturesEnable) OK(PDL_ScreenTimeoutEnable)
-OK(PDL_SetOrientation) OK(PDL_SetKeyboardState) OK(PDL_NotifyMusicPlaying) OK(PDL_SetAutomaticSoundPausing)
+OK(PDL_SetKeyboardState) OK(PDL_NotifyMusicPlaying) OK(PDL_SetAutomaticSoundPausing)
 OK(PDL_SetTouchAggression) OK(PDL_SetFirewallPortStatus) OK(PDL_Vibrate) OK(PDL_JSRegistrationComplete)
 OK(PDL_RegisterJSHandler) OK(PDL_RegisterPollingJSHandler) OK(PDL_UnregisterServiceCallback)
 OK(PDL_HandleJSCalls) OK(PDL_JSReply) OK(PDL_JSException) OK(PDL_Sync) OK(PDL_RemoteSync) OK(PDL_ServerConfig)

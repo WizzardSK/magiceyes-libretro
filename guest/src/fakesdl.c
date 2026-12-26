@@ -2182,7 +2182,8 @@ void SDL_WebOsHookRegisterPausedCallback(webos_cb cb) { (void)cb; }
 void SDL_WebOsHookRegisterActivateCallback(webos_cb cb) { (void)cb; }
 void SDL_WebOsHookRegisterResizeCallback(webos_cb cb) { (void)cb; }
 void SDL_WebOsHookScreenTimeoutEnable(int on) { (void)on; }
-void SDL_WebOsHookSetOrientation(int o) { (void)o; }
+extern void magiceyes_set_orientation(int o) __attribute__((weak));   /* fakepdl.c */
+void SDL_WebOsHookSetOrientation(int o) { if (magiceyes_set_orientation) magiceyes_set_orientation(o); }
 void SDL_WebOsHookSetGesturesEnable(int on) { (void)on; }
 void SDL_WebOsHookBannerMessagesEnable(int on) { (void)on; }
 void SDL_WebOsHookCustomPauseUiEnable(int on) { (void)on; }
