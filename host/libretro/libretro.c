@@ -60,6 +60,7 @@ static int timing_synchronized = 1;
 static volatile int fastforward_active;
 static int pointer_enabled = 1;
 static int webos_pre;   /* run webOS apps as a Palm Pre (320x480) instead of a TouchPad */
+static int webos_rotation = -1;   /* -1 automatic (PDL_SetOrientation), else 0..3 x 90 deg CCW */
 static int controller_enabled = 1;
 static unsigned video_width, video_height;
 static int video_rotation;   /* rotation last passed to the frontend (0..3 x 90 deg CCW) */
@@ -68,6 +69,7 @@ static const struct retro_variable core_variables[] = {
     {"magiceyes_timing", "Timing model; Synchronized|Asynchronous"},
     {"magiceyes_pointer", "Pointer/touch input; Enabled|Disabled"},
     {"magiceyes_webos_device", "webOS device (restart); HP TouchPad|Palm Pre"},
+    {"magiceyes_webos_rotation", "webOS screen rotation; Automatic|Off|Turn left|Turn right|Upside down"},
     {NULL, NULL}
 };
 
@@ -127,6 +129,10 @@ static void update_variables(void) {
     v.key = "magiceyes_webos_device"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         webos_pre = !strcmp(v.value, "Palm Pre");
+    v.key = "magiceyes_webos_rotation"; v.value = NULL;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
+        webos_rotation = !strcmp(v.value, "Off") ? 0 : !strcmp(v.value, "Turn left") ? 1
+                       : !strcmp(v.value, "Upside down") ? 2 : !strcmp(v.value, "Turn right") ? 3 : -1;
 }
 
 static int pause_guest(int quiesce) {
@@ -227,8 +233,15 @@ static void update_input(void) {
         input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
     unsigned w = g_shm->width ? g_shm->width : 320;
     unsigned h = g_shm->height ? g_shm->height : 240;
-    int x = (int)(((int64_t)px + 32768) * w / 65536);
-    int y = (int)(((int64_t)py + 32768) * h / 65536);
+    /* the frontend reports the pointer on the turned picture: turn it back */
+    int32_t ux = (int32_t)px + 32768, uy = (int32_t)py + 32768, t;   /* 0..65535 */
+    switch (video_rotation) {
+    case 1: t = ux; ux = 65535 - uy; uy = t; break;           /* picture turned left */
+    case 2: ux = 65535 - ux; uy = 65535 - uy; break;
+    case 3: t = ux; ux = uy; uy = 65535 - t; break;           /* picture turned right */
+    }
+    int x = (int)((int64_t)ux * w / 65536);
+    int y = (int)((int64_t)uy * h / 65536);
     if (x < 0) x = 0;
     if (x >= (int)w) x = (int)w - 1;
     if (y < 0) y = 0;
@@ -1075,7 +1088,8 @@ RETRO_API void retro_run(void) {
        is turned 90 degrees clockwise (libretro 3), 270 (3) counter-clockwise (libretro 1): right
        for Sparkle, Zombie Chain, Earth and Legend, Astraware Casino; Polarbit's games say 90 and
        draw the other way. A game that set a landscape mode itself (Alien Blaster) is left as is. */
-    int want = h > w ? (4 - (g_me_rotation & 3)) & 3 : 0;
+    int want = !g_webos ? 0 : webos_rotation >= 0 ? webos_rotation
+             : h > w ? (4 - (g_me_rotation & 3)) & 3 : 0;
     if (want != video_rotation) {
         unsigned r = (unsigned)want;
         environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, &r);
