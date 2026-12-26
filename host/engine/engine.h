@@ -174,7 +174,8 @@ int  me_firmware_boot_request(const char *device);  /* GUI: pin rootfs + reload 
 enum { DEV_FB = 1, DEV_MEM, DEV_GPIO, DEV_DSP, DEV_MIXER, DEV_TTY, DEV_I2C, DEV_SHMFB, DEV_OTHER,
        DEV_INPUT_EV, DEV_INPUT_JS,     /* Linux input subsystem: /dev/input/event* and /dev/input/js* */
        DEV_NULL,                       /* /dev/null: read EOF, write discard */
-       DEV_TOUCH };                    /* /dev/touchscreen/wm97xx: F200 resistive panel */
+       DEV_TOUCH,                      /* /dev/touchscreen/wm97xx: F200 resistive panel */
+       DEV_SND_CTL, DEV_SND_PCM };     /* /dev/snd/controlC0, /dev/snd/pcmC0D0p: ALSA (alsa.c) */
 long ts_read(uint32_t buf, uint32_t len);   /* F200 touchscreen: TS_EVENT samples from shm touch state */
 int  ts_pending(void);
 /* Synthetic guest fds MUST stay below FD_SETSIZE (1024): games put device fds in fd_sets
@@ -239,6 +240,12 @@ uint32_t aud_free(void);
 long dsp_write(uint32_t gbuf, uint32_t n);
 uint32_t dsp_pace_us(void);
 long dsp_ioctl(uint32_t cmd, uint32_t arg);
+uint32_t dsp_queued_bytes(void);
+void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, uint32_t frags);
+/* ---- alsa.c: the ALSA card the GCW Zero's alsa-lib plays through ---- */
+int  alsa_pcm_open(void);
+long alsa_ctl_ioctl(uint32_t cmd, uint32_t arg);
+long alsa_pcm_ioctl(uint32_t cmd, uint32_t arg, int *pace);
 long fb_ioctl(int fd, uint32_t cmd, uint32_t arg);   /* FBIOGET_*SCREENINFO / PAN_DISPLAY */
 long gpio_read(uint32_t gbuf, uint32_t n);           /* /dev/GPIO joystick button word (read) */
 long gpio_ioctl(uint32_t cmd, uint32_t arg);         /* /dev/GPIO GPH SDL_OpenGPIO ioctl button query */

@@ -693,6 +693,21 @@ void fill_stat64(uint32_t gbuf, struct stat *hs) {
 }
 
 #define LERR(e) (-(long)linux_errno(e))
+/* The blocking-write pacing of /dev/dsp writes and ALSA WRITEI_FRAMES (see the write case). */
+static void dsp_pace_wait(void) {
+    BIGLOCK_UNLOCK();
+    for (int i = 0; i < 100; i++) {         /* <= ~2s of catch-up, then give up */
+        uint32_t us = dsp_pace_us();
+        /* dbg_stop_pending(): a stop-the-world (debugger pause / savestate quiesce) must
+           not have to wait out ~2s of catch-up. Break rather than rewind -- this syscall
+           is NOT restartable, because the PCM is already in the shm audio
+           ring, so re-executing the SVC would duplicate audio. Completing early is
+           safe: dsp_vqueued()'s idle-gap rebase re-syncs the producer on the next write. */
+        if (!us || g_exit || g_shutdown || dbg_stop_pending()) break;
+        me_guest_usleep(us > 20000 ? 20000 : us);
+    }
+    BIGLOCK_LOCK();
+}
 
 #define MEMFD_BASE 968          /* fd_set-safe (see DEVFD_BASE in engine.h): 968..983 */
 #define MEMFD_MAX  16
@@ -1092,18 +1107,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                paced correctly at 1.000x, which is why this hid for so long.
                Slept in <=20ms slices with the biglock released, and bounded so a bogus format
                (huge bps) can never wedge the audio thread here. */
-            BIGLOCK_UNLOCK();
-            for (int i = 0; i < 100; i++) {         /* <= ~2s of catch-up, then give up */
-                uint32_t us = dsp_pace_us();
-                /* dbg_stop_pending(): a stop-the-world (debugger pause / savestate quiesce) must
-                   not have to wait out ~2s of catch-up. Break rather than rewind -- this syscall
-                   is NOT restartable, because dsp_write() already copied the PCM into the shm
-                   ring above, so re-executing the SVC would duplicate audio. Completing early is
-                   safe: dsp_vqueued()'s idle-gap rebase re-syncs the producer on the next write. */
-                if (!us || g_exit || g_shutdown || dbg_stop_pending()) break;
-                me_guest_usleep(us > 20000 ? 20000 : us);
-            }
-            BIGLOCK_LOCK();
+            dsp_pace_wait();
             return r; }
         if (dev_type((int)a0) == DEV_TTY) {
             /* glibc's __libc_message (heap corruption, C++ terminate, assert) writes the fatal
@@ -1174,6 +1178,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         uint32_t m[6]; uc_mem_read(g_uc, a0, m, sizeof m);
         int fd = (m[4] == 0xffffffffu) ? -1 : (int)m[4], t = dev_type(fd);
         if (t == DEV_SHMFB) return shmfb_mmap(m[1]);
+        if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t) return dev_mmap(t, m[0], m[1], m[3], m[5], dev_fbno(fd));
         long r = do_mmap(m[0], m[1], m[3], fd, m[5]);
         /* glibc 2.3.6's ld.so (the Wiz/GP2X rootfs) loads shared objects through old_mmap, NOT
@@ -1185,6 +1190,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 192: { /* mmap2: a4=fd, a5=pgoff (4096 units) */
         int fd = (a4 == 0xffffffffu) ? -1 : (int)a4, t = dev_type(fd);
         if (t == DEV_SHMFB) return shmfb_mmap(a1);
+        if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t) return dev_mmap(t, a0, a1, a3, (uint32_t)(a5 * 4096), dev_fbno(fd));
         /* MAP_GROWSDOWN|MAP_FIXED anonymous (old LinuxThreads, uClibc on Dingux): the thread's
            stack is the top 16 KB of a 2 MB segment, and the kernel grows the vma down on demand
@@ -1467,6 +1473,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 54:   /* ioctl */ {
         int t = dev_type((int)a0);
         if (t == DEV_DSP) return dsp_ioctl(a1, a2);
+        if (t == DEV_SND_CTL) return alsa_ctl_ioctl(a1, a2);
+        if (t == DEV_SND_PCM) { int pace = 0; long r = alsa_pcm_ioctl(a1, a2, &pace);
+                                if (pace) dsp_pace_wait();
+                                return r; }
         if (t == DEV_FB)  return fb_ioctl((int)a0, a1, a2);
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);

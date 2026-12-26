@@ -14,6 +14,8 @@ int dev_open(const char *path) {
     else if (!strncmp(path, "/dev/dsp", 8))   t = DEV_DSP;
     else if (!strcmp(path, "/dev/sound/dsp"))   t = DEV_DSP;   /* Caanoo OSS alias */
     else if (!strncmp(path, "/dev/mixer", 10))t = DEV_MIXER;
+    else if (!strcmp(path, "/dev/snd/controlC0")) t = DEV_SND_CTL;   /* ALSA (GCW Zero), alsa.c */
+    else if (!strcmp(path, "/dev/snd/pcmC0D0p"))  t = DEV_SND_PCM;
     else if (!strcmp(path, "/dev/sound/mixer")) t = DEV_MIXER; /* Caanoo OSS alias (Liar) */
     else if (!strncmp(path, "/dev/tty", 8))   t = DEV_TTY;
     else if (!strcmp(path, "/dev/i2c-0"))     t = DEV_I2C;   /* handset serial (DRM/region check) */
@@ -49,6 +51,7 @@ int dev_open(const char *path) {
     if (i == 64) return -1;
     g_devtype[i] = t; g_fbnum[i] = fbno; if (i + 1 > g_devn) g_devn = i + 1;
     if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) input_open(DEVFD_BASE + i, t);
+    if (t == DEV_SND_PCM) alsa_pcm_open();
     if (g_trace) fprintf(stderr, "  DEV open %s -> fd=%d type=%d\n", path, DEVFD_BASE + i, t);
     return DEVFD_BASE + i;
 }
@@ -1031,6 +1034,20 @@ uint32_t dsp_pace_us(void) {
     uint32_t q = dsp_vqueued(), vb = dsp_vbuf();
     if (q <= vb) return 0;
     return (uint32_t)((double)(q - vb) / bps * 1e6);
+}
+uint32_t dsp_queued_bytes(void) { return dsp_vqueued(); }
+/* the format an ALSA client configured (alsa.c), published like dsp_ioctl's */
+void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, uint32_t frags) {
+    g_aud_freq = freq; g_aud_ch = ch; g_aud_bits = bits;
+    if (fragsz) g_dsp_fragsz = fragsz;
+    if (frags) g_dsp_frags = frags;
+    g_prod_on = 0;
+    if (g_shm) {
+        g_shm->audio_freq = freq;
+        g_shm->audio_format = (bits == 8) ? 0x0008u : 0x8010u;
+        g_shm->audio_channels = ch;
+        g_shm->audio_active = 1;
+    }
 }
 /* OSS dsp ioctl (type 'P' == 0x50); arg usually points to an int (in/out). */
 long dsp_ioctl(uint32_t cmd, uint32_t arg) {
