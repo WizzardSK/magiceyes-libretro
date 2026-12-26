@@ -534,6 +534,15 @@ long glp_syscall(uint32_t op, uint32_t argp) {
     if (n > 16) n = 16;
     if (n && argp && uc_mem_read(g_uc, argp, a, (size_t)n * 4) != UC_ERR_OK) return 0;
     uint32_t r;
+    static long trace = -1;   /* ME_GLPASS_TRACE=<n>: log the first n calls with their argument words */
+    if (trace < 0) { const char *t = getenv("ME_GLPASS_TRACE"); trace = t ? atol(t) : 0; }
+    if (trace > 0) {
+        trace--;
+        char line[256]; int k = snprintf(line, sizeof line, "[glpass] %s", op < GLP_NOPS ? glp_fname[op] : "egl");
+        if (op >= GLP_NOPS) k += snprintf(line + k, sizeof line - (size_t)k, "#%u", op - EGLP_GetError);
+        for (int i = 0; i < n && k < 220; i++) k += snprintf(line + k, sizeof line - (size_t)k, " %x", a[i]);
+        fprintf(stderr, "%s\n", line);
+    }
     BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
     else {
