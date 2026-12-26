@@ -286,8 +286,38 @@ char **XListExtensions(Display *d, int *n) {
 }
 int XFreeExtensionList(char **l) { free(l); return 1; }
 
+/* asked by Allegro's X11 driver (White Butterfly) and BennuGD's mod_wm (Skull) */
+int XDisplayKeycodes(Display *d, int *mn, int *mx) { (void)d; if (mn) *mn = 8; if (mx) *mx = 255; return 1; }
+Bool XFilterEvent(void *e, Window w) { (void)e; (void)w; return False; }
+char *XGetIMValues(void *im, ...) { (void)im; return NULL; }
+KeySym *XGetKeyboardMapping(Display *d, KeyCode first, int count, int *per) {
+    (void)d; (void)first; if (per) *per = 1; return calloc(count > 0 ? (size_t)count : 1, sizeof(KeySym));
+}
+int XGetPointerControl(Display *d, int *num, int *den, int *thr) {
+    (void)d; if (num) *num = 1; if (den) *den = 1; if (thr) *thr = 1; return 1;
+}
+int XGetPointerMapping(Display *d, unsigned char *map, int n) {
+    (void)d; for (int i = 0; i < n && i < 3; i++) map[i] = (unsigned char)(i + 1); return 3;
+}
+Status XQueryTree(Display *d, Window w, Window *root, Window *parent, Window **children, unsigned *n) {
+    (void)d; (void)w; if (root) *root = ROOT; if (parent) *parent = ROOT; if (children) *children = NULL; if (n) *n = 0;
+    return 1;
+}
+/* XFree86-VidModeExtension (libXxf86vm, which libXxf86vm.so.1 here points at): not there, so
+   Allegro keeps the one mode */
+Bool XF86VidModeQueryExtension(Display *d, int *ev, int *er) { (void)d; (void)ev; (void)er; return False; }
+Bool XF86VidModeQueryVersion(Display *d, int *ma, int *mi) { (void)d; if (ma) *ma = 0; if (mi) *mi = 0; return False; }
+Bool XF86VidModeGetAllModeLines(Display *d, int s, int *n, void ***modes) {
+    (void)d; (void)s; if (n) *n = 0; if (modes) *modes = NULL; return False;
+}
+Bool XF86VidModeSwitchToMode(Display *d, int s, void *m) { (void)d; (void)s; (void)m; return False; }
+Bool XF86VidModeSetViewPort(Display *d, int s, int x, int y) { (void)d; (void)s; (void)x; (void)y; return False; }
+Bool XF86VidModeLockModeSwitch(Display *d, int s, int l) { (void)d; (void)s; (void)l; return False; }
+
 /* everything else that only talks to the server: succeeds, has no effect */
 #define NOP(name) int name() { return 1; }
+NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
+NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
 NOP(XMapWindow) NOP(XMapRaised) NOP(XMapSubwindows) NOP(XUnmapWindow) NOP(XDestroyWindow) NOP(XRaiseWindow)
 NOP(XLowerWindow) NOP(XMoveWindow) NOP(XResizeWindow) NOP(XMoveResizeWindow) NOP(XConfigureWindow)
 NOP(XReparentWindow) NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)

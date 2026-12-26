@@ -307,6 +307,9 @@ void SDL_GL_SwapBuffers(void) {
         eglSwapBuffers(eglGetCurrentDisplay(), eglGetCurrentSurface(0x3059 /* EGL_DRAW */));
 }
 void *SDL_GL_GetProcAddress(const char *name) { return eglGetProcAddress ? eglGetProcAddress(name) : NULL; }
+/* the GLES SDL's own names for them */
+void *SDL_GLES_GetProcAddress(const char *name) { return SDL_GL_GetProcAddress(name); }
+int SDL_GLES_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     if (!g_inited) SDL_Init(0);
@@ -324,8 +327,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     else
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
-    fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp\n", w, h, bpp);
-    if (flags & 0x00000002) sdl_gl_context();   /* SDL_OPENGL */
+    fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x\n", w, h, bpp, (unsigned)flags);
+    /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
+       (BeastieWorker): without it the game drew into no context and stayed black */
+    if (flags & 0x00000042) sdl_gl_context();
     return g_screen;
 }
 SDL_Surface *SDL_GetVideoSurface(void) { return g_screen; }
