@@ -27,7 +27,7 @@ int linux_errno(int e);
    WSL hands back huge 64-bit inodes -- which Caanoo QType4 reads as "TTF Font File Open Failed". */
 uint32_t stat_ino32(const struct stat *hs);
 
-/* Pack the guest's `struct stat` (88 bytes) into `out`. Returns the bytes written. */
+/* Pack the kernel's ARM `struct stat` (64 bytes) into `out`. Returns the bytes written. */
 size_t pack_oabi_stat(uint8_t *out, const struct stat *hs);
 
 /* Pack the guest's `struct stat64` into `out` and return the bytes written: 96 for the GP2X OABI

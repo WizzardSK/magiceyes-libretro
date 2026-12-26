@@ -54,8 +54,12 @@ uint32_t stat_ino32(const struct stat *hs) {
     return ino ? ino : 1;
 }
 
+/* The kernel's ARM `struct stat` for stat/lstat/fstat (106/107/108): 64 bytes, as
+   arch/arm/include/uapi/asm/stat.h has it. It was 88, glibc's userspace struct stat: glibc never
+   lets the kernel fill that one (it calls stat64), but uClibc 1.0's ld.so (Miyoo) calls fstat
+   with a 64-byte buffer on its stack, and the 24 bytes after it held its locals. */
 size_t pack_oabi_stat(uint8_t *out, const struct stat *hs) {
-    memset(out, 0, 88);
+    memset(out, 0, 64);
     *(uint32_t *)(out + 0)  = (uint32_t)hs->st_dev;
     *(uint32_t *)(out + 4)  = (uint32_t)hs->st_ino;
     *(uint16_t *)(out + 8)  = (uint16_t)hs->st_mode;
@@ -64,7 +68,7 @@ size_t pack_oabi_stat(uint8_t *out, const struct stat *hs) {
     *(uint32_t *)(out + 20) = (uint32_t)hs->st_size;
     *(uint32_t *)(out + 24) = 4096;
     *(uint32_t *)(out + 28) = (uint32_t)((hs->st_size + 511) / 512);
-    return 88;
+    return 64;
 }
 
 /* Fill the GP2X OABI glibc-2.3.6 `struct stat64` -- sizeof **96**, NOT 104. This glibc

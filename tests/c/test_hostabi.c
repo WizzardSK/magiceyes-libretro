@@ -168,7 +168,7 @@ static void test_oabi_stat_size_and_layout(void **st) {
 
     uint8_t b[128];
     memset(b, 0xAA, sizeof b);
-    assert_int_equal(pack_oabi_stat(b, &s), 88);
+    assert_int_equal(pack_oabi_stat(b, &s), 64);
 
     assert_int_equal(rd32(b, 0), 0x0801);                 /* st_dev */
     assert_int_equal(rd32(b, 4), 0x1234);                 /* st_ino (untruncated here) */
@@ -180,13 +180,14 @@ static void test_oabi_stat_size_and_layout(void **st) {
     assert_int_equal(rd32(b, 28), 8192 / 512);            /* st_blocks */
 }
 
-static void test_oabi_stat_does_not_write_past_88(void **st) {
+/* the kernel's struct is 64 bytes: uClibc's ld.so keeps its locals right after the buffer */
+static void test_oabi_stat_does_not_write_past_64(void **st) {
     (void)st;
     struct stat s = sample();
     uint8_t b[128];
     memset(b, 0xAA, sizeof b);
     pack_oabi_stat(b, &s);
-    for (size_t i = 88; i < sizeof b; i++) assert_int_equal(b[i], 0xAA);
+    for (size_t i = 64; i < sizeof b; i++) assert_int_equal(b[i], 0xAA);
 }
 
 static void test_oabi_stat_defaults_nlink(void **st) {
@@ -379,7 +380,7 @@ int main(void) {
         cmocka_unit_test(test_ino_truncating_to_zero_still_yields_one),
 #endif
         cmocka_unit_test(test_oabi_stat_size_and_layout),
-        cmocka_unit_test(test_oabi_stat_does_not_write_past_88),
+        cmocka_unit_test(test_oabi_stat_does_not_write_past_64),
         cmocka_unit_test(test_oabi_stat_defaults_nlink),
         cmocka_unit_test(test_stat64_oabi_is_96_bytes),
         cmocka_unit_test(test_stat64_oabi_never_touches_bytes_96_to_103),

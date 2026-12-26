@@ -727,7 +727,7 @@ static int sd_fake_node(const char *p, struct stat *s) {
 
 void fill_oabi_stat(uint32_t gbuf, struct stat *hs) {
     if (mips_fill_stat(gbuf, hs, 0)) return;
-    uint8_t b[88];
+    uint8_t b[64];
     size_t n = pack_oabi_stat(b, hs);
     uc_mem_write(g_uc, gbuf, b, n);
 }
