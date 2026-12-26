@@ -225,9 +225,29 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
     FILE *f = fopen(gpe, "r");
     if (!f) return NULL;
     char line[512];
+    /* "if [ -e /sys ]; then ./GameWiz; else ./Game; fi": the Wiz/Caanoo (2.6 kernel) have /sys,
+       the GP2X (2.4) has not. Unless the device is a Pollux one, skip the then-branch
+       (ChopperAttack ran its Wiz build, which wants a newer glibc than the GP2X's). */
+    const char *dv = getenv("MAGICEYES_DEVICE");
+    int pollux = dv && (!strcasecmp(dv, "wiz") || !strcasecmp(dv, "caanoo"));
+    int skip_sys = 0;
     while (fgets(line, sizeof line, f)) {
         char *save = NULL;
         int was_cd = 0, was_assign = 0;
+        {
+            const char *l = line; while (*l == ' ' || *l == '\t') l++;
+            if (!pollux && !strncmp(l, "if", 2) && (strstr(l, "-e /sys") || strstr(l, "-d /sys"))) {
+                skip_sys = 1;
+                const char *e = strstr(l, "else");   /* one-line form: resume after the else */
+                if (!e) continue;
+                memmove(line, e + 4, strlen(e + 4) + 1);
+                skip_sys = 0;
+            } else if (skip_sys) {
+                if (!strncmp(l, "else", 4)) { skip_sys = 0; memmove(line, l + 4, strlen(l + 4) + 1); }
+                else if (!strncmp(l, "elif", 4) || !strncmp(l, "fi", 2)) { skip_sys = 0; continue; }
+                else continue;
+            }
+        }
         char assign_var[64] = "";
         for (char *tok = strtok_r(line, ME_SCRIPT_SEP, &save); tok;
              tok = strtok_r(NULL, ME_SCRIPT_SEP, &save)) {
