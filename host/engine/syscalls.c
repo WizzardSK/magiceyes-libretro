@@ -1572,6 +1572,15 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);
+        /* the stub devices (sequencer, mmuhack...) succeed but must still fill a read ioctl's
+           output: Allegro's OSS MIDI probe read SNDCTL_SEQ_NRSYNTHS from an untouched stack word
+           and asked SNDCTL_SYNTH_INFO for that many synths, for ever (White Butterfly) */
+        if (t == DEV_OTHER && (a1 & 0x80000000u) && a2) {
+            uint32_t n = (a1 >> 16) & 0x3fff;
+            static const uint8_t zero[256];
+            for (uint32_t o = 0; o < n; o += sizeof zero)
+                uc_mem_write(g_uc, a2 + o, zero, n - o < sizeof zero ? n - o : sizeof zero);
+        }
         return 0;
     }
     case 0xf0005: { /* __ARM_NR_set_tls -> kuser TLS slot, and TPIDRURO (CP15 c13 c0 3) for
