@@ -285,8 +285,24 @@ static int shared_asset_overlay(const char *guest, char *out, size_t cap) {
    element") and gave up. /etc/fonts is a folder of the core's own instead, holding a fonts.conf
    that lists the firmware's font dirs; anything else under it (conf.d) does not exist. */
 static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
-    if (strncmp(guest, "/etc/fonts", 10) || (guest[10] && guest[10] != '/')) return 0;
     char wr[PATH_MAX], dir[PATH_MAX];
+    /* the font dirs fonts.conf names are never the host's: fontconfig scanned all of the host's
+       fonts on the emulated CPU at every start and the game stayed black (Tubularix). The
+       firmware's, if staged, else an empty folder. */
+    if (!strncmp(guest, "/usr/share/fonts", 16) && (!guest[16] || guest[16] == '/')) {
+        if (!me_writable_root(wr, sizeof wr)) return 0;
+        struct stat fs;
+        snprintf(dir, sizeof dir, "%s/fw/pandora/usr/share/fonts", wr);
+        if (stat(dir, &fs) != 0) {
+            snprintf(dir, sizeof dir, "%s/fw/pandora-fonts", wr);
+            ME_MKDIR(dir);
+            snprintf(dir, sizeof dir, "%s/fw/pandora-fonts/fonts", wr);
+            ME_MKDIR(dir);
+        }
+        snprintf(out, cap, "%s%s", dir, guest + 16);
+        return 1;
+    }
+    if (strncmp(guest, "/etc/fonts", 10) || (guest[10] && guest[10] != '/')) return 0;
     if (!me_writable_root(wr, sizeof wr)) return 0;
     snprintf(dir, sizeof dir, "%s/fw/pandora-fonts", wr);
     char conf[PATH_MAX]; snprintf(conf, sizeof conf, "%s/fonts.conf", dir);
