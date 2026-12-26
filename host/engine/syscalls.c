@@ -326,6 +326,13 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         snprintf(pp, sizeof pp, "%s/pandora/%s", g_rootfs,
                  !strncmp(b, "libSDL-1.2.so.0", 15) ? "libSDL-1.2.so.0" : b);
         if (*b && stat(pp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", pp); return 1; }
+        /* SDL_image: rootfs-eabi's predates IMG_Init (SDL_image 1.2.8), which Pandora titles
+           built against the firmware's 1.2.10 call (Forget-Me-Not); the firmware's wins */
+        char wr2[PATH_MAX];
+        if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
+            snprintf(pp, sizeof pp, "%s/fw/pandora%s", wr2, guest);
+            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+        }
     }
     if (stat(hp, &s) != 0) {
         /* OpenPandora: the libraries rootfs-eabi lacks (SDL_mixer, SDL_image, libts-1.0...) come
