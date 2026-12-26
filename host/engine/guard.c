@@ -55,6 +55,11 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
         e = (int)uc_emu_start(uc, pc, 0, 0, quantum);
         int pause_stop = dbg_consume_pause_stop();
         if (g_exit || g_shutdown) break;
+        /* this guest thread called exit (syscalls.c marks it dead and stops it): its stop is
+           the end, never a quantum yield to resume after the svc. Resuming kept a finished
+           NPTL thread spinning on its exit, so its tid was never cleared and pthread_join
+           waited for ever (White Butterfly) */
+        if (g_self && g_self->state == TH_DEAD) break;
         if (g_fpa_resume && e == UC_ERR_OK) { uc_reg_read(uc, g_reg_pc, &pc); continue; }
         if (e != UC_ERR_OK) break;
         if (quantum) {
