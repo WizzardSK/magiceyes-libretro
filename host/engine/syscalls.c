@@ -508,7 +508,10 @@ static int save_overlay_path(const char *guest, char *out, size_t cap) {
 #endif
             norm_slashes(cwd, cn, sizeof cn);
             const char *sub = path_under(cn, gr);
-            if (sub && sub[0]) { snprintf(relbuf, sizeof relbuf, "%s/%s", sub, norm); rel = relbuf; }
+            /* a cwd outside the game (Powder: chdir($HOME = /tmp), then mkdir(".powder") and
+               chdir(".powder")) is not game data: its relative paths resolve there */
+            if (!sub) return 0;
+            if (sub[0]) { snprintf(relbuf, sizeof relbuf, "%s/%s", sub, norm); rel = relbuf; }
         }
     } else {                                         /* absolute -> only if under the game dir */
         rel = path_under(norm, gr);
@@ -1447,7 +1450,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 12: {  /* chdir(path) -- some games cd before opening assets (Blazar); gp2xmenu cd's into
                    the game dir under /mnt/sd before exec'ing it */
         char p[1024]; read_cstr(a0, p, sizeof p);
-        char rp[PATH_MAX]; resolve_path(p, rp, sizeof rp);
+        char rp[PATH_MAX];
+        /* a directory the game made itself is in the save overlay, where mkdir put it */
+        if (!save_overlay_resolve(p, 0, rp, sizeof rp)) resolve_path(p, rp, sizeof rp);
 #ifdef ME_LIBRETRO
         struct stat st;
         if (stat(rp, &st) != 0) return LERR(errno);
