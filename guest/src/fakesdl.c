@@ -1859,6 +1859,140 @@ static void png_cb_err(void *png, const char *msg) {
 }
 static void png_cb_warn(void *png, const char *msg) { (void)png; (void)msg; }
 
+/* -------------------------------------------------------------- SDL_image (GIF, PCX)
+ * Pandora titles load GIF (Black Box) and PCX (Super Transball 2) through IMG_Load. Both come
+ * out as 8-bit paletted surfaces like SDL_image's: GIF's first image with its transparent index
+ * as the colour key, PCX 8-bit with its trailing palette; a 24-bit PCX as 32-bit RGB. */
+static unsigned char *rw_slurp(SDL_RWops *src, int *len) {
+    int cap = 65536, n = 0, got;
+    unsigned char *b = (unsigned char *)malloc((size_t)cap);
+    while (b && (got = src->read(src, b + n, 1, cap - n)) > 0) {
+        n += got;
+        if (n == cap) { cap *= 2; unsigned char *nb = (unsigned char *)realloc(b, (size_t)cap); if (!nb) { free(b); return NULL; } b = nb; }
+    }
+    *len = n;
+    return b;
+}
+static SDL_Surface *pal8_surface(int w, int h, const unsigned char *rgb, int ncol) {
+    SDL_Surface *s = alloc_surface(0, w, h, 8, 0, 0, 0, 0);
+    if (!s) return NULL;
+    for (int i = 0; i < ncol && i < 256; i++) {
+        s->format->palette->colors[i].r = rgb[i * 3];
+        s->format->palette->colors[i].g = rgb[i * 3 + 1];
+        s->format->palette->colors[i].b = rgb[i * 3 + 2];
+    }
+    return s;
+}
+static SDL_Surface *load_gif(const unsigned char *b, int n) {
+    if (n < 13) return NULL;
+    int sw = b[6] | b[7] << 8, sh = b[8] | b[9] << 8, p = 13, trans = -1;
+    unsigned char gpal[768] = {0}, lpal[768];
+    int gcol = 0;
+    (void)sw; (void)sh;
+    if (b[10] & 0x80) { gcol = 2 << (b[10] & 7); if (p + gcol * 3 > n) return NULL; memcpy(gpal, b + p, (size_t)gcol * 3); p += gcol * 3; }
+    while (p < n) {
+        if (b[p] == 0x21) {                          /* extension */
+            if (p + 2 < n && b[p + 1] == 0xF9 && b[p + 2] >= 4 && p + 6 < n && (b[p + 3] & 1)) trans = b[p + 6];
+            p += 2;
+            while (p < n && b[p]) p += b[p] + 1;
+            p++;
+            continue;
+        }
+        if (b[p] != 0x2C || p + 10 > n) return NULL;
+        int w = b[p + 5] | b[p + 6] << 8, h = b[p + 7] | b[p + 8] << 8, fl = b[p + 9];
+        p += 10;
+        const unsigned char *pal = gpal; int ncol = gcol;
+        if (fl & 0x80) { ncol = 2 << (fl & 7); if (p + ncol * 3 > n) return NULL; memcpy(lpal, b + p, (size_t)ncol * 3); pal = lpal; p += ncol * 3; }
+        if (w <= 0 || h <= 0 || p >= n) return NULL;
+        int mcs = b[p++];
+        if (mcs < 1 || mcs > 11) return NULL;
+        /* gather the sub-blocks */
+        int dl = 0; unsigned char *d = (unsigned char *)malloc((size_t)(n - p) + 4);
+        if (!d) return NULL;
+        while (p < n && b[p]) { int bl = b[p]; if (p + 1 + bl > n) bl = n - p - 1; memcpy(d + dl, b + p + 1, (size_t)bl); dl += bl; p += bl + 1; }
+        unsigned char *pix = (unsigned char *)calloc((size_t)w * h, 1);
+        static unsigned short pre[4096]; static unsigned char suf[4096], stk[4097];
+        int clear = 1 << mcs, eoi = clear + 1, avail = clear + 2, cs = mcs + 1, mask = (1 << cs) - 1;
+        int old = -1, first = 0, bits = 0, bp = 0, op = 0, total = w * h;
+        unsigned int acc = 0;
+        for (int i = 0; i < clear; i++) { pre[i] = 0; suf[i] = (unsigned char)i; }
+        while (op < total) {
+            while (bits < cs && bp < dl) { acc |= (unsigned int)d[bp++] << bits; bits += 8; }
+            if (bits < cs) break;
+            int code = (int)(acc & (unsigned)mask); acc >>= cs; bits -= cs;
+            if (code == clear) { cs = mcs + 1; mask = (1 << cs) - 1; avail = clear + 2; old = -1; continue; }
+            if (code == eoi) break;
+            if (old < 0) { pix[op++] = suf[code]; old = first = code; continue; }
+            int in = code, sp = 0;
+            if (code >= avail) { stk[sp++] = (unsigned char)first; code = old; }
+            while (code >= clear && sp < 4096) { stk[sp++] = suf[code]; code = pre[code]; }
+            stk[sp++] = suf[code]; first = suf[code];
+            while (sp && op < total) pix[op++] = stk[--sp];
+            if (avail < 4096) {
+                pre[avail] = (unsigned short)old; suf[avail] = (unsigned char)first; avail++;
+                if ((avail & mask) == 0 && avail < 4096) { cs++; mask = (1 << cs) - 1; }
+            }
+            old = in;
+        }
+        free(d);
+        SDL_Surface *s = pal8_surface(w, h, pal, ncol);
+        if (s) {
+            int interlaced = fl & 0x40, row = 0;
+            static const int st[4] = {0, 4, 2, 1}, inc[4] = {8, 8, 4, 2};
+            int pass = 0, y = 0;
+            for (row = 0; row < h; row++) {
+                if (interlaced) {
+                    while (y >= h && pass < 3) { pass++; y = st[pass]; }
+                } else y = row;
+                if (y < h) memcpy((unsigned char *)s->pixels + (size_t)y * s->pitch, pix + (size_t)row * w, (size_t)w);
+                if (interlaced) y += inc[pass];
+            }
+            if (trans >= 0) SDL_SetColorKey(s, SDL_SRCCOLORKEY, (Uint32)trans);
+        }
+        free(pix);
+        return s;
+    }
+    return NULL;
+}
+static SDL_Surface *load_pcx(const unsigned char *b, int n) {
+    if (n < 128 || b[0] != 0x0A || b[2] != 1) return NULL;
+    int bpp = b[3], planes = b[65], bpl = b[66] | b[67] << 8;
+    int w = (b[8] | b[9] << 8) - (b[4] | b[5] << 8) + 1, h = (b[10] | b[11] << 8) - (b[6] | b[7] << 8) + 1;
+    if (w <= 0 || h <= 0 || bpp != 8 || (planes != 1 && planes != 3) || bpl < w) return NULL;
+    int line = bpl * planes, p = 128;
+    unsigned char *row = (unsigned char *)malloc((size_t)line);
+    SDL_Surface *s;
+    if (planes == 1) {
+        unsigned char pal[768] = {0};
+        if (n >= 769 && b[n - 769] == 0x0C) memcpy(pal, b + n - 768, 768);
+        else memcpy(pal, b + 16, 48);
+        s = pal8_surface(w, h, pal, 256);
+    } else s = alloc_surface(0, w, h, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0);
+    for (int y = 0; s && y < h; y++) {
+        int o = 0;
+        while (o < line && p < n) {
+            int c = b[p++], cnt = 1;
+            if ((c & 0xC0) == 0xC0) { cnt = c & 0x3F; c = p < n ? b[p++] : 0; }
+            while (cnt-- && o < line) row[o++] = (unsigned char)c;
+        }
+        unsigned char *dst = (unsigned char *)s->pixels + (size_t)y * s->pitch;
+        if (planes == 1) memcpy(dst, row, (size_t)w);
+        else for (int x = 0; x < w; x++)
+            ((Uint32 *)dst)[x] = (Uint32)row[x] << 16 | (Uint32)row[bpl + x] << 8 | row[2 * bpl + x];
+    }
+    free(row);
+    return s;
+}
+static SDL_Surface *load_gif_pcx(SDL_RWops *src, int freesrc, int gif) {
+    int n = 0;
+    unsigned char *b = rw_slurp(src, &n);
+    SDL_Surface *s = b ? (gif ? load_gif(b, n) : load_pcx(b, n)) : NULL;
+    free(b);
+    if (!s) fprintf(stderr, "fakesdl: IMG_Load: bad %s\n", gif ? "GIF" : "PCX");
+    if (freesrc) src->close(src);
+    return s;
+}
+
 SDL_Surface *IMG_LoadPNG_RW(SDL_RWops *src);   /* forward: alias below IMG_Load_RW */
 SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
     if (!src) return NULL;
@@ -1870,6 +2004,10 @@ SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
     src->seek(src, start, RW_SEEK_SET);
     if (got >= 2 && magic[0] == 'B' && magic[1] == 'M')
         return SDL_LoadBMP_RW(src, freesrc);
+    if (got >= 3 && magic[0] == 'G' && magic[1] == 'I' && magic[2] == 'F')
+        return load_gif_pcx(src, freesrc, 1);
+    if (got >= 4 && magic[0] == 0x0A && magic[2] == 1 && magic[3] == 8)
+        return load_gif_pcx(src, freesrc, 0);
     if (!(got >= 4 && magic[0] == 0x89 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G')) {
         fprintf(stderr, "fakesdl: IMG_Load: unsupported image (magic %02x %02x %02x %02x)\n",
                 magic[0], magic[1], magic[2], magic[3]);
@@ -1932,6 +2070,16 @@ int IMG_isJPG(SDL_RWops *src) {
     int pos = src->seek(src, 0, SEEK_CUR);
     unsigned char m[2] = {0, 0};
     int ok = src->read(src, m, 1, 2) == 2 && m[0] == 0xFF && m[1] == 0xD8;
+    src->seek(src, pos, SEEK_SET);
+    return ok;
+}
+SDL_Surface *IMG_LoadGIF_RW(SDL_RWops *src) { return IMG_Load_RW(src, 0); }
+SDL_Surface *IMG_LoadPCX_RW(SDL_RWops *src) { return IMG_Load_RW(src, 0); }
+int IMG_isPCX(SDL_RWops *src) {
+    if (!src) return 0;
+    int pos = src->seek(src, 0, SEEK_CUR);
+    unsigned char m[4] = {0, 0, 0, 0};
+    int ok = src->read(src, m, 1, 4) == 4 && m[0] == 0x0A && m[2] == 1;
     src->seek(src, pos, SEEK_SET);
     return ok;
 }
