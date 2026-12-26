@@ -1,5 +1,7 @@
 # magiceyes — context for Claude
 
+> **This branch (`libretro`) is the libretro core only** (26.12.2026): the standalone viewer, the Windows bundle, `tests/`, `tools/mcp`, the Python harness in `tools/test` (only `libretro_smoke.*` stays), `docs/DEVELOPMENT.md`, `TODOS.md` and the EABI guest shims we take ready-made (`fakegles.c`, `drmstub.c`) were removed. What follows about them describes upstream (zdiemer/magiceyes), not files here. Builds: `Makefile.libretro`, `.ci/`, `.github/workflows/libretro.yml`.
+
 Run Game Park Holdings handheld games — **GP2X (F100/F200)**, **GP2X Wiz**,
 **GP2X Caanoo** — on a PC, including DRM-locked commercial titles. Named for the
 MagicEyes SoCs (MMSP2 in GP2X, Pollux in Wiz/Caanoo).

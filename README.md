@@ -1,6 +1,6 @@
 # magiceyes libretro core
 
-A libretro core of [magiceyes](https://github.com/zdiemer/magiceyes), the emulator for Game Park Holdings' handhelds (GP2X F100/F200, GP2X Wiz, GP2X Caanoo), for RetroArch and other libretro frontends. magiceyes runs a game's ARM program on Unicorn and reimplements the device's video, audio, input and DRM hardware. This fork also runs the games of other Linux handhelds on it: the OpenPandora (ARM), and the MIPS ones, the Dingoo A320 under Dingux, the GCW Zero under OpenDingux and the RetroFW handhelds (RS-97 and its kin); its libretro frontend came from upstream's `feat/libretro-core` branch. This fork keeps it on the `libretro` branch, with the builds, fixes and docs below; magiceyes' own documentation is in [README.magiceyes.md](README.magiceyes.md) and `docs/`.
+A libretro core of [magiceyes](https://github.com/zdiemer/magiceyes), the emulator for Game Park Holdings' handhelds (GP2X F100/F200, GP2X Wiz, GP2X Caanoo), for RetroArch and other libretro frontends. magiceyes runs a game's ARM program on Unicorn and reimplements the device's video, audio, input and DRM hardware. This fork also runs the games of other Linux handhelds on it: the OpenPandora (ARM), and the MIPS ones, the Dingoo A320 under Dingux, the GCW Zero under OpenDingux and the RetroFW handhelds (RS-97 and its kin); its libretro frontend came from upstream's `feat/libretro-core` branch. This fork keeps it on the `libretro` branch, with the builds, fixes and docs below; the standalone emulator (its viewer, Windows bundle, test harness and MCP server) and its documentation are upstream's, not in this branch.
 
 The core is preliminary and not on the libretro buildbot yet.
 
@@ -76,7 +76,7 @@ bash .ci/libretro-build.sh win     # magiceyes_libretro.dll (cross-compiled with
 bash .ci/libretro-build.sh android arm64-v8a   # magiceyes_libretro_android.so (the NDK in ANDROID_NDK_HOME; or x86_64)
 ```
 
-The workflow in `.github/workflows/libretro.yml` builds the Linux, Windows and Android cores, runs Mad Bomber in the smoke host on both Linux architectures and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
+The workflow in `.github/workflows/libretro.yml` builds the two Linux cores on every push and runs Mad Bomber in the smoke host on both Linux architectures; run by hand with `-f platforms=all` it builds every platform (Linux, Windows, Android, macOS) and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
 
 ## License
 
