@@ -264,6 +264,7 @@ long gpio_read(uint32_t gbuf, uint32_t n);           /* /dev/GPIO joystick butto
 long gpio_ioctl(uint32_t cmd, uint32_t arg);         /* /dev/GPIO GPH SDL_OpenGPIO ioctl button query */
 /* input.c: reusable Linux input subsystem (evdev + joystick) fed from shm -> the analog stick +
    buttons for titles that read /dev/input/event* or /dev/input/js* (e.g. the Caanoo firmware menu). */
+int  input_absent(const char *path);                 /* an evdev node the device does not have (ENOENT) */
 int  input_classify(const char *path);               /* -> DEV_INPUT_EV / DEV_INPUT_JS / 0 */
 struct stat;
 int  input_fake_node(const char *path, struct stat *s); /* stat() event0/js0 as char devs (SDL scan) */

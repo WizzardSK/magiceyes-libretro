@@ -11,6 +11,7 @@
  */
 #include "engine.h"
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -60,7 +61,7 @@ static const struct btn BTN_KBD[] = {
    tq[]: pending touch events for the Wiz touchscreen node -- tslib's input-raw plugin reads
    ONE 16-byte input_event per read(), so a report (BTN_TOUCH, ABS_X/Y/PRESSURE, SYN) must be
    queued and drained across several reads, not crammed into one. */
-struct inpst { int used, type; uint32_t last_btns; int last_ax, last_ay; int js_synced;
+struct inpst { int used, type, num; uint32_t last_btns; int last_ax, last_ay; int js_synced;
                uint32_t last_tdown; int last_tx, last_ty; uint64_t last_tus;
                uint8_t tq[16 * 8]; uint32_t tq_len, tq_off; };
 static struct inpst g_inp[64];
@@ -134,8 +135,22 @@ static void snapshot(uint32_t *btns, int *ax, int *ay) {
     }
 }
 
+/* OpenPandora: its five evdev nodes, by the names its kernel gives them. Games look for theirs by
+   EVIOCGNAME, opening event0, event1... until an open fails: with every number there, Super
+   Geometry Dust searched for the nubs forever and stayed black. */
+static const char *const pandora_ev[] = { "gpio-keys", "keypad", "ADS784x Touchscreen", "nub0", "nub1" };
+#define PANDORA_NEV 5
+static int g_classify_num;   /* the event number dev_open is opening, for input_open */
+int input_absent(const char *path) {
+    if (g_device != 3 || g_webos || strncmp(path, "/dev/input/event", 16)) return 0;
+    return atoi(path + 16) >= PANDORA_NEV;
+}
 int input_classify(const char *path) {
-    if (!strncmp(path, "/dev/input/event", 16)) return DEV_INPUT_EV;
+    if (!strncmp(path, "/dev/input/event", 16)) {
+        if (input_absent(path)) return 0;
+        g_classify_num = atoi(path + 16);
+        return DEV_INPUT_EV;
+    }
     if (!strncmp(path, "/dev/input/js", 13) || !strncmp(path, "/dev/js", 7)) return DEV_INPUT_JS;
     return 0;
 }
@@ -171,6 +186,7 @@ int input_pending(int fd) {
 void input_open(int fd, int type) {
     int s = slot(fd); if (s < 0) return;
     g_inp[s].used = 1; g_inp[s].type = type; g_inp[s].js_synced = 0;
+    g_inp[s].num = type == DEV_INPUT_EV ? g_classify_num : 0;
     snapshot(&g_inp[s].last_btns, &g_inp[s].last_ax, &g_inp[s].last_ay);  /* no spurious initial events */
     g_inp[s].last_tdown = g_shm ? g_shm->touch_down : 0;
     g_inp[s].last_tx = g_shm ? g_shm->touch_x : 0;
@@ -292,6 +308,8 @@ long input_ioctl(int fd, uint32_t cmd, uint32_t arg) {
                    ts_read returned 0 forever: the SimOniZ family's deaf touch menus). */
     case 0x02: { uint16_t id[4] = { 0x0003, 0x1f00, 0x0001, 0x0100 }; wr(arg, id, 8); return 0; } /* EVIOCGID */
     case 0x06: { const char *nm = "pollux-analog";                        /* EVIOCGNAME(len) */
+                 if (g_device == 3 && !g_webos && s >= 0 && g_inp[s].num >= 0 && g_inp[s].num < PANDORA_NEV)
+                     nm = pandora_ev[g_inp[s].num];
                  uint32_t l = (uint32_t)strlen(nm) + 1; if (l > size) l = size; wr(arg, nm, l); return (long)l; }
     case 0x18: {  /* EVIOCGKEY(len): current key state bitmap */
         uint8_t z[96]; memset(z, 0, sizeof z); uint32_t l = size < sizeof z ? size : sizeof z;
