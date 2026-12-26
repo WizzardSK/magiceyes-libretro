@@ -1632,6 +1632,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (r >= 0) { hostfd_track_flags((int)r, path_ino(hp), hp, (int)a2); return r; }
         return LERR(errno);
     }
+    case 389:  /* membarrier(cmd, flags): every guest thread runs under the one big lock, so each
+                  barrier is already met. Without it musl's dlopen falls back to signalling every
+                  thread and waiting for each to answer, and a thread asleep in nanosleep never
+                  took the signal (Bibi on the FunKey S hung in its SDL_Init's dlopen of ALSA). */
+        if (a0 == 0) return 1 | 8 | 16;   /* QUERY: GLOBAL, PRIVATE_EXPEDITED, REGISTER_PRIVATE_EXPEDITED */
+        return (a0 == 1 || a0 == 8 || a0 == 16) ? 0 : LERR(EINVAL);
     case 6:    /* close */
         if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W || (int)a0 == FAKESOCK_FD) return 0;
         if (dirfd_get((int)a0)) { dirfd_close((int)a0); return 0; }
