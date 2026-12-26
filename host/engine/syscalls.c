@@ -1757,6 +1757,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (a0) { uint32_t tms[4] = { ticks, 0, 0, 0 }; uc_mem_write(g_uc, a0, tms, 16); }
         return (long)ticks;
     }
+    /* scheduling: every thread is SCHED_OTHER at priority 0, and changing that is accepted.
+       glib's thread layer (webOS games) aborts when pthread_getschedparam fails. */
+    case 154: return 0;                                      /* sched_setparam */
+    case 155: { uint32_t z = 0; if (a1) uc_mem_write(g_uc, a1, &z, 4); return 0; }   /* sched_getparam */
+    case 157: return 0;                                      /* sched_getscheduler: SCHED_OTHER */
+    case 159: case 160: return 0;                            /* sched_get_priority_max/min */
     case 242: { /* sched_getaffinity(pid, len, mask): one CPU */
         if (a1 < 4) return LERR(EINVAL);
         uint32_t one = 1; uc_mem_write(g_uc, a2, &one, 4);
