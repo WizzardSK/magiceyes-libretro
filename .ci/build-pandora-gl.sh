@@ -37,7 +37,7 @@ cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lr
 cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would
 # need the real one's internals
-for so in libXext.so.6 libXxf86vm.so.1; do
+for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$OUT" -l:libX11.so.6
 done
 for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so; do

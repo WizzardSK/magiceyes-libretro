@@ -380,6 +380,25 @@ Status XAllocNamedColor(Display *d, unsigned long cmap, const char *spec, FakeXC
     return 1;
 }
 
+/* libXcursor (libXcursor.so.1 here points at our libX11): no ARGB cursors, so Allegro keeps its
+   own software pointer; the firmware's libXcursor needs the real Xlib's XAddExtension */
+typedef struct { unsigned version, size, width, height, xhot, yhot, delay; unsigned *pixels; } FakeXcursorImage;
+int XcursorSupportsARGB(Display *d) { (void)d; return 0; }
+int XcursorSupportsAnim(Display *d) { (void)d; return 0; }
+FakeXcursorImage *XcursorImageCreate(int w, int h) {
+    FakeXcursorImage *im = calloc(1, sizeof *im + (size_t)(w > 0 ? w : 0) * (size_t)(h > 0 ? h : 0) * 4);
+    if (!im) return NULL;
+    im->version = 1; im->size = (unsigned)(w > h ? w : h); im->width = (unsigned)w; im->height = (unsigned)h;
+    im->pixels = (unsigned *)(im + 1);
+    return im;
+}
+void XcursorImageDestroy(FakeXcursorImage *im) { free(im); }
+unsigned long XcursorImageLoadCursor(Display *d, const FakeXcursorImage *im) { (void)d; (void)im; return 1; }
+unsigned long XcursorLibraryLoadCursor(Display *d, const char *n) { (void)d; (void)n; return 1; }
+int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
+char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
+int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
+
 /* everything else that only talks to the server: succeeds, has no effect */
 #define NOP(name) int name() { return 1; }
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
