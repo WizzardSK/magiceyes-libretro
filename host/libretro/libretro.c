@@ -20,6 +20,13 @@
 #define FRAME_SECONDS (1.0 / 60.0)
 #define FASTFORWARD_RATE 4.0
 #define FASTFORWARD_BUDGET (FRAME_SECONDS / FASTFORWARD_RATE)
+/* A synchronized callback lets the guest run for this share of a frame of wall time, its clock
+   running faster by the inverse, so one callback is still one guest frame (and 1/60 s of audio).
+   A whole frame of wall time plus the parking, the video copy and the frontend's own work made
+   every callback longer than 1/60 s: RetroArch ran the game at ~56 fps on the aarch64 Chromebook
+   and its audio buffer ran dry (crackling sound, Bang). */
+#define SYNC_SHARE 0.75
+#define SYNC_RATE (1.0 / SYNC_SHARE)
 /* libretro requires a stable size for the whole content session. The emulated machines expose
    at most 64MB of physical RAM in the currently-supported paths; the compressed MST plus CPU,
    device and adapter records fit below this with headroom. Oversize states fail explicitly. */
@@ -896,6 +903,7 @@ RETRO_API void retro_run(void) {
             } else {
                 leave_fastforward();
                 dbg_set_quantum(0);
+                guest_clock_set_rate(1.0);
                 resume_guest();
             }
         }
@@ -927,16 +935,19 @@ RETRO_API void retro_run(void) {
             while (!engine_thread_done && host_now() < until) me_usleep(250);
         } else {
             if (!core_paused) pause_guest(0);
+            if (core_paused && guest_clock_rate() != SYNC_RATE) guest_clock_set_rate(SYNC_RATE);
             resume_guest();
             double started = host_now();
-            double until = started + FRAME_SECONDS;
+            double until = started + FRAME_SECONDS * SYNC_SHARE;
             while (!engine_thread_done && host_now() < until) me_usleep(500);
             if (pause_guest(0)) {
                 /* Correct scheduler/parking latency so one callback is exactly one guest frame. */
-                guest_clock_adjust(FRAME_SECONDS - (paused_at - started));
+                guest_clock_adjust(FRAME_SECONDS - (paused_at - started) * guest_clock_rate());
             }
         }
     } else {
+        /* MIPS titles and a load after a synchronized one come here without the toggle above. */
+        if (guest_clock_rate() != 1.0) guest_clock_set_rate(1.0);
         resume_guest();
     }
     unsigned w = shm->width ? shm->width : 320;
