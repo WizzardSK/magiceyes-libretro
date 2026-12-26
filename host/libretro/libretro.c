@@ -367,6 +367,15 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
             continue;
         }
+        if (fw_is_retrofw(f)) {                          /* RetroFW: its rootfs.squashfs */
+            snprintf(dest, sizeof dest, "%s/fw/retrofw/lib/ld-uClibc.so.0", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/retrofw", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the RetroFW libraries from %s\n", f);
+            if (fw_stage_retrofw(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: retrofw firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a RetroFW rootfs, or installing it failed\n", f);
+            continue;
+        }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
             snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib", fwdir);
             if (stat(dest, &st) == 0) continue;
@@ -509,12 +518,15 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     return 1;
 }
 
-/* ---- GCW Zero .opk ----
+/* ---- GCW Zero and RetroFW .opk ----
    An .opk is a squashfs image with the program, its data and a default.<platform>.desktop file
-   whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>. */
-static int opk_desktop_exec(const char *dir, char *cmd, size_t cap) {
+   whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>.
+   The desktop file found first also picks the console: an OPK built for both runs as the
+   GCW Zero's, one with only default.retrofw.desktop on RetroFW. */
+static int opk_desktop_exec(const char *dir, char *cmd, size_t cap, const char **device) {
     static const char *const names[] = { "default.gcw0.desktop", "default.rg350.desktop",
                                          "default.rs90.desktop", "default.retrofw.desktop", NULL };
+    static const char *const devices[] = { "gcw0", "gcw0", "gcw0", "retrofw" };
     char p[PATH_MAX], line[1024];
     cmd[0] = 0;
     for (int i = 0; names[i] && !cmd[0]; i++) {
@@ -531,13 +543,15 @@ static int opk_desktop_exec(const char *dir, char *cmd, size_t cap) {
             }
             while (o > cmd && o[-1] == ' ') o--;
             *o = 0;
+            *device = devices[i];
             break;
         }
         fclose(f);
     }
     return cmd[0] != 0;
 }
-static int opk_prepare(const char *opk, const char *cache_root, char *out, size_t cap) {
+static int opk_prepare(const char *opk, const char *cache_root, char *out, size_t cap,
+                       const char **device) {
     const char *base = strrchr(opk, '/');
 #ifdef _WIN32
     const char *b2 = strrchr(opk, '\\'); if (b2 > base) base = b2;
@@ -562,8 +576,8 @@ static int opk_prepare(const char *opk, const char *cache_root, char *out, size_
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
-    if (!opk_desktop_exec(dir, cmd, sizeof cmd)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop with an Exec= line\n", opk);
+    if (!opk_desktop_exec(dir, cmd, sizeof cmd, device)) {
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop or default.retrofw.desktop with an Exec= line\n", opk);
         return 0;
     }
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
@@ -670,8 +684,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (has_ext(game->path, "opk")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!opk_prepare(game->path, cache, content_path, sizeof content_path)) return false;
-        me_setenv("MAGICEYES_DEVICE", "gcw0");
+        const char *device = "gcw0";
+        if (!opk_prepare(game->path, cache, content_path, sizeof content_path, &device)) return false;
+        me_setenv("MAGICEYES_DEVICE", device);
         pnd_device_set = 1;
     }
 

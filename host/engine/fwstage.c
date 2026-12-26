@@ -578,6 +578,50 @@ static unsigned char *fat32_root_file(const unsigned char *img, size_t n, const 
     return out;
 }
 
+/* RetroFW (RS-97 and its kin): the release's rootfs.squashfs, a gzip squashfs whose
+   etc/os-release says ID=retrofw. fw_is_retrofw only looks at the magic, which is cheap enough to
+   ask of every firmware file at every load; fw_stage_retrofw checks the os-release. */
+int fw_is_retrofw(const char *file) {
+    unsigned char h[4];
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    return got == 4 && !memcmp(h, "hsqs", 4);
+}
+struct find_path { const char *path; char *text; };   /* text: a copy, the squashfs buffer is scratch */
+static int find_path_cb(void *ud, const char *path, int type, const char *link,
+                        const unsigned char *data, size_t size, unsigned mode) {
+    (void)link; (void)mode;
+    struct find_path *f = ud;
+    char np[2048];
+    if (type != TAR_FILE || norm_path(np, sizeof np, path) != 0 || strcmp(np, f->path)) return 0;
+    if (!f->text && (f->text = malloc(size + 1))) { memcpy(f->text, data, size); f->text[size] = 0; }
+    return 0;
+}
+int fw_stage_retrofw(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
+    size_t n = 0;
+    unsigned char *sq = slurp(file, &n);
+    if (!sq) return -1;
+    int rc = -1;
+    struct find_path os = { "etc/os-release", NULL };
+    if (squashfs_detect(sq, n)) squashfs_mem(sq, n, find_path_cb, &os);
+    int retrofw = os.text && (strstr(os.text, "\nID=retrofw") || !strncmp(os.text, "ID=retrofw", 10));
+    free(os.text);
+    if (retrofw) {
+        struct collect c; memset(&c, 0, sizeof c);
+        c.only = keep;
+        c.symlinks = 1;
+        mkdirs(destdir);
+        if (squashfs_mem(sq, n, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
+        collect_free(&c);
+    }
+    free(sq);
+    return rc;
+}
+
 int fw_stage_gcw0(const char *file, const char *destdir) {
     static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
                                         "usr/share/alsa/pcm", NULL };

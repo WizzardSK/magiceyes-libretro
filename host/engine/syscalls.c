@@ -146,9 +146,9 @@ static void rootfs_build_cands(void) {
        Caanoo titles (it only supplies fonts, via the data overlay in me_rootfs_resolve). */
     char wr[PATH_MAX];
     if (me_writable_root(wr, sizeof wr)) {
-        /* dingux and gcw0: /lib/ld-uClibc.so.0, MIPS only */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0" };
-        for (int d = 0; d < 5; d++)
+        /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS only */
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw" };
+        for (int d = 0; d < 6; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -177,10 +177,17 @@ void me_rootfs_init(void) {
    prefers fw/wiz. Returns 1 if candidate i is a wrong-device fw dir for this title. */
 static int cand_device_mismatch(int i) {
     const char *p = g_cands[i];
-    if (g_arch == ME_ARCH_MIPS) {   /* Dingux and the GCW Zero share the uClibc loader's name */
-        const char *d = getenv("MAGICEYES_DEVICE");
-        int gcw0 = d && !strcasecmp(d, "gcw0");
-        return strstr(p, gcw0 ? "/fw/dingux" : "/fw/gcw0") != NULL;
+    if (g_arch == ME_ARCH_MIPS) {   /* Dingux, the GCW Zero and RetroFW share the uClibc loader's name */
+        static const char *const mips[] = { "dingux", "gcw0", "retrofw" };
+        const char *d = getenv("MAGICEYES_DEVICE"), *want = "dingux";
+        if (d && (!strcasecmp(d, "gcw0") || !strcasecmp(d, "retrofw"))) want = d;
+        char fw[32];
+        for (int k = 0; k < 3; k++) {
+            if (!strcasecmp(mips[k], want)) continue;
+            snprintf(fw, sizeof fw, "/fw/%s", mips[k]);
+            if (strstr(p, fw)) return 1;
+        }
+        return 0;
     }
     if (g_device != 1) return 0;                /* only a confident Wiz title is picky */
     return strstr(p, "/fw/f100") || strstr(p, "/fw/f200");
