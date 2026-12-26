@@ -4,25 +4,22 @@ on:
   push:
     branches: [libretro]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "linux = Linux x86_64 + aarch64 only (test build); all = every platform and the libretro-latest release"
+        default: linux
+        type: choice
+        options: [linux, all]
 
+# A push builds the two Linux cores (test builds, used on the test machines) and leaves the
+# release alone; `gh workflow run libretro.yml -f platforms=all` builds every platform and
+# publishes libretro-latest, so its Windows/Android/macOS assets always match.
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: linux-x86_64
-            os: ubuntu-24.04
-            platform: unix
-            file: magiceyes_libretro.so
-          - name: linux-aarch64
-            os: ubuntu-24.04-arm
-            platform: unix
-            file: magiceyes_libretro.so
-          - name: windows-x86_64
-            os: ubuntu-24.04
-            platform: win
-            file: magiceyes_libretro.dll
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.platforms == 'all' && '[{"name":"linux-x86_64","os":"ubuntu-24.04","platform":"unix","file":"magiceyes_libretro.so"},{"name":"linux-aarch64","os":"ubuntu-24.04-arm","platform":"unix","file":"magiceyes_libretro.so"},{"name":"windows-x86_64","os":"ubuntu-24.04","platform":"win","file":"magiceyes_libretro.dll"}]' || '[{"name":"linux-x86_64","os":"ubuntu-24.04","platform":"unix","file":"magiceyes_libretro.so"},{"name":"linux-aarch64","os":"ubuntu-24.04-arm","platform":"unix","file":"magiceyes_libretro.so"}]') }}
     runs-on: ${{ matrix.os }}
     # the buildbot job's image
     container: ubuntu:24.04
@@ -40,6 +37,7 @@ jobs:
 
   # Android, with the runner's NDK; also the preflight of the buildbot's android jobs
   android:
+    if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +58,7 @@ jobs:
           path: magiceyes_libretro_android-${{ matrix.abi }}.so
 
   macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +116,7 @@ jobs:
           path: frames/
 
   release:
-    if: github.ref == 'refs/heads/libretro'
+    if: github.ref == 'refs/heads/libretro' && github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
     needs: [build, android]
     runs-on: ubuntu-24.04
     permissions:
