@@ -282,6 +282,12 @@ static void present(struct gsurf *s) {
                 d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
         }
         g_shm->width = w; g_shm->height = h; g_shm->frame_seq++;
+        static int logged;
+        if (glp_log() && logged < 20 && (++logged % 4) == 1) {
+            int lit = 0;
+            for (int i = 0; i < s->w * s->h; i++) if (s->rb[i] & 0x00FFFFFF) lit++;
+            fprintf(stderr, "[glpass] swap: %d of %d pixels not black\n", lit, s->w * s->h);
+        }
     }
     PixelStorei(0x0D05, pack);
     if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, (unsigned)fbo);

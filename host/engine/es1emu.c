@@ -327,6 +327,13 @@ static struct prog *program(struct es1 *e, const struct key *k) {
     for (int i = 0; i < A_N; i++) BindAttribLocation(p, (unsigned)i, an[i]);
     LinkProgram(p);
     DeleteShader(v); DeleteShader(f);
+    void (*GetProgramiv)(unsigned, unsigned, int *) = e->fn("glGetProgramiv");
+    int linked = 0; GetProgramiv(p, 0x8B82, &linked);   /* GL_LINK_STATUS */
+    if (!linked) {
+        void (*GetProgramInfoLog)(unsigned, int, int *, char *) = e->fn("glGetProgramInfoLog");
+        char log[1024] = ""; GetProgramInfoLog(p, sizeof log, NULL, log);
+        fprintf(stderr, "magiceyes: ES1 emulation program failed to link: %s\n", log);
+    }
     struct prog *g = &e->prog[e->nprog++];
     memset(g, 0, sizeof *g);
     g->k = *k; g->id = p;
@@ -436,9 +443,22 @@ void es1_pointer(struct es1 *e, int which, int size, unsigned type, int stride, 
     int i = which == 0 ? A_POS : which == 1 ? A_COL : which == 2 ? A_NRM : A_TC0 + e->client;
     e->a[i].size = size; e->a[i].type = type; e->a[i].stride = stride; e->a[i].ptr = ptr; e->a[i].buf = buf;
 }
+/* ME_GLPASS_LOG: the first draws, with what the host GL thought of them */
+static void draw_log(struct es1 *e, const char *what, unsigned mode, int count) {
+    static int n = -1;
+    if (n < 0) n = getenv("ME_GLPASS_LOG") ? 40 : 0;
+    if (!n) return;
+    n--;
+    unsigned (*GetError)(void) = e->fn("glGetError");
+    unsigned err = GetError ? GetError() : 0;
+    fprintf(stderr, "[es1] %s mode=%u count=%d err=%x arrays=%d%d%d%d%d tex=%d/%u fmt=%d alpha=%d/%x\n", what, mode, count,
+            err, e->a[0].on, e->a[1].on, e->a[2].on, e->a[3].on, e->a[4].on, e->u[0].enabled, e->bound_tex[0],
+            e->bound_tex[0] && tex(e, e->bound_tex[0], 0) ? tex(e, e->bound_tex[0], 0)->fmt : -1, e->alpha_on, e->alpha_func);
+}
 void es1_draw_elements(struct es1 *e, unsigned mode, int count, unsigned type, const void *idx) {
     setup_draw(e, mode);
     CALL(glDrawElements, void (*)(unsigned, int, unsigned, const void *))(mode, count, type, idx);
+    draw_log(e, "elements", mode, count);
 }
 
 /* ---- paletted textures (OES_compressed_paletted_texture, which ES 1.1 requires) ---- */
@@ -828,6 +848,7 @@ int es1_call(struct es1 *e, int op, const uint32_t *a, uint32_t *ret) {
     case GLP_glDrawArrays:
         setup_draw(e, a[0]);
         CALL(glDrawArrays, void (*)(unsigned, int, int))(a[0], (int)a[1], (int)a[2]);
+        draw_log(e, "arrays", a[0], (int)a[2]);
         return 1;
     case GLP_glDrawTexiOES: case GLP_glDrawTexfOES: case GLP_glDrawTexxOES: case GLP_glDrawTexsOES:
     case GLP_glDrawTexivOES: case GLP_glDrawTexfvOES: case GLP_glDrawTexxvOES: case GLP_glDrawTexsvOES:
