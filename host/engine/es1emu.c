@@ -23,7 +23,7 @@
 
 static float X(uint32_t a) { return (float)(int32_t)a / 65536.0f; }
 static float F(uint32_t a) { float f; memcpy(&f, &a, 4); return f; }
-static void *G(uint32_t a) { return a ? guest_to_host(a) : NULL; }
+static void *G(uint32_t a) { return glp_G(a); }
 
 enum { A_POS, A_COL, A_NRM, A_TC0, A_TC1, A_N };
 #define MAXPROG 96

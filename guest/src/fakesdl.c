@@ -698,7 +698,12 @@ int SDL_SetPalette(SDL_Surface *s, int flags, SDL_Color *colors, int first, int 
 }
 
 char *SDL_VideoDriverName(char *buf, int n) { strncpy(buf, "gp2xshm", n); return buf; }
-void SDL_WM_SetCaption(const char *t, const char *i) { (void)t; (void)i; }
+static char g_caption[256], g_icon_caption[256];
+void SDL_WM_SetCaption(const char *t, const char *i) {
+    snprintf(g_caption, sizeof g_caption, "%s", t ? t : "");
+    snprintf(g_icon_caption, sizeof g_icon_caption, "%s", i ? i : "");
+}
+void SDL_WM_GetCaption(char **t, char **i) { if (t) *t = g_caption; if (i) *i = g_icon_caption; }
 /* OpenPandora GL games ask SDL for its X11 display and window to hand to EGL: give them the X11
    stand-in's display (guest/src/fakex11.c, weak: only Pandora has it) and a window id. Our EGL
    ignores both. Layout of SDL_SysWMinfo for SDL_SYSWM_X11, from SDL 1.2's SDL_syswm.h. */

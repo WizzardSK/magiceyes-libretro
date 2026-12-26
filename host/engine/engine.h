@@ -114,6 +114,7 @@ void map_region(uint32_t addr, uint32_t size, uint32_t perms);   /* host-backed 
 void ensure_mapped(uc_engine *u, uint32_t addr, uint32_t size, int perms);
 void *guest_to_host(uint32_t gaddr);   /* host ptr backing a guest addr (host-atomic ops) */
 int  mem_nreg(void);                   /* region-registry occupancy (diag) */
+uint32_t guest_span(uint32_t gaddr);   /* bytes from gaddr within its host allocation */
 int read_guest(void *dst, uint32_t gaddr, uint32_t len); /* copy guest bytes (spans regions); 0 ok, -1 unmapped */
 void uc_map_all(uc_engine *u);   /* map all guest regions into a fresh uc (thread/940 factory) */
 void kuser_populate(uc_engine *u);   /* write the kuser helper trampoline code into u's page */

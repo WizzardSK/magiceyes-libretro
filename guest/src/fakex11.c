@@ -70,6 +70,13 @@ typedef struct { int x, y, width, height, border_width, depth; Visual *visual; W
                  Colormap colormap; Bool map_installed; int map_state; long all_event_masks, your_event_mask,
                  do_not_propagate_mask; Bool override_redirect; Screen *screen; } XWindowAttributes;
 
+/* Xlib's locking hooks, which libraries built against Xlib (libXext, GTK) and some games read
+   directly: NULL = no threads initialised, so the lock macros do nothing */
+void (*_XLockMutex_fn)(void *, char *, int) = NULL;
+void (*_XUnlockMutex_fn)(void *, char *, int) = NULL;
+void *_Xglobal_lock = NULL;
+int _Xdebug = 0;
+
 static Display *g_dpy;
 static gp2x_shm_t *g_shm;
 static unsigned long g_next_id = 0x400000;

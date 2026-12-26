@@ -102,6 +102,15 @@ void *guest_to_host(uint32_t gaddr) {
     return h;
 }
 
+/* How many bytes from gaddr on are backed by the same host allocation (0: unmapped) */
+uint32_t guest_span(uint32_t gaddr) {
+    REGLOCK_LOCK();
+    struct gregion *r = find_region(ALIGN_DN(gaddr));
+    uint32_t n = r ? r->addr + r->len - gaddr : 0;
+    REGLOCK_UNLOCK();
+    return n;
+}
+
 /* Copy len bytes of guest memory at gaddr into dst, walking region boundaries: a guest buffer
    is contiguous in GUEST space but its host backings are separate mmaps (one per ensure_mapped
    range) that are NOT contiguous in host space -- so a guest texture/array spanning two regions

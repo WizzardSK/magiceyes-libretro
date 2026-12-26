@@ -22,6 +22,46 @@
 
 #include "glpass_gen.h"
 
+/* A guest buffer the host reads in one go (a texture, a buffer's data) may span two guest
+   regions, whose host memory is not contiguous: then the call gets a copy instead (t_ovr). */
+static __thread uint32_t t_ovr_g;
+static __thread void *t_ovr_h;
+void *glp_G(uint32_t a) {
+    if (!a) return NULL;
+    if (a == t_ovr_g && t_ovr_h) return t_ovr_h;
+    return guest_to_host(a);
+}
+static void glp_cover(uint32_t g, size_t len) {
+    static __thread void *buf;
+    static __thread size_t cap;
+    t_ovr_g = 0; t_ovr_h = NULL;
+    if (!g || !len || len > (256u << 20) || guest_span(g) >= len) return;
+    if (len > cap) { void *n = realloc(buf, len); if (!n) return; buf = n; cap = len; }
+    if (read_guest(buf, g, (uint32_t)len) == 0) { t_ovr_g = g; t_ovr_h = buf; }
+}
+static __thread int t_unpack = 4;
+static size_t pixels_len(int w, int h, unsigned format, unsigned type) {
+    if (w <= 0 || h <= 0) return 0;
+    int comps = format == 0x1908 || format == 0x80E1 ? 4 : format == 0x1907 ? 3 : format == 0x190A ? 2 : 1;
+    int bpp = type == 0x1401 || type == 0x1400 ? comps : type == 0x1406 ? 4 * comps :
+              type == 0x8D61 || type == 0x140B ? 2 * comps : type == 0x1405 || type == 0x1404 ? 4 * comps : 2;
+    size_t row = ((size_t)w * bpp + (size_t)t_unpack - 1) / (size_t)t_unpack * (size_t)t_unpack;
+    return row * (size_t)(h - 1) + (size_t)w * bpp;
+}
+/* the uploads whose data pointer may need covering: set the override before the call */
+static void glp_cover_call(uint32_t op, const uint32_t *a) {
+    t_ovr_g = 0; t_ovr_h = NULL;
+    switch (op) {
+    case GLP_glPixelStorei: if (a[0] == 0x0CF5 && (a[1] == 1 || a[1] == 2 || a[1] == 4 || a[1] == 8)) t_unpack = (int)a[1]; break;
+    case GLP_glTexImage2D: glp_cover(a[8], pixels_len((int)a[3], (int)a[4], a[6], a[7])); break;
+    case GLP_glTexSubImage2D: glp_cover(a[8], pixels_len((int)a[4], (int)a[5], a[6], a[7])); break;
+    case GLP_glCompressedTexImage2D: glp_cover(a[7], a[6]); break;
+    case GLP_glCompressedTexSubImage2D: glp_cover(a[8], a[7]); break;
+    case GLP_glBufferData: glp_cover(a[2], a[1]); break;
+    case GLP_glBufferSubData: glp_cover(a[3], a[2]); break;
+    }
+}
+
 static int glp_log(void) { static int v = -1; if (v < 0) v = getenv("ME_GLPASS_LOG") ? 1 : 0; return v; }
 
 #if defined(__linux__) && !defined(ME_NO_GLPASS)
@@ -113,7 +153,7 @@ static __thread int t_ctx, t_draw, t_read;           /* guest handles current on
 static __thread struct es1 *t_emu;                  /* its ES 1 emulation, when it has one */
 static __thread EGLint t_err = EGL_SUCCESS;
 
-static void *G(uint32_t a) { return a ? guest_to_host(a) : NULL; }
+static void *G(uint32_t a) { return glp_G(a); }
 static float F(uint32_t a) { float f; memcpy(&f, &a, 4); return f; }
 #define GLP_APIENTRY
 #include "glpass_gen.inc"
@@ -550,6 +590,7 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         fprintf(stderr, "%s\n", line);
     }
     BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
+    if (op < GLP_NOPS) glp_cover_call(op, a);
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
     else {
         void *fp = g_init > 0 ? resolve((int)op) : NULL;
