@@ -193,7 +193,11 @@ uint32_t load_elf(const char *path) {
         dev = caanoo ? 2 : (wiz ? 1 : (so3 ? 2 : 0));
     }
     g_device = dev;
+    g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
+    if (dev == 4 && getenv("MAGICEYES_DEVICE") && eq_ci(getenv("MAGICEYES_DEVICE"), "rs90")) {
+        g_fbv_w = 240; g_fbv_h = 160; g_fb_stride = 240 * 2;   /* RS-90: 240x160 LCD (drm.c's mode) */
+    }
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,

@@ -14,6 +14,7 @@
 #define XZ_USE_CRC64   /* as in extract/xz_config.h: xz_crc64_init is declared only then */
 #include "extract/xz.h"
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -805,4 +806,80 @@ int fw_stage_funkey(const char *file, const char *destdir) {
     gzs_close(g);
     free(g);
     return rc;
+}
+
+/* RS-90 (OpenDingux 2022): the update OPK (rs90-update-<date>.opk, OpenDingux/buildroot's
+   GitHub release) is a squashfs holding the kernel, the boot loaders and rs90/rootfs.squashfs,
+   the root filesystem (musl, SDL 1.2 on KMS). Its usr/lib and ALSA configuration are staged,
+   the loader at lib/ld-musl-mipsel-sf.so.1 (musl's ld.so is its libc.so), and the sysfs and
+   udev database entries through which its SDL's libudev finds the buttons' event device. */
+int fw_is_rs90(const char *file) {
+    const char *b = file, *q;
+    for (q = file; *q; q++) if (*q == '/' || *q == '\\') b = q + 1;
+    char low[256]; size_t i;
+    for (i = 0; b[i] && i < sizeof low - 1; i++) low[i] = (char)tolower((unsigned char)b[i]);
+    low[i] = 0;
+    return strstr(low, "rs90") && fw_is_retrofw(file);   /* the squashfs magic */
+}
+struct grab { const char *path; unsigned char *data; size_t size; };
+static int grab_cb(void *ud, const char *path, int type, const char *link,
+                   const unsigned char *data, size_t size, unsigned mode) {
+    (void)link; (void)mode;
+    struct grab *g = ud;
+    char np[2048];
+    if (type != TAR_FILE || norm_path(np, sizeof np, path) != 0 || strcmp(np, g->path)) return 0;
+    if (!g->data && (g->data = malloc(size ? size : 1))) { memcpy(g->data, data, size); g->size = size; }
+    return 1;
+}
+static int put_text(const char *destdir, const char *rel, const char *text) {
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/%s", destdir, rel);
+    char *sl = strrchr(p, '/');
+    if (sl) { *sl = 0; mkdirs(p); *sl = '/'; }
+    return write_file(p, (const unsigned char *)text, strlen(text));
+}
+int fw_stage_rs90(const char *file, const char *destdir) {
+    static const char *const keep[] = { "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
+    size_t n = 0;
+    unsigned char *opk = slurp(file, &n);
+    if (!opk) return -1;
+    struct grab g = { "rs90/rootfs.squashfs", NULL, 0 };
+    if (squashfs_detect(opk, n)) squashfs_mem(opk, n, grab_cb, &g);
+    free(opk);
+    if (!g.data || !squashfs_detect(g.data, g.size)) { free(g.data); return -1; }
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    c.symlinks = 1;
+    mkdirs(destdir);
+    int rc = -1;
+    if (squashfs_mem(g.data, g.size, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
+    if (rc == 0) {
+        int i = find_ent(&c, "usr/lib/libc.so");
+        const struct ent *t = i >= 0 ? resolve_link(&c, i, 0) : NULL;
+        char p[PATH_MAX];
+        snprintf(p, sizeof p, "%s/lib", destdir);
+        mkdirs(p);
+        snprintf(p, sizeof p, "%s/lib/ld-musl-mipsel-sf.so.1", destdir);
+        if (!t || write_file(p, t->data, t->size) != 0) rc = -1;
+    }
+    collect_free(&c);
+    free(g.data);
+    if (rc != 0) return rc;
+    /* libudev: /sys/class/input/<dev>/uevent names the node, the subsystem link the class (a
+       directory listing of /sys/class finds it), /run/udev/data/c<major>:<minor> holds the
+       properties SDL matches on (ID_INPUT_KEY). An empty /sys/bus keeps the host's out. */
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/sys/bus", destdir);
+    mkdirs(p);
+    if (put_text(destdir, "sys/class/input/event0/uevent",
+                 "MAJOR=13\nMINOR=64\nDEVNAME=input/event0\n") != 0) return -1;
+#ifndef _WIN32
+    snprintf(p, sizeof p, "%s/sys/class/input/event0/subsystem", destdir);
+    remove(p);
+    if (symlink("../../../class/input", p) != 0) return -1;
+#endif
+    /* last: the core takes this file as the sign of a whole install */
+    return put_text(destdir, "run/udev/data/c13:64",
+                    "E:ID_INPUT=1\nE:ID_INPUT_KEY=1\nE:ID_INPUT_KEYBOARD=1\nG:seat\n");
 }

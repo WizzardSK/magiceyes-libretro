@@ -16,6 +16,7 @@ int dev_open(const char *path) {
     else if (!strncmp(path, "/dev/mixer", 10))t = DEV_MIXER;
     else if (!strcmp(path, "/dev/snd/controlC0")) t = DEV_SND_CTL;   /* ALSA (GCW Zero), alsa.c */
     else if (!strcmp(path, "/dev/snd/pcmC0D0p"))  t = DEV_SND_PCM;
+    else if (!strcmp(path, "/dev/dri/card0") && g_arch == ME_ARCH_MIPS) t = DEV_DRM;   /* drm.c */
     else if (!strcmp(path, "/dev/sound/mixer")) t = DEV_MIXER; /* Caanoo OSS alias (Liar) */
     else if (!strncmp(path, "/dev/tty", 8))   t = DEV_TTY;
     else if (!strcmp(path, "/dev/i2c-0"))     t = DEV_I2C;   /* handset serial (DRM/region check) */
@@ -361,6 +362,7 @@ static uint32_t g_present_hf = 0, g_present_ha = 0;  /* flip-locked / alternate 
 static int      g_present_front_frozen = 0;          /* consecutive static samples of the front */
 static uint32_t g_present_h0 = 0, g_present_h1 = 0;  /* fb0 / fb1 page hashes */
 void present_active(void) {
+    if (g_drm_used) return;         /* KMS commits present by themselves (drm.c) */
     if (gl_owns_screen()) return;   /* a GLES title (offload) owns shm; don't let the hybrid title's
                                        real-libSDL 2D framebuffer present alternate with it -> flicker */
     if (me940_active()) {   /* gpu940 client: present follows the 940's rendered framebuffer */
@@ -1527,6 +1529,7 @@ void shm_reset_for_new_game(void) {
    The shm allocation itself is preserved (the viewer thread holds it) -- see shm_reset_for_new_game. */
 void devices_reset(void) {
     memset(g_devtype, 0, sizeof g_devtype); g_devn = 0;
+    drm_reset();
     memset(g_fbnum, 0, sizeof g_fbnum);
     memset(g_mem, 0, sizeof g_mem); g_nmem = 0;
     g_blit_guest = 0; memset(&g_blt, 0, sizeof g_blt);

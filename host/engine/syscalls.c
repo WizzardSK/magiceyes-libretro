@@ -147,9 +147,9 @@ static void rootfs_build_cands(void) {
     char wr[PATH_MAX];
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
-           funkey: /lib/ld-musl-armhf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey" };
-        for (int d = 0; d < 8; d++)
+           funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90" };
+        for (int d = 0; d < 9; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -191,7 +191,7 @@ static int cand_device_mismatch(int i) {
         return strstr(p, "/fw/miyoo") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
-    if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw")) return 1;
+    if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     if (g_device != 1) return 0;                /* only a confident Wiz title is picky */
     return strstr(p, "/fw/f100") || strstr(p, "/fw/f200");
 }
@@ -1238,6 +1238,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         int fd = (m[4] == 0xffffffffu) ? -1 : (int)m[4], t = dev_type(fd);
         if (t == DEV_SHMFB) return shmfb_mmap(m[1]);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
+        if (t == DEV_DRM) return drm_mmap(m[0], m[1], m[3], m[5]);
         if (t) return dev_mmap(t, m[0], m[1], m[3], m[5], dev_fbno(fd));
         long r = do_mmap(m[0], m[1], m[3], fd, m[5]);
         /* glibc 2.3.6's ld.so (the Wiz/GP2X rootfs) loads shared objects through old_mmap, NOT
@@ -1250,6 +1251,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         int fd = (a4 == 0xffffffffu) ? -1 : (int)a4, t = dev_type(fd);
         if (t == DEV_SHMFB) return shmfb_mmap(a1);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
+        if (t == DEV_DRM) return drm_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
         if (t) return dev_mmap(t, a0, a1, a3, (uint32_t)(a5 * 4096), dev_fbno(fd));
         /* MAP_GROWSDOWN|MAP_FIXED anonymous (old LinuxThreads, uClibc on Dingux): the thread's
            stack is the top 16 KB of a 2 MB segment, and the kernel grows the vma down on demand
@@ -1539,6 +1541,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                                 if (pace) dsp_pace_wait();
                                 return r; }
         if (t == DEV_FB)  return fb_ioctl((int)a0, a1, a2);
+        if (t == DEV_DRM) return drm_ioctl(a1, a2);
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);

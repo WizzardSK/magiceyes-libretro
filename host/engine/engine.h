@@ -177,7 +177,8 @@ enum { DEV_FB = 1, DEV_MEM, DEV_GPIO, DEV_DSP, DEV_MIXER, DEV_TTY, DEV_I2C, DEV_
        DEV_INPUT_EV, DEV_INPUT_JS,     /* Linux input subsystem: /dev/input/event* and /dev/input/js* */
        DEV_NULL,                       /* /dev/null: read EOF, write discard */
        DEV_TOUCH,                      /* /dev/touchscreen/wm97xx: F200 resistive panel */
-       DEV_SND_CTL, DEV_SND_PCM };     /* /dev/snd/controlC0, /dev/snd/pcmC0D0p: ALSA (alsa.c) */
+       DEV_SND_CTL, DEV_SND_PCM,       /* /dev/snd/controlC0, /dev/snd/pcmC0D0p: ALSA (alsa.c) */
+       DEV_DRM };                      /* /dev/dri/card0: KMS (drm.c), OpenDingux 2021+ */
 long ts_read(uint32_t buf, uint32_t len);   /* F200 touchscreen: TS_EVENT samples from shm touch state */
 int  ts_pending(void);
 /* Synthetic guest fds MUST stay below FD_SETSIZE (1024): games put device fds in fd_sets
@@ -247,6 +248,11 @@ void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, 
 /* ---- alsa.c: the ALSA card the GCW Zero's alsa-lib plays through ---- */
 int  alsa_pcm_open(void);
 long alsa_ctl_ioctl(uint32_t cmd, uint32_t arg);
+long drm_ioctl(uint32_t cmd, uint32_t arg);
+long drm_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
+void drm_reset(void);
+extern int g_drm_used;
+extern int g_od_kms;   /* OpenDingux 2021+ title (musl MIPS): KMS video, keyboard-key buttons */
 long alsa_pcm_ioctl(uint32_t cmd, uint32_t arg, int *pace);
 long fb_ioctl(int fd, uint32_t cmd, uint32_t arg);   /* FBIOGET_*SCREENINFO / PAN_DISPLAY */
 long gpio_read(uint32_t gbuf, uint32_t n);           /* /dev/GPIO joystick button word (read) */

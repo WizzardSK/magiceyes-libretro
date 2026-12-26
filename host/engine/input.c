@@ -33,7 +33,7 @@
 /* A face button: shm bit index (gp2xshm enum) -> evdev key code. The order here is the joystick
    button order SDL derives (ascending key code), so A == button 0 (the menu's "OK"). */
 struct btn { int shmbit; int code; };
-static const struct btn BTN[] = {
+static const struct btn BTN_PAD[] = {
     { GP2X_A,      0x130 },  /* BTN_A     -> js/SDL button 0 */
     { GP2X_B,      0x131 },  /* BTN_B */
     { GP2X_X,      0x133 },  /* BTN_X */
@@ -44,7 +44,17 @@ static const struct btn BTN[] = {
     { GP2X_START,  0x13b },  /* BTN_START */
     { GP2X_CLICK,  0x13d },  /* BTN_THUMBL (stick push) */
 };
-#define NBTN ((int)(sizeof BTN / sizeof BTN[0]))
+/* OpenDingux 2021+ (drm.c's devices): the buttons are gpio-keys, i.e. keyboard keys, which its
+   SDL's kmsdrm input maps through its keymap (d-pad = cursor keys, A/B/X/Y = LCtrl/LAlt/
+   LShift/Space, L/R = Tab/Backspace, Start = Return, Select = Escape). snapshot() folds the
+   diagonals into the four directions for them. */
+static const struct btn BTN_KBD[] = {
+    { GP2X_UP, 103 }, { GP2X_DOWN, 108 }, { GP2X_LEFT, 105 }, { GP2X_RIGHT, 106 },
+    { GP2X_A, 29 }, { GP2X_B, 56 }, { GP2X_X, 42 }, { GP2X_Y, 57 },
+    { GP2X_L, 15 }, { GP2X_R, 14 }, { GP2X_START, 28 }, { GP2X_SELECT, 1 },
+};
+#define BTN  (g_od_kms ? BTN_KBD : BTN_PAD)
+#define NBTN (g_od_kms ? (int)(sizeof BTN_KBD / sizeof BTN_KBD[0]) : (int)(sizeof BTN_PAD / sizeof BTN_PAD[0]))
 
 /* per-open state: the last input snapshot we reported, so a read emits only what changed.
    tq[]: pending touch events for the Wiz touchscreen node -- tslib's input-raw plugin reads
@@ -116,6 +126,12 @@ static void snapshot(uint32_t *btns, int *ax, int *ay) {
        stick-down = +Y, so the highlight moves up for up and down for down. */
     *ax = rt ? AXIS_MAX : lf ? -AXIS_MAX : 0;
     *ay = dn ? AXIS_MAX : up ? -AXIS_MAX : 0;
+    if (g_od_kms) {   /* keys: the four directions, no axes */
+        b &= ~((1u << GP2X_UP) | (1u << GP2X_DOWN) | (1u << GP2X_LEFT) | (1u << GP2X_RIGHT));
+        *btns = b | ((uint32_t)up << GP2X_UP) | ((uint32_t)dn << GP2X_DOWN) |
+                ((uint32_t)lf << GP2X_LEFT) | ((uint32_t)rt << GP2X_RIGHT);
+        *ax = *ay = 0;
+    }
 }
 
 int input_classify(const char *path) {

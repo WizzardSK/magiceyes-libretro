@@ -338,10 +338,16 @@ static void stage_rootfs_from_firmware(const char *sysroot) {
    Caanoo supplies its fonts), where the engine looks for a device rootfs. GPH's Wiz firmware zip
    holds the UBI image beside its kernel and the FAT image, so wiz_ubifs.img is taken out first.
    Needs ME_PATH_FIRMWARE set. */
+static int g_have_rs90;   /* the RS-90 firmware is installed: OPKs run their rs90 build */
 static void stage_device_firmware(const char *sysroot) {
     char fwdir[PATH_MAX];
     struct stat st;
     join_path(fwdir, sizeof fwdir, sysroot, "firmware");
+    {
+        char s[PATH_MAX + 32];
+        snprintf(s, sizeof s, "%s/fw/rs90/run/udev/data/c13:64", fwdir);
+        g_have_rs90 = stat(s, &st) == 0;   /* again below once staged */
+    }
     DIR *d = opendir(fwdir);
     if (!d) return;
     struct dirent *e;
@@ -367,6 +373,15 @@ static void stage_device_firmware(const char *sysroot) {
             core_log(RETRO_LOG_INFO, "magiceyes: installing the GCW Zero libraries from %s\n", f);
             if (fw_stage_gcw0(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: gcw0 firmware ready\n");
             else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            continue;
+        }
+        if (fw_is_rs90(f)) {                             /* RS-90: OpenDingux's update OPK */
+            snprintf(dest, sizeof dest, "%s/fw/rs90/run/udev/data/c13:64", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/rs90", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the RS-90 libraries from %s\n", f);
+            if (fw_stage_rs90(f, dest) == 0) { core_log(RETRO_LOG_INFO, "magiceyes: rs90 firmware ready\n"); g_have_rs90 = 1; }
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not an RS-90 update, or installing it failed\n", f);
             continue;
         }
         if (fw_is_retrofw(f)) {                          /* RetroFW: its rootfs.squashfs */
@@ -561,10 +576,19 @@ static int find_suffix(const char *dir, const char *suffix, char *out, size_t ca
     return found;
 }
 static int opk_desktop_exec(const char *dir, char *cmd, size_t cap, const char **device) {
-    static const char *const names[] = { "default.gcw0.desktop", "default.rg350.desktop",
-                                         "default.rs90.desktop", "default.retrofw.desktop",
-                                         "*.funkey-s.desktop", NULL };
-    static const char *const devices[] = { "gcw0", "gcw0", "gcw0", "retrofw", "funkey" };
+    /* With the RS-90's firmware (OpenDingux 2022) installed, an OPK built for it too runs that
+       build: its program is linked against that firmware, the GCW Zero's often too (the same
+       musl toolchain), but the rs90 build is the one laid out for the 240x160 screen. */
+    static const char *const names_rs90[] = { "default.rs90.desktop", "default.gcw0.desktop",
+                                              "default.rg350.desktop", "default.retrofw.desktop",
+                                              "*.funkey-s.desktop", NULL };
+    static const char *const devices_rs90[] = { "rs90", "gcw0", "gcw0", "retrofw", "funkey" };
+    static const char *const names_def[] = { "default.gcw0.desktop", "default.rg350.desktop",
+                                             "default.rs90.desktop", "default.retrofw.desktop",
+                                             "*.funkey-s.desktop", NULL };
+    static const char *const devices_def[] = { "gcw0", "gcw0", "rs90", "retrofw", "funkey" };
+    const char *const *names = g_have_rs90 ? names_rs90 : names_def;
+    const char *const *devices = g_have_rs90 ? devices_rs90 : devices_def;
     char p[PATH_MAX], line[1024];
     cmd[0] = 0;
     for (int i = 0; names[i] && !cmd[0]; i++) {
@@ -617,7 +641,7 @@ static int opk_prepare(const char *opk, const char *cache_root, char *out, size_
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     if (!opk_desktop_exec(dir, cmd, sizeof cmd, device)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop, default.retrofw.desktop or .funkey-s.desktop with an Exec= line\n", opk);
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop, .rs90.desktop, .retrofw.desktop or .funkey-s.desktop with an Exec= line\n", opk);
         return 0;
     }
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
