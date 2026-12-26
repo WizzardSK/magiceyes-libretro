@@ -1371,7 +1371,10 @@ void mmsp2_write_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
         uint32_t hw = g_mlc_hw;
         int bypp = g_fb8_mode ? 1 : 2;
         uint32_t native = 320u * (uint32_t)bypp;
+        /* a pitch with no vertical scale is not a scaled surface: Abduction writes HW=3200 and
+           never VS, and draws a plain 320x240 frame (that pitch sheared it into bands) */
         if (hw >= native && hw <= native * 8 && (hw & 1) == 0 &&
+            (g_mlc_vsch | g_mlc_vscl) != 0 &&
             g_fb_stride != hw && g_fbv_w == 320) {
             fprintf(DIAG, "MLC scaler: pitch %u (HSC=%u VS=%u)\n",
                     hw, g_mlc_hsc, (g_mlc_vsch << 16) | g_mlc_vscl);
