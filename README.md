@@ -11,11 +11,12 @@ The core is preliminary and not on the libretro buildbot yet.
 | GP2X games, static (their own SDL inside) | ✅ working: Mad Bomber, LBreakout |
 | GP2X games, dynamic (the firmware's glibc and libraries) | ✅ working with the firmware (below): Knight Lore |
 | GP2X Wiz and Caanoo games | ✅ working with the firmware (below): New Super Pang, L'Abbaye des Morts, Epic Freefall |
-| OpenPandora games (`.pnd`) | ✅ working with the firmware (below): Sqrxz 3, Blockrage; ❌ no GLES2 games, no X11 games |
+| OpenPandora games (`.pnd`) | ✅ working with the firmware (below): Sqrxz 3, Blockrage; OpenGL ES 1.1 and 2.0 games on the host's GPU (Linux; ES 1.1 emulated over ES 2.0 where the host has no ES 1): Dino Defense, CPUVextor; X11 games through a stand-in Xlib |
 | Dingux games (Dingoo A320, MIPS) | ✅ working with the firmware (below), always with asynchronous timing |
 | GCW Zero games (`.opk`) | ✅ working with the firmware (below): OpenTyrian, Cave Story, SuperTux; ❌ no analog stick, no SDL2/GLES games yet |
 | RetroFW games (`.opk`) | ⚠️ new, being tested |
 | Video (RGB565, the size follows the game) | ✅ working |
+| Content through the frontend's VFS (Android storage access framework) | ✅ copied into `saves/magiceyes/cache/vfs/` with its folder (a `.zip`, `.pnd` or `.opk` alone), then loaded from there |
 | Sound | ✅ working (OSS `/dev/dsp`, and ALSA for the GCW Zero) |
 | RetroPad, touch screen through the pointer | ✅ RetroPad working; ⚠️ touch untested |
 | Savestates | ✅ upstream's fixed 96 MB state; rewind and run-ahead are heavy |
