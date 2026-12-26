@@ -787,6 +787,19 @@ static struct {
 static void *phys_to_hostptr(uint32_t phys) {
     uint32_t g; if (!phys_to_guest(phys, &g)) return NULL; return guest_to_host(g);
 }
+/* MESGCTRL bits 0-7 are a Windows-style ROP3 over pattern (solid forecolor), source and
+   destination: 0xcc copy, 0xf0 fill, 0xaa leave the destination (Abduction issues those). */
+static inline uint32_t rop3(uint32_t rop, uint32_t p, uint32_t sv, uint32_t d) {
+    switch (rop) {
+    case 0xcc: return sv; case 0xf0: return p; case 0xaa: return d;
+    case 0x00: return 0;  case 0xff: return ~0u;
+    }
+    uint32_t r = 0;
+    for (int i = 0; i < 8; i++)
+        if (rop >> i & 1)
+            r |= ((i & 4) ? p : ~p) & ((i & 2) ? sv : ~sv) & ((i & 1) ? d : ~d);
+    return r;
+}
 static void blit_exec(void) {
     uint32_t w = g_blt.size & 0xffff, h = (g_blt.size >> 16) & 0xffff;
     if (!w || !h) return;
@@ -798,6 +811,8 @@ static void blit_exec(void) {
     uint8_t *dst = phys_to_hostptr(g_blt.dstaddr & ~3u);
     uint32_t dstride = g_blt.dststride;
     const char *why = "ok";
+    uint32_t rop = ctrl & 0xff;
+    if (rop == 0xaa) goto done;                          /* destination unchanged */
     if (!dst) { why = "dst-unmapped"; goto done; }
     dst += dpixoff * dbytes;
     if (g_blt.srcctrl & MESG_B_SRCENB) {                 /* copy blit */
@@ -816,17 +831,23 @@ static void blit_exec(void) {
             if (dbpp == 16) {
                 uint16_t *dp = (uint16_t *)drow; const uint16_t *sp = (const uint16_t *)srow;
                 for (uint32_t x = 0; x < w; x++) { uint16_t p = sp[x];
-                    if (!(transp && p == (uint16_t)transpc)) dp[x] = p; }
+                    if (!(transp && p == (uint16_t)transpc))
+                        dp[x] = rop == 0xcc ? p : (uint16_t)rop3(rop, g_blt.forcolor, p, dp[x]); }
             } else {
                 for (uint32_t x = 0; x < w; x++) { uint8_t p = srow[x];
-                    if (!(transp && p == (uint8_t)transpc)) drow[x] = p; }
+                    if (!(transp && p == (uint8_t)transpc))
+                        drow[x] = rop == 0xcc ? p : (uint8_t)rop3(rop, g_blt.forcolor, p, drow[x]); }
             }
         }
     } else {                                             /* solid fill (forcolor) */
         uint32_t fc = g_blt.forcolor;
         for (uint32_t y = 0; y < h; y++) {
             uint8_t *drow = dst + (size_t)y * dstride;
-            if (dbpp == 16) { uint16_t *dp = (uint16_t *)drow;
+            if (rop != 0xf0) {   /* a ROP that reads the destination; the source is off */
+                if (dbpp == 16) { uint16_t *dp = (uint16_t *)drow;
+                                  for (uint32_t x = 0; x < w; x++) dp[x] = (uint16_t)rop3(rop, fc, 0, dp[x]); }
+                else for (uint32_t x = 0; x < w; x++) drow[x] = (uint8_t)rop3(rop, fc, 0, drow[x]);
+            } else if (dbpp == 16) { uint16_t *dp = (uint16_t *)drow;
                               for (uint32_t x = 0; x < w; x++) dp[x] = (uint16_t)fc; }
             else            memset(drow, (int)(fc & 0xff), w);
         }
