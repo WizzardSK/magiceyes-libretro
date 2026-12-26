@@ -4,21 +4,6 @@ A libretro core of [magiceyes](https://github.com/zdiemer/magiceyes), the emulat
 
 The core is preliminary and not on the libretro buildbot yet.
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/img/libretro/knightlore-title.png" width="250" alt="Knight Lore"><br><sub><b>Knight Lore</b></sub></td>
-    <td align="center"><img src="docs/img/libretro/knightlore.png" width="250" alt="Knight Lore"><br><sub><b>Knight Lore</b></sub></td>
-    <td align="center"><img src="docs/img/libretro/madbomber-title.png" width="250" alt="Mad Bomber"><br><sub><b>Mad Bomber</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/img/libretro/madbomber.png" width="250" alt="Mad Bomber"><br><sub><b>Mad Bomber</b></sub></td>
-    <td align="center"><img src="docs/img/libretro/lbreakout-title.png" width="250" alt="LBreakout"><br><sub><b>LBreakout</b></sub></td>
-    <td align="center"><img src="docs/img/libretro/lbreakout.png" width="250" alt="LBreakout"><br><sub><b>LBreakout</b></sub></td>
-  </tr>
-</table>
-
-<sub>GP2X freeware from the openhandhelds archive, in the core on Linux aarch64 (25.12.2026).</sub>
-
 ## Status
 
 | Area | Status |
