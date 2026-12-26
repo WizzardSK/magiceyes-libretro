@@ -1498,6 +1498,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 5: {  /* open(path, flags, mode) */
         char p[1024]; read_cstr(a0, p, sizeof p);
         int d = dev_open(p); if (d >= 0) return d;
+        if (!strncmp(p, "/dev/snd/", 9)) return LERR(ENOENT);   /* only alsa.c's card, never the host's */
         if (g_trace) fprintf(stderr, "  open '%s' flags=%x\n", p, (int)a1);
         if (getenv("ME_NOMOUNTS") && (!strcmp(p, "/proc/mounts") || !strcmp(p, "/etc/mtab")))
             return -ENOENT;   /* test: make setmntent() fail cleanly instead of feeding getmntent */
@@ -1555,6 +1556,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 322: { /* openat(dirfd, path, flags, mode) */
         char p[1024]; read_cstr(a1, p, sizeof p);
         int d = dev_open(p); if (d >= 0) return d;
+        if (!strncmp(p, "/dev/snd/", 9)) return LERR(ENOENT);   /* only alsa.c's card, never the host's */
         int mf = sysfile_open(p); if (mf) return mf;
         char hp[PATH_MAX]; resolve_io(p, open_is_write((int)a2), hp, sizeof hp);
         { char ov[PATH_MAX]; struct stat ds, os;
