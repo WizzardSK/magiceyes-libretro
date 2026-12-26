@@ -83,7 +83,7 @@ bash .ci/libretro-build.sh win     # magiceyes_libretro.dll (cross-compiled with
 bash .ci/libretro-build.sh android arm64-v8a   # magiceyes_libretro_android.so (the NDK in ANDROID_NDK_HOME; or x86_64)
 ```
 
-The workflow in `.github/workflows/libretro.yml` builds the two Linux cores on every push and runs Mad Bomber in the smoke host on both Linux architectures; run by hand with `-f platforms=all` it builds every platform (Linux, Windows, Android, macOS) and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
+The workflow in `.github/workflows/libretro.yml` builds the two Linux cores on every push and runs Mad Bomber in the smoke host on both Linux architectures; run by hand with `-f platforms=all` it builds every platform (Linux, Windows, Android; no macOS) and publishes the release; `.gitlab-ci.yml` is the recipe for the libretro buildbot. The libretro frontend is in `host/libretro/`, its notes in [docs/LIBRETRO.md](docs/LIBRETRO.md).
 
 ## License
 

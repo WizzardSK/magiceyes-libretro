@@ -13,7 +13,8 @@ on:
 
 # A push builds the two Linux cores (test builds, used on the test machines) and leaves the
 # release alone; `gh workflow run libretro.yml -f platforms=all` builds every platform and
-# publishes libretro-latest, so its Windows/Android/macOS assets always match.
+# publishes libretro-latest, so its Windows and Android assets always match. No macOS build:
+# gameflix has no macOS launcher, and its runners queued for hours.
 jobs:
   build:
     strategy:
@@ -56,28 +57,6 @@ jobs:
         with:
           name: magiceyes-android-${{ matrix.abi }}
           path: magiceyes_libretro_android-${{ matrix.abi }}.so
-
-  macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            os: macos-15
-          - arch: x86_64
-            os: macos-15-intel
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        run: |
-          bash .ci/libretro-build.sh osx ${{ matrix.arch }}
-          cp magiceyes_libretro.dylib magiceyes_libretro_macos-${{ matrix.arch }}.dylib
-      - uses: actions/upload-artifact@v4
-        with:
-          name: magiceyes-macos-${{ matrix.arch }}
-          path: magiceyes_libretro_macos-${{ matrix.arch }}.dylib
 
   # A freeware static GP2X title through the repository's tiny libretro host, on both Linux
   # architectures: frame hashes in the log, every 300th frame as an artifact.
