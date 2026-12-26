@@ -241,6 +241,27 @@ Uint32 SDL_WasInit(Uint32 flags) { (void)flags; return g_inited ? flags : 0; }
 void SDL_Quit(void) { if (g_shm) g_shm->quit = 1; }
 
 char *SDL_GetError(void) { return g_err; }
+
+/* SDL 1.2's stdinc fallbacks, exported because glibc has no strupr/strlcpy/ltoa: games built
+   against the real libSDL call them (Chaos Strikes Back: SDL_strupr). */
+char *SDL_strupr(char *s) { for (char *p = s; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; return s; }
+char *SDL_strlwr(char *s) { for (char *p = s; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; return s; }
+char *SDL_strrev(char *s) { size_t n = strlen(s); for (size_t i = 0; i < n / 2; i++) { char t = s[i]; s[i] = s[n - 1 - i]; s[n - 1 - i] = t; } return s; }
+size_t SDL_strlcpy(char *d, const char *s, size_t n) { size_t l = strlen(s); if (n) { size_t c = l < n - 1 ? l : n - 1; memcpy(d, s, c); d[c] = 0; } return l; }
+size_t SDL_strlcat(char *d, const char *s, size_t n) { size_t dl = strnlen(d, n); return dl == n ? n + strlen(s) : dl + SDL_strlcpy(d + dl, s, n - dl); }
+static char *me_ulltoa(unsigned long long v, char *buf, int radix) {
+    char *p = buf; if (radix < 2 || radix > 36) { *buf = 0; return buf; }
+    do { int d = (int)(v % (unsigned)radix); *p++ = (char)(d < 10 ? '0' + d : 'a' + d - 10); v /= (unsigned)radix; } while (v);
+    *p = 0; return SDL_strrev(buf);
+}
+static char *me_lltoa(long long v, char *buf, int radix) {
+    if (v < 0 && radix == 10) { buf[0] = '-'; me_ulltoa(0ull - (unsigned long long)v, buf + 1, radix); return buf; }
+    return me_ulltoa((unsigned long long)v, buf, radix);
+}
+char *SDL_ltoa(long v, char *buf, int radix) { return me_lltoa(v, buf, radix); }
+char *SDL_ultoa(unsigned long v, char *buf, int radix) { return me_ulltoa(v, buf, radix); }
+char *SDL_lltoa(Sint64 v, char *buf, int radix) { return me_lltoa(v, buf, radix); }
+char *SDL_ulltoa(Uint64 v, char *buf, int radix) { return me_ulltoa(v, buf, radix); }
 void SDL_ClearError(void) { g_err[0] = 0; }
 void SDL_SetError(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); vsnprintf(g_err, sizeof(g_err), fmt, ap); va_end(ap);

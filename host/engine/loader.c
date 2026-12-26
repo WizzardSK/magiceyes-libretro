@@ -36,6 +36,25 @@ char g_launch_cwd[PATH_MAX] = {0};
 /* Host dirs harvested from the script's LD_LIBRARY_PATH=/PATH= assignments (":"-joined). The
    BennuGD runtime dir is outside the default guest lib search; elf.c appends these. */
 char g_script_libdirs[512] = {0};
+/* HOME and the XDG dirs a launcher script exports with a literal value ("VAR=value" each, NUL
+   separated, empty-terminated): OpenPandora scripts point them at /mnt/utmp/<appid>, and a game
+   that kept the baseline HOME=/tmp found no write dir (Solarus: std::string(NULL), abort). */
+char g_script_env[1024] = {0};
+static void note_env_assign(const char *tok) {
+    static const char *const vars[] = { "HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=" };
+    for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+        size_t n = strlen(vars[i]);
+        if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;
+        size_t used = 0;   /* drop an earlier value of the same variable, then append */
+        char *p = g_script_env;
+        while (*p) { size_t l = strlen(p) + 1;
+                     if (!strncmp(p, vars[i], n)) memmove(p, p + l, sizeof g_script_env - (size_t)(p - g_script_env) - l);
+                     else { p += l; } }
+        used = (size_t)(p - g_script_env);
+        if (used + strlen(tok) + 2 <= sizeof g_script_env) { memcpy(p, tok, strlen(tok) + 1); p[strlen(tok) + 1] = 0; }
+        return;
+    }
+}
 
 /* If a launcher runs `load940 <firmware>` (the GP2X ARM940 loader), record the firmware path so the
    engine can bring up the second core inline (see me940_load_and_start) before the client game runs.
@@ -257,7 +276,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                XDG dirs that end in the game's name, which matched the binary by basename */
             if (was_assign) {   /* rejoin VAR= with its quoted value for LD_LIBRARY_PATH="./lib" */
                 char joined[600]; snprintf(joined, sizeof joined, "%s%s", assign_var, tok);
-                was_assign = 0; note_libdir_assign(joined, cwd, elf); continue;
+                was_assign = 0; note_libdir_assign(joined, cwd, elf); note_env_assign(joined); continue;
             }
             if (was_cd) {                              /* the dir operand of a `cd` */
                 was_cd = 0;
@@ -271,6 +290,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             }
             if (!strcmp(tok, "cd")) { was_cd = 1; continue; }
             note_libdir_assign(tok, cwd, elf);
+            note_env_assign(tok);
             if (strchr(tok, '=')) {                    /* VAR=value: an assignment, not a command */
                 if (tok[strlen(tok) - 1] == '=') { was_assign = 1; snprintf(assign_var, sizeof assign_var, "%s", tok); }
                 continue;
@@ -673,6 +693,7 @@ const char *resolve_input(const char *in, char *out, size_t cap) {
     g_940_firmware[0] = 0;   /* fresh per load; set if the launcher runs load940 */
     g_launcher_dir[0] = 0;   /* fresh per load; set if we follow a launcher script */
     g_launch_cwd[0] = 0;     /* fresh per load; the followed script's effective run dir */
+    g_script_env[0] = g_script_env[1] = 0;
     g_script_libdirs[0] = 0; /* fresh per load; runtime dirs from script LD_LIBRARY_PATH lines */
     struct stat st;
     if (stat(in, &st)) { fprintf(stderr, "magiceyes: '%s': %s\n", in, strerror(errno)); return NULL; }

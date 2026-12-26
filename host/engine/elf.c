@@ -258,7 +258,13 @@ uint32_t setup_stack(int argc, char **argv) {
        env. */
     const char *envs[28]; int nenv = 0;
     static char envbuf[28][1024];  /* LD_LIBRARY_PATH can carry launcher + script runtime dirs */
-    envs[nenv++] = "HOME=/tmp";
+    {   /* HOME and XDG dirs from the launcher script (g_script_env) replace the baseline */
+        int home = 0;
+        for (const char *p = g_script_env; *p && nenv < 20; p += strlen(p) + 1) {
+            envs[nenv++] = p; if (!strncmp(p, "HOME=", 5)) home = 1;
+        }
+        if (!home) envs[nenv++] = "HOME=/tmp";
+    }
     envs[nenv++] = "PWD=.";
     envs[nenv++] = "TERM=linux";
     envs[nenv++] = "USER=root";
