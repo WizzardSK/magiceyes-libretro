@@ -71,7 +71,8 @@ elif [ "$platform" = osx ]; then
   ls -la magiceyes_libretro.dylib
   lipo -info magiceyes_libretro.dylib
   otool -L magiceyes_libretro.dylib
-  nm -gU magiceyes_libretro.dylib | grep -q ' _retro_run$'
+  # grep -q would quit at the first match and nm die of the broken pipe (LLVM ERROR under pipefail)
+  nm -gU magiceyes_libretro.dylib | grep ' _retro_run$' >/dev/null
 elif [ "$platform" = win ]; then
   cmake -S "$fork" -B "$fork/build-win" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Windows \
