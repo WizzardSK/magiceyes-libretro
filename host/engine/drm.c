@@ -158,6 +158,10 @@ static void drm_present(void) {
     g_drm_used = 1;
 }
 
+/* The plane scans out continuously: a title that draws straight into the buffer it committed
+   once (SDL without SDL_DOUBLEBUF: Snake) shows what it draws without another commit. */
+void drm_refresh(void) { drm_present(); }
+
 /* A blocking commit returns at the next vblank, which paces the game (60 Hz). */
 static void drm_vblank_wait(void) {
     double now = host_now(), period = 1.0 / 60.0;

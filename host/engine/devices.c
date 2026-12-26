@@ -362,7 +362,6 @@ static uint32_t g_present_hf = 0, g_present_ha = 0;  /* flip-locked / alternate 
 static int      g_present_front_frozen = 0;          /* consecutive static samples of the front */
 static uint32_t g_present_h0 = 0, g_present_h1 = 0;  /* fb0 / fb1 page hashes */
 void present_active(void) {
-    if (g_drm_used) return;         /* KMS commits present by themselves (drm.c) */
     if (gl_owns_screen()) return;   /* a GLES title (offload) owns shm; don't let the hybrid title's
                                        real-libSDL 2D framebuffer present alternate with it -> flicker */
     if (me940_active()) {   /* gpu940 client: present follows the 940's rendered framebuffer */
@@ -377,6 +376,7 @@ void present_active(void) {
     double now = host_now();
     if (now - g_present_last < 0.008) return;  /* rate cap: allow up to ~100fps */
     g_present_last = now;
+    if (g_drm_used) { drm_refresh(); return; }   /* KMS (drm.c): the plane's framebuffer */
     {   /* ME_FBDIAG=1: what present sees, about once a second */
         static int diag = -1, nd = 0;
         if (diag < 0) diag = getenv("ME_FBDIAG") ? 1 : 0;

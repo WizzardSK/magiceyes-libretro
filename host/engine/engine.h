@@ -251,6 +251,7 @@ long alsa_ctl_ioctl(uint32_t cmd, uint32_t arg);
 long drm_ioctl(uint32_t cmd, uint32_t arg);
 long drm_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
 void drm_reset(void);
+void drm_refresh(void);
 extern int g_drm_used;
 extern int g_od_kms;   /* OpenDingux 2021+ title (musl MIPS): KMS video, keyboard-key buttons */
 long alsa_pcm_ioctl(uint32_t cmd, uint32_t arg, int *pace);

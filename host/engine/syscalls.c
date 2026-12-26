@@ -1705,6 +1705,18 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (a1) uc_mem_write(g_uc, a1, ts, 8);
         return 0;
     }
+    case 403: { /* clock_gettime64(clk, ts64): musl 1.2 tries it first (OpenDingux 2022) */
+        struct timeval tv; guest_timeofday(&tv);
+        uint32_t ts[4] = { (uint32_t)tv.tv_sec, 0, (uint32_t)tv.tv_usec * 1000, 0 };
+        if (a1) uc_mem_write(g_uc, a1, ts, 16);
+        return 0;
+    }
+    case 264: { /* clock_getres(clk, res): the guest clock ticks in microseconds (Chaos Strikes Back
+                   quits when it fails) */
+        uint32_t ts[2] = { 0, 1000 };
+        if (a1) uc_mem_write(g_uc, a1, ts, 8);
+        return 0;
+    }
     case 186:  return 0;  /* sigaltstack (libpthread sets one; we run handlers on the guest stack) */
     case 125:  return 0;  /* mprotect (we map RWX) */
     case 220:  return 0;  /* madvise: advisory only */
