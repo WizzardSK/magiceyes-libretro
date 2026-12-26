@@ -28,22 +28,30 @@ PDL_Err PDL_Init(unsigned int flags) { (void)flags; return PDL_NOERROR; }
 PDL_Err PDL_InitConfig(void *cfg) { (void)cfg; return PDL_NOERROR; }
 void PDL_Quit(void) {}
 const char *PDL_GetError(void) { return ""; }
+/* MAGICEYES_WEBOS_MODEL=pre (the core's webOS device option): a Palm Pre 2 on webOS 2.2.4 with
+   its 320x480 portrait screen, for the phone apps; otherwise a TouchPad */
+static int is_pre(void) {
+    static int v = -1;
+    if (v < 0) { const char *m = getenv("MAGICEYES_WEBOS_MODEL"); v = m && !strcmp(m, "pre"); }
+    return v;
+}
 PDL_Err PDL_GetScreenMetrics(PDL_ScreenMetrics *m) {
     if (!m) return PDL_INVALIDINPUT;
-    m->horizontalPixels = 1024; m->verticalPixels = 768;
-    m->horizontalDPI = 132; m->verticalDPI = 132; m->aspectRatio = 1.0;
+    if (is_pre()) { m->horizontalPixels = 320; m->verticalPixels = 480; m->horizontalDPI = m->verticalDPI = 186; }
+    else { m->horizontalPixels = 1024; m->verticalPixels = 768; m->horizontalDPI = m->verticalDPI = 132; }
+    m->aspectRatio = 1.0;
     return PDL_NOERROR;
 }
-int PDL_GetHardware(void) { return 401; }          /* HARDWARE_TOUCHPAD */
-int PDL_GetHardwareID(void) { return 401; }
-int PDL_GetPDKVersion(void) { return 300; }        /* webOS 3.0 */
+int PDL_GetHardware(void) { return is_pre() ? 301 : 401; }   /* HARDWARE_PRE_2 / HARDWARE_TOUCHPAD */
+int PDL_GetHardwareID(void) { return PDL_GetHardware(); }
+int PDL_GetPDKVersion(void) { return is_pre() ? 200 : 300; }
 PDL_Err PDL_GetOSVersion(PDL_OSVersion *v) {
     if (!v) return PDL_INVALIDINPUT;
-    v->majorVersion = 3; v->minorVersion = 0; v->revision = 5;
-    snprintf(v->versionStr, 16, "3.0.5");
+    if (is_pre()) { v->majorVersion = 2; v->minorVersion = 2; v->revision = 4; snprintf(v->versionStr, 16, "2.2.4"); }
+    else { v->majorVersion = 3; v->minorVersion = 0; v->revision = 5; snprintf(v->versionStr, 16, "3.0.5"); }
     return PDL_NOERROR;
 }
-PDL_Err PDL_GetDeviceName(char *buf, int len) { return copy_str(buf, len, "HP TouchPad"); }
+PDL_Err PDL_GetDeviceName(char *buf, int len) { return copy_str(buf, len, is_pre() ? "Palm Pre 2" : "HP TouchPad"); }
 PDL_Err PDL_GetUniqueID(char *buf, int len) { return copy_str(buf, len, "0123456789abcdef0123456789abcdef01234567"); }
 PDL_Err PDL_GetLanguage(char *buf, int len) { return copy_str(buf, len, "en_us"); }
 PDL_Err PDL_GetRegionCountryCode(char *buf, int len) { return copy_str(buf, len, "US"); }

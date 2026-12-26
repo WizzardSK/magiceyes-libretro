@@ -56,12 +56,14 @@ static double paused_at;
 static int timing_synchronized = 1;
 static volatile int fastforward_active;
 static int pointer_enabled = 1;
+static int webos_pre;   /* run webOS apps as a Palm Pre (320x480) instead of a TouchPad */
 static int controller_enabled = 1;
 static unsigned video_width, video_height;
 
 static const struct retro_variable core_variables[] = {
     {"magiceyes_timing", "Timing model; Synchronized|Asynchronous"},
     {"magiceyes_pointer", "Pointer/touch input; Enabled|Disabled"},
+    {"magiceyes_webos_device", "webOS device (restart); HP TouchPad|Palm Pre"},
     {NULL, NULL}
 };
 
@@ -118,6 +120,9 @@ static void update_variables(void) {
     v.key = "magiceyes_pointer"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         pointer_enabled = strcmp(v.value, "Disabled") != 0;
+    v.key = "magiceyes_webos_device"; v.value = NULL;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
+        webos_pre = !strcmp(v.value, "Palm Pre");
 }
 
 static int pause_guest(int quiesce) {
@@ -873,6 +878,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!ipk_prepare(gpath, cache, content_path, sizeof content_path)) return false;
         me_setenv("MAGICEYES_DEVICE", "webos");
+        /* phone apps (Pre, Pixi) drew on a 320x480 screen and many rotate for themselves;
+           the option says which device this app was made for (an env override wins) */
+        if (!getenv("MAGICEYES_WEBOS_MODEL")) me_setenv("MAGICEYES_WEBOS_MODEL", webos_pre ? "pre" : "touchpad");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

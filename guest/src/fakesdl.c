@@ -318,8 +318,9 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
         /* 0x0 = the screen's size: webOS PDK games ask for it so (the TouchPad's 1024x768) */
         const char *d = getenv("MAGICEYES_DEVICE");
         int webos = d && !strcmp(d, "webos");
-        if (w <= 0) w = webos ? 1024 : 320;
-        if (h <= 0) h = webos ? 768 : 240;
+        const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
+        if (w <= 0) w = pre ? 320 : webos ? 1024 : 320;
+        if (h <= 0) h = pre ? 480 : webos ? 768 : 240;
     }
     if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
     if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
@@ -2141,8 +2142,9 @@ const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     static SDL_VideoInfo vi;
     vi.vfmt = g_screen ? g_screen->format : screen_fmt();
     { const char *d = getenv("MAGICEYES_DEVICE"); int webos = d && !strcmp(d, "webos");
-      vi.current_w = g_screen ? g_screen->w : webos ? 1024 : 320;
-      vi.current_h = g_screen ? g_screen->h : webos ? 768 : 240; }
+      const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
+      vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : 320;
+      vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : 240; }
     vi.hw_available = 0; vi.wm_available = 1; vi.video_mem = 0x10000;
     return &vi;
 }

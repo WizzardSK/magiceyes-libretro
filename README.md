@@ -64,6 +64,7 @@ The core is preliminary and not on the libretro buildbot yet.
 |---|---|---|
 | Timing model | Synchronized / Asynchronous | Synchronized (default): one 60 Hz slice of the guest per frame, stopped between frames, so pause and frame advance hold the game; Asynchronous: the guest runs free, as in standalone magiceyes. MIPS games always run asynchronously (synchronized, they corrupted their memory at random) |
 | Pointer/touch input | Enabled / Disabled | the frontend's pointer as the F200, Wiz and Caanoo touch screen |
+| webOS device | HP TouchPad / Palm Pre | the device a webOS app runs on (restart): TouchPad (1024x768, webOS 3.0.5) by default; Palm Pre (a Pre 2: 320x480, webOS 2.2.4) for the phone apps, which drew on a portrait screen and often rotate for themselves |
 
 ## What this fork changed
 

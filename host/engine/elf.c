@@ -384,6 +384,10 @@ uint32_t setup_stack(int argc, char **argv) {
         if (!dev && g_caanoo_dev) dev = "caanoo";
         if (dev && nenv < 11) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_DEVICE=%s", dev);
                                 envs[nenv] = envbuf[nenv]; nenv++; }
+        /* webOS: which device the app was made for (TouchPad or Pre), for libpdl and the SDL shim */
+        const char *wm = getenv("MAGICEYES_WEBOS_MODEL");
+        if (wm && g_webos && nenv < 26) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_WEBOS_MODEL=%s", wm);
+                                          envs[nenv] = envbuf[nenv]; nenv++; }
         /* Forward shim debug toggles from the host env (the guest getenv reads only the envp we
            build here, not the host environment): ME_FAKESDL_FOO -> FAKESDL_FOO in the guest. */
         static const char *fwd[] = { "FAKESDL_BLIT_LOG", "FAKESDL_PRESENT_LOG", "FAKESDL_NO_COLORKEY",
