@@ -529,10 +529,11 @@ long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t ph
                there (dst/src/strides/size/STATUS-go), so accept any page of the block --
                the hook works on window-relative offsets either way. */
             g_blit_guest = at;
-            static uc_hook bh, br;
-            uc_hook_add(g_uc, &bh, UC_HOOK_MEM_WRITE, blitter_write_cb, NULL,
+            blitter_window_add(at);
+            uc_hook bh, br;
+            uc_hook_add(g_uc, &bh, UC_HOOK_MEM_WRITE, blitter_write_cb, (void *)(uintptr_t)at,
                         at, at + len - 1);
-            uc_hook_add(g_uc, &br, UC_HOOK_MEM_READ, blitter_read_cb, NULL,
+            uc_hook_add(g_uc, &br, UC_HOOK_MEM_READ, blitter_read_cb, (void *)(uintptr_t)at,
                         at, at + len - 1);
         }
     }

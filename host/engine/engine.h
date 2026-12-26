@@ -206,6 +206,7 @@ extern int g_mlc_rot;          /* Pollux portrait scanout seen -> present un-rot
 extern int g_fb_bpp;           /* present source depth: 16 RGB565 (default) or 32 XRGB (gpu940) */
 extern uint32_t g_fb_xoff;     /* x pixel offset into each present row (gpu940 centering) */
 extern uint32_t g_blit_guest;   /* guest base of the 0xe0020000 blitter window */
+void blitter_window_add(uint32_t at);   /* each mapping of the blitter window (devices.c) */
 extern int g_caanoo_bpp; extern uint32_t g_caanoo_pitch;   /* Pollux MLC layer depth (bytes/px) + pitch */
 extern int g_oadr_driven;   /* game drives present via OADR writes -> async present off */
 extern int g_frame_ready;   /* OADR write -> helper thread presents this frame (off-render-thread) */

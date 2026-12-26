@@ -856,12 +856,21 @@ void gp2x_blitter_write(uint32_t off, uint32_t val, int size) {
     default: break;
     }
 }
-uint32_t g_blit_guest = 0;   /* guest base of the 0xe0020000 blitter window */
+uint32_t g_blit_guest = 0;   /* guest base of the 0xe0020000 blitter window (the last mapped) */
+/* every mapping of the window: Abduction maps it twice and polls STATUS through the first, so
+   each hook carries its own window's base (user data) and new threads get all of them */
+uint32_t g_blit_win[4]; int g_nblit;
+void blitter_window_add(uint32_t at) {
+    for (int i = 0; i < g_nblit; i++) if (g_blit_win[i] == at) return;
+    if (g_nblit < 4) g_blit_win[g_nblit++] = at;
+}
+static uint32_t blit_base(void *user) { return user ? (uint32_t)(uintptr_t)user : g_blit_guest; }
 void blitter_write_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
                       int size, int64_t value, void *user) {
-    (void)uc; (void)type; (void)user;
-    if (!g_blit_guest) return;
-    gp2x_blitter_write((uint32_t)addr - g_blit_guest, (uint32_t)value, size);
+    (void)uc; (void)type;
+    uint32_t base = blit_base(user);
+    if (!base) return;
+    gp2x_blitter_write((uint32_t)addr - base, (uint32_t)value, size);
 }
 /* The game triggers a blit by storing BUSY to MESGSTATUS, then spins `while(STATUS & BUSY)`.
    Our blits run synchronously, so the engine is never busy. We can't clear BUSY from the WRITE
@@ -869,10 +878,11 @@ void blitter_write_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
    STATUS read as 0 (idle) from a READ hook — the poll exits immediately. */
 void blitter_read_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
                      int size, int64_t value, void *user) {
-    (void)type; (void)value; (void)user;
-    if (!g_blit_guest) return;
-    if ((uint32_t)addr - g_blit_guest == MESG_STATUS) {
-        uint32_t z = 0; uc_mem_write(uc, g_blit_guest + MESG_STATUS, &z, size < 4 ? size : 4);
+    (void)type; (void)value;
+    uint32_t base = blit_base(user);
+    if (!base) return;
+    if ((uint32_t)addr - base == MESG_STATUS) {
+        uint32_t z = 0; uc_mem_write(uc, base + MESG_STATUS, &z, size < 4 ? size : 4);
     }
 }
 
@@ -1532,7 +1542,7 @@ void devices_reset(void) {
     drm_reset();
     memset(g_fbnum, 0, sizeof g_fbnum);
     memset(g_mem, 0, sizeof g_mem); g_nmem = 0;
-    g_blit_guest = 0; memset(&g_blt, 0, sizeof g_blt);
+    g_blit_guest = 0; g_nblit = 0; memset(&g_blt, 0, sizeof g_blt);
     g_pal_have = 0; g_pal_idx = 0; g_pal_phase = 0; g_stl_bpp = 0;
     g_mmsp2_guest = 0; g_fb_guest = 0; g_fb_guest2 = 0; g_fb_from_devmem = 0;
     g_caanoo_bpp = 0; g_caanoo_pitch = 0; g_fb8_mode = 0; g_fbv_w = 320; g_fbv_h = 240;
@@ -1707,8 +1717,11 @@ void devices_install_mmio_hooks(uc_engine *u) {
         uc_hook_add(u, &h, UC_HOOK_MEM_WRITE, mmsp2_write_cb, NULL, g_mmsp2_guest, g_mmsp2_guest + l - 1);
         uc_hook_add(u, &h, UC_HOOK_MEM_READ,  mmsp2_read_cb,  NULL, g_mmsp2_guest, g_mmsp2_guest + l - 1);
     }
-    if (g_blit_guest && (l = memmap_len_for(g_blit_guest)) != 0 && !getenv("ME_GP2X_NOBLIT")) {
-        uc_hook_add(u, &h, UC_HOOK_MEM_WRITE, blitter_write_cb, NULL, g_blit_guest, g_blit_guest + l - 1);
-        uc_hook_add(u, &h, UC_HOOK_MEM_READ,  blitter_read_cb,  NULL, g_blit_guest, g_blit_guest + l - 1);
+    if (g_blit_guest && !g_nblit) blitter_window_add(g_blit_guest);   /* restored from a state */
+    for (int i = 0; i < g_nblit && !getenv("ME_GP2X_NOBLIT"); i++) {
+        uint32_t b = g_blit_win[i];
+        if (!(l = memmap_len_for(b))) continue;
+        uc_hook_add(u, &h, UC_HOOK_MEM_WRITE, blitter_write_cb, (void *)(uintptr_t)b, b, b + l - 1);
+        uc_hook_add(u, &h, UC_HOOK_MEM_READ,  blitter_read_cb,  (void *)(uintptr_t)b, b, b + l - 1);
     }
 }
