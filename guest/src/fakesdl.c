@@ -2171,3 +2171,24 @@ const SDL_version *SDL_Linked_Version(void) {
     static SDL_version v = { 1, 2, 13 };
     return &v;
 }
+
+/* Palm's SDL 1.2 for webOS adds these hooks (pause/resume callbacks, orientation, the system
+   banner...). Nothing of the device's UI exists here, so each one is accepted and does nothing;
+   the display rect is the TouchPad's screen. */
+typedef void (*webos_cb)(int);
+void SDL_WebOsHookRegisterPausedCallback(webos_cb cb) { (void)cb; }
+void SDL_WebOsHookRegisterActivateCallback(webos_cb cb) { (void)cb; }
+void SDL_WebOsHookRegisterResizeCallback(webos_cb cb) { (void)cb; }
+void SDL_WebOsHookScreenTimeoutEnable(int on) { (void)on; }
+void SDL_WebOsHookSetOrientation(int o) { (void)o; }
+void SDL_WebOsHookSetGesturesEnable(int on) { (void)on; }
+void SDL_WebOsHookBannerMessagesEnable(int on) { (void)on; }
+void SDL_WebOsHookCustomPauseUiEnable(int on) { (void)on; }
+void SDL_WebOsHookEnableCompass(int on) { (void)on; }
+int SDL_WebOsHookIsComponent(void) { return 0; }
+int SDL_WebOsHookLSCall(const char *uri, const char *payload) { (void)uri; (void)payload; return -1; }
+const char *SDL_WebOsHookGetAlsaDeviceName(void) { return "default"; }
+int SDL_WebOsHookGetDisplayRect(SDL_Rect *r) {
+    if (r) { r->x = 0; r->y = 0; r->w = g_screen ? (Uint16)g_screen->w : 1024; r->h = g_screen ? (Uint16)g_screen->h : 768; }
+    return 0;
+}
