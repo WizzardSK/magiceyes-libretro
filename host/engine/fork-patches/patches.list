@@ -15,3 +15,4 @@ kuser_cmpxchg.py   gp2x: kuser_cmpxchg as in-TB host-atomic CAS (atomic-heavy co
 aarch64_memhook.py  gp2x: aarch64 host takes the slow path while mem hooks exist
 mips_symbols.py    mips: per-arch names for the globals the patches add (UNICORN_ARCH="arm;mips")
 mips_fixups.py     mips: Linux-style unaligned data access; only a syscall resumes at next_pc
+mips_xburst.py     mips: Ingenic XBurst indexed loads (LXW...), the RS-90 firmware's code uses them
