@@ -147,7 +147,10 @@ void *thread_entry(void *arg) {
     struct thread *t = arg;
     g_self = t;
     g_uc = t->uc;
-    if (g_arch == ME_ARCH_ARM) uc_mem_write(g_uc, 0xffff0ff0u, &t->tls, 4);   /* this thread's kuser TLS slot */
+    if (g_arch == ME_ARCH_ARM) {   /* this thread's kuser TLS slot, and TPIDRURO for ARMv7 code */
+        uc_mem_write(g_uc, 0xffff0ff0u, &t->tls, 4);
+        uc_reg_write(g_uc, UC_ARM_REG_C13_C0_3, &t->tls);
+    }
     else uc_reg_write(g_uc, UC_MIPS_REG_CP0_USERLOCAL, &t->tls);   /* MIPS: the thread pointer rdhwr $29 reads */
     struct me_fault flt = {0};
     guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */

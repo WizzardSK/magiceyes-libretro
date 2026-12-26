@@ -1544,6 +1544,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                        ARMv7 code that reads the thread pointer with mrc (musl armhf: FunKey S) */
         uc_mem_write(g_uc, 0xffff0ff0u, &a0, 4);
         uc_reg_write(g_uc, UC_ARM_REG_C13_C0_3, &a0);
+        if (g_self) g_self->tls = a0;   /* a clone without CLONE_SETTLS inherits it */
         return 0;
     }
     case 0xf0002: /* __ARM_NR_cacheflush(start, end, flags); r3 = base of the buffer the game
