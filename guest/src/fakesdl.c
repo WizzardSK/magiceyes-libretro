@@ -314,7 +314,13 @@ int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     if (!g_inited) SDL_Init(0);
     if (bpp <= 0) bpp = 16;
-    if (w <= 0) w = 320; if (h <= 0) h = 240;
+    if (w <= 0 || h <= 0) {
+        /* 0x0 = the screen's size: webOS PDK games ask for it so (the TouchPad's 1024x768) */
+        const char *d = getenv("MAGICEYES_DEVICE");
+        int webos = d && !strcmp(d, "webos");
+        if (w <= 0) w = webos ? 1024 : 320;
+        if (h <= 0) h = webos ? 768 : 240;
+    }
     if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
     if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
     if (g_screen) { /* leak previous on re-set; fine for our use */ }
@@ -819,7 +825,7 @@ static Sint16 caanoo_axis(int axis) {
    click is Return, which menus everywhere want. Joystick events still go out as well. */
 static int dev_pandora(void) {
     static int v = -1;
-    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && !strcmp(d, "pandora")) ? 1 : 0; }
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && (!strcmp(d, "pandora") || !strcmp(d, "webos"))) ? 1 : 0; }
     return v;
 }
 static Uint8 g_keys[SDLK_LAST];
@@ -2131,8 +2137,9 @@ static SDL_PixelFormat *screen_fmt(void) {
 const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     static SDL_VideoInfo vi;
     vi.vfmt = g_screen ? g_screen->format : screen_fmt();
-    vi.current_w = g_screen ? g_screen->w : 320;
-    vi.current_h = g_screen ? g_screen->h : 240;
+    { const char *d = getenv("MAGICEYES_DEVICE"); int webos = d && !strcmp(d, "webos");
+      vi.current_w = g_screen ? g_screen->w : webos ? 1024 : 320;
+      vi.current_h = g_screen ? g_screen->h : webos ? 768 : 240; }
     vi.hw_available = 0; vi.wm_available = 1; vi.video_mem = 0x10000;
     return &vi;
 }

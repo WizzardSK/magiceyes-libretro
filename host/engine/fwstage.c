@@ -919,3 +919,191 @@ int fw_stage_odbeta(const char *file, const char *destdir) {
     if (rc == 0) rc = put_text(destdir, ".magiceyes-odbeta", "OpenDingux beta 2020\n");
     return rc;
 }
+
+/* ---- webOS (HP TouchPad, Palm Pre) ----
+   A gzip stream over any byte source, for the layers below: an .ipk is an ar archive holding
+   data.tar.gz; the webOS Doctor is a jar (zip) holding resources/webOS.tar, which holds
+   nova-cust-image-<device>.rootfs.tar.gz. Each layer is read as a stream: the Doctor is ~230 MB
+   and its root filesystem ~600 MB unpacked. */
+typedef size_t (*src_read)(void *ud, void *buf, size_t n);   /* bytes read, 0 at the end */
+struct gzr { src_read rd; void *rud; mz_stream s; unsigned char in[65536]; int end; };
+static int gzr_open(struct gzr *g, src_read rd, void *rud) {
+    memset(g, 0, sizeof *g);
+    g->rd = rd; g->rud = rud;
+    size_t n = 0, k;
+    while (n < sizeof g->in && (k = rd(rud, g->in + n, sizeof g->in - n)) > 0) n += k;
+    const unsigned char *b = g->in;
+    if (n < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8) return -1;
+    unsigned flg = b[3]; size_t p = 10;
+    if (flg & 4) p += 2 + (b[10] | (b[11] << 8));
+    if (flg & 8)  { while (p < n && b[p]) p++; p++; }
+    if (flg & 16) { while (p < n && b[p]) p++; p++; }
+    if (flg & 2)  p += 2;
+    if (p >= n || mz_inflateInit2(&g->s, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) return -1;
+    g->s.next_in = g->in + p; g->s.avail_in = (unsigned)(n - p);
+    return 0;
+}
+static int gzr_read(void *ud, void *buf, size_t n) {   /* exactly n (untar_stream's tar_read) */
+    struct gzr *g = ud;
+    g->s.next_out = buf; g->s.avail_out = (unsigned)n;
+    while (g->s.avail_out) {
+        if (g->end) return -1;
+        if (!g->s.avail_in) {
+            g->s.next_in = g->in; g->s.avail_in = (unsigned)g->rd(g->rud, g->in, sizeof g->in);
+        }
+        int r = mz_inflate(&g->s, MZ_NO_FLUSH);
+        if (r == MZ_STREAM_END) g->end = 1;
+        else if (r != MZ_OK && !(r == MZ_BUF_ERROR && g->s.avail_in)) return -1;
+    }
+    return 0;
+}
+/* a FILE from its current position, at most `left` bytes */
+struct flim { FILE *f; unsigned long long left; };
+static size_t flim_read(void *ud, void *buf, size_t n) {
+    struct flim *l = ud;
+    if (n > l->left) n = (size_t)l->left;
+    size_t k = n ? fread(buf, 1, n, l->f) : 0;
+    l->left -= k;
+    return k;
+}
+
+/* .ipk: the ar member data.tar.gz; returns its size and leaves f at its data, or 0 */
+static unsigned long long ipk_data_member(FILE *f) {
+    char h[60];
+    if (fread(h, 1, 8, f) != 8 || memcmp(h, "!<arch>\n", 8)) return 0;
+    while (fread(h, 1, 60, f) == 60) {
+        char nm[17]; memcpy(nm, h, 16); nm[16] = 0;
+        char sz[11]; memcpy(sz, h + 48, 10); sz[10] = 0;
+        unsigned long long size = strtoull(sz, NULL, 10);
+        if (!strncmp(nm, "data.tar.gz", 11)) return size;
+        if (fseek(f, (long)(size + (size & 1)), SEEK_CUR)) return 0;
+    }
+    return 0;
+}
+static int want_all(void *ud, const char *path) { (void)ud; (void)path; return 1; }
+int fw_stage_ipk(const char *ipk, const char *destdir) {
+    FILE *f = fopen(ipk, "rb");
+    if (!f) return -1;
+    struct flim l = { f, ipk_data_member(f) };
+    struct gzr *g = l.left ? malloc(sizeof *g) : NULL;
+    int rc = -1;
+    if (g && gzr_open(g, flim_read, &l) == 0) {
+        struct collect c; memset(&c, 0, sizeof c);
+        c.symlinks = 1;
+        if (untar_stream(gzr_read, g, want_all, collect_cb, &c) == 0 && !c.err && c.n > 0) {
+            mkdirs(destdir);
+            rc = stage_collect(&c, destdir, NULL, NULL);
+        }
+        collect_free(&c);
+        mz_inflateEnd(&g->s);
+    }
+    free(g);
+    fclose(f);
+    return rc;
+}
+
+/* the webOS Doctor: zip member resources/webOS.tar, read through miniz's iterator */
+struct zit { mz_zip_reader_extract_iter_state *it; };
+static size_t zit_read(void *ud, void *buf, size_t n) {
+    return mz_zip_reader_extract_iter_read(((struct zit *)ud)->it, buf, n);
+}
+/* in that tar, the member *.rootfs.tar.gz: a source limited to its size */
+struct tmem { struct zit *z; unsigned long long left; };
+static size_t tmem_read(void *ud, void *buf, size_t n) {
+    struct tmem *t = ud;
+    if (n > t->left) n = (size_t)t->left;
+    size_t k = n ? zit_read(t->z, buf, n) : 0;
+    t->left -= k;
+    return k;
+}
+static int zit_skip(struct zit *z, unsigned long long n) {
+    unsigned char b[16384];
+    while (n) { size_t k = n > sizeof b ? sizeof b : (size_t)n; if (zit_read(z, b, k) != k) return -1; n -= k; }
+    return 0;
+}
+static int zit_find_rootfs(struct zit *z, unsigned long long *size) {
+    unsigned char h[512];
+    for (;;) {
+        if (zit_read(z, h, 512) != 512 || !h[0]) return -1;
+        char sz[13]; memcpy(sz, h + 124, 12); sz[12] = 0;
+        unsigned long long s = strtoull(sz, NULL, 8);
+        char nm[101]; memcpy(nm, h, 100); nm[100] = 0;
+        size_t L = strlen(nm);
+        if (L > 14 && !strcmp(nm + L - 14, ".rootfs.tar.gz")) { *size = s; return 0; }
+        if (zit_skip(z, (s + 511) & ~511ull)) return -1;
+    }
+}
+int fw_is_webos(const char *file) {
+    unsigned char h[4] = {0};
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (got < 4 || memcmp(h, "PK\3\4", 4)) return 0;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    int yes = 0;
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        yes = mz_zip_reader_locate_file(&z, "resources/webOS.tar", NULL, 0) >= 0;
+        mz_zip_reader_end(&z);
+    }
+    return yes;
+}
+static const char *webos_rel(const char *path) {
+    const char *r = path;
+    while (r[0] == '.' && r[1] == '/') r += 2;
+    while (*r == '/') r++;
+    static const char *const alsa[] = { "usr/share/alsa/cards/", "usr/share/alsa/pcm/", "usr/share/alsa/", NULL };
+    for (int i = 0; alsa[i]; i++) {
+        size_t n = strlen(alsa[i]);
+        if (!strncmp(r, alsa[i], n)) return r[n] && !strchr(r + n, '/') ? r : NULL;
+    }
+    const char *f;
+    if (!strncmp(r, "lib/", 4)) f = r + 4;
+    else if (!strncmp(r, "usr/lib/", 8)) f = r + 8;
+    else return NULL;
+    if (!*f || strchr(f, '/') || !strstr(f, ".so")) return NULL;
+    return r;
+}
+static int webos_want(void *ud, const char *path) { (void)ud; return webos_rel(path) != NULL; }
+static int webos_cb(void *ud, const char *path, int type, const char *link,
+                    const unsigned char *data, size_t size, unsigned mode) {
+    const char *r = webos_rel(path);
+    if (!r || type == TAR_DIR) return 0;
+    if (type == TAR_HARDLINK) {
+        const char *t = webos_rel(link);
+        if (!t) return 0;
+        char rl[2048]; snprintf(rl, sizeof rl, "/%s", t);
+        return collect_cb(ud, r, TAR_SYMLINK, rl, NULL, 0, mode);
+    }
+    return collect_cb(ud, r, type, link, data, size, mode);
+}
+/* Stage the root filesystem's libraries (lib, usr/lib: SDL_mixer, SDL_image, SDL_ttf...) and
+   ALSA's configuration; the engine serves them after rootfs-eabi and our stand-ins (libSDL,
+   libpdl, EGL/GLES), as for the OpenPandora. */
+int fw_stage_webos(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
+    int rc = -1;
+    int idx = mz_zip_reader_locate_file(&z, "resources/webOS.tar", NULL, 0);
+    struct zit zi = { idx >= 0 ? mz_zip_reader_extract_iter_new(&z, (mz_uint)idx, 0) : NULL };
+    struct tmem t = { &zi, 0 };
+    struct gzr *g = zi.it ? malloc(sizeof *g) : NULL;
+    if (g && zit_find_rootfs(&zi, &t.left) == 0 && gzr_open(g, tmem_read, &t) == 0) {
+        struct collect c; memset(&c, 0, sizeof c);
+        c.only = keep;
+        c.symlinks = 1;
+        if (untar_stream(gzr_read, g, webos_want, webos_cb, &c) == 0 && !c.err &&
+            find_ent(&c, "lib/ld-linux.so.3") >= 0) {
+            mkdirs(destdir);
+            rc = stage_collect(&c, destdir, NULL, NULL);
+        }
+        collect_free(&c);
+        mz_inflateEnd(&g->s);
+    }
+    free(g);
+    if (zi.it) mz_zip_reader_extract_iter_free(zi.it);
+    mz_zip_reader_end(&z);
+    return rc;
+}

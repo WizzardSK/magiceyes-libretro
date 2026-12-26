@@ -33,12 +33,14 @@ for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so li
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -lglpass
 done
 cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt
+# webOS PDK games: the Palm Development Library (guest/src/fakepdl.c)
+cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would
 # need the real one's internals
 for so in libXext.so.6 libXxf86vm.so.1; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$OUT" -l:libX11.so.6
 done
-for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6; do
+for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so; do
   bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
         | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
   [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }

@@ -319,7 +319,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
-    if (g_device == 3 && pandora_fonts_conf(guest, out, cap)) return 1;
+    if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* OpenPandora: our libraries in rootfs-eabi/pandora (from the core's release) win over
            the Wiz/Caanoo shim and the firmware's own: the SDL shim built against stock SDL 1.2
@@ -335,7 +335,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
             static const char *const dirs[] = { "usr/lib", "lib" };   /* by name: ld.so tries /lib first */
             for (int k = 0; k < 2; k++) {
-                snprintf(pp, sizeof pp, "%s/fw/pandora/%s/%s", wr2, dirs[k], b);
+                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : "pandora", dirs[k], b);
                 if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
             }
         }
@@ -349,7 +349,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9) && !alsa) ||
             !me_writable_root(wr, sizeof wr))
             return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
-        snprintf(hp, sizeof hp, "%s/fw/pandora%s", wr, guest);
+        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : "pandora", guest);
         if (stat(hp, &s) != 0) return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
         /* ALSA's configuration never comes from the host: a newer alsa.conf than the guest's
            alsa-lib reads ("id of field is not and integer") broke its parser, and libbass then
@@ -410,6 +410,12 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     const char *rest = NULL;
     if (!strncmp(guest, "/mnt/sd", 7) && (guest[7] == 0 || guest[7] == '/')) rest = guest + 7;
     else if (!strncmp(guest, "/mnt/nand", 9) && (guest[9] == 0 || guest[9] == '/')) rest = guest + 9;
+    else if (g_webos) {
+        /* webOS: the app is installed at /usr/palm/applications/<id> (unpacked under the game's
+           folder, so the whole path goes there), its files on the USB drive /media/internal */
+        if (!strncmp(guest, "/usr/palm/applications/", 23)) rest = guest;
+        else if (!strncmp(guest, "/media/internal", 15) && (guest[15] == 0 || guest[15] == '/')) rest = guest;
+    }
     else if (g_device == 3) {
         /* OpenPandora: a running .pnd is mounted at /mnt/utmp/<appid> (its files, union-mounted
            over its appdata dir /pandora/appdata/<appid>); launch scripts and games use both. */

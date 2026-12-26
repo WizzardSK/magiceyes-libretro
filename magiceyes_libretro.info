@@ -1,6 +1,6 @@
 display_name = "GPH GP2X/Wiz/Caanoo (magiceyes)"
 authors = "zdiemer"
-supported_extensions = "gpe|zip|pnd|opk"
+supported_extensions = "gpe|zip|pnd|opk|ipk"
 corename = "magiceyes"
 manufacturer = "GamePark Holdings"
 categories = "Emulator"

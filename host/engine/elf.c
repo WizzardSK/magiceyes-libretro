@@ -97,6 +97,7 @@ static uint32_t load_interp(const char *guest_interp) {
 /* Returns the entry PC (the interpreter's, for a dynamic binary), or 0 on a recoverable
    failure (bad path/format) so the caller can go idle instead of killing the GUI process. */
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
+int g_webos = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
 /* case-insensitive equality (MinGW lacks a portable strcasecmp in <string.h> here). */
@@ -158,7 +159,7 @@ uint32_t load_elf(const char *path) {
     if (envdev) {
         if (eq_ci(envdev, "funkey")) dev = 6;
         else if (eq_ci(envdev, "miyoo")) dev = 5;
-        else if (eq_ci(envdev, "pandora")) dev = 3;
+        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200")) dev = 0;
@@ -193,6 +194,7 @@ uint32_t load_elf(const char *path) {
         dev = caanoo ? 2 : (wiz ? 1 : (so3 ? 2 : 0));
     }
     g_device = dev;
+    g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
     if (dev == 4 && getenv("MAGICEYES_DEVICE") && eq_ci(getenv("MAGICEYES_DEVICE"), "rs90")) {
@@ -201,7 +203,7 @@ uint32_t load_elf(const char *path) {
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,
-                         dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
+                         dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? (g_webos ? "webOS" : "Pandora") : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
     /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X

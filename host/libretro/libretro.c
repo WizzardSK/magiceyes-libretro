@@ -284,7 +284,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "magiceyes";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk";
+    info->valid_extensions = "gpe|zip|pnd|opk|ipk";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -425,6 +425,15 @@ static void stage_device_firmware(const char *sysroot) {
             core_log(RETRO_LOG_INFO, "magiceyes: installing the FunKey S libraries from %s\n", f);
             if (fw_stage_funkey(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: funkey firmware ready\n");
             else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a FunKey-OS SDK, or installing it failed\n", f);
+            continue;
+        }
+        if (fw_is_webos(f)) {                            /* webOS: the Doctor's root filesystem */
+            snprintf(dest, sizeof dest, "%s/fw/webos/lib/ld-linux.so.3", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/webos", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the webOS libraries from %s\n", f);
+            if (fw_stage_webos(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: webos firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a webOS Doctor, or installing it failed\n", f);
             continue;
         }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
@@ -576,6 +585,84 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     fputs("#!/bin/sh\n", f);
     if (startdir[0] && startdir[0] != '/') fprintf(f, "cd %s\n", startdir);
     fprintf(f, "./%s\n", cmd);
+    fclose(f);
+    return 1;
+}
+
+/* ---- webOS .ipk ----
+   An .ipk (ar archive) holds data.tar.gz with usr/palm/applications/<id>/: the program, its data
+   and appinfo.json, whose "main" names the program of a native (PDK) app; web apps (main is an
+   .html) do not run here. Unpacked into <save>/magiceyes/cache/ipk/<short name>; the app runs
+   from its folder, as webOS starts it. */
+static int has_ext(const char *p, const char *ext);
+static int json_str(const char *js, const char *key, char *out, size_t cap) {
+    char k[64]; snprintf(k, sizeof k, "\"%s\"", key);
+    const char *p = strstr(js, k);
+    if (!p) return 0;
+    p += strlen(k);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ':') p++;
+    if (*p != '"') return 0;
+    size_t n = 0;
+    for (p++; *p && *p != '"' && n + 1 < cap; p++) out[n++] = *p;
+    out[n] = 0;
+    return n > 0;
+}
+static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(ipk, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(ipk, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : ipk;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+    char shortname[40]; { uint32_t h = 2166136261u; int n = 0;
+        for (const char *c = name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        for (const char *c = name; *c && *c != '_' && n < 16; c++)
+            if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')) shortname[n++] = *c;
+        snprintf(shortname + n, sizeof shortname - n, "-%08x", h); }
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/ipk/%s", cache_root, shortname);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-ipk", dir);
+    struct stat st;
+    if (stat(ipk, &st) != 0) return 0;
+    snprintf(want, sizeof want, "%lld %lld", (long long)st.st_size, (long long)st.st_mtime);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", ipk);
+        me_mkdirs(dir);
+        if (fw_stage_ipk(ipk, dir) != 0) {
+            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a webOS .ipk?)\n", ipk);
+            return 0;
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    char apps[PATH_MAX], app[256] = "", js[PATH_MAX], mainp[256] = "";
+    snprintf(apps, sizeof apps, "%s/usr/palm/applications", dir);
+    DIR *d = opendir(apps);
+    struct dirent *de;
+    while (d && !app[0] && (de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        snprintf(js, sizeof js, "%s/%s/appinfo.json", apps, de->d_name);
+        if (stat(js, &st) == 0) snprintf(app, sizeof app, "%s", de->d_name);
+    }
+    if (d) closedir(d);
+    if (!app[0]) { core_log(RETRO_LOG_ERROR, "magiceyes: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
+    size_t n = 0; char *txt = NULL;
+    if ((f = fopen(js, "rb"))) {
+        txt = calloc(1, 65537);
+        if (txt) n = fread(txt, 1, 65536, f);
+        fclose(f);
+    }
+    int ok = txt && n && json_str(txt, "main", mainp, sizeof mainp);
+    free(txt);
+    if (!ok || has_ext(mainp, "html") || has_ext(mainp, "htm")) {
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s is a web app (main: %s), not a native one\n", ipk, mainp);
+        return 0;
+    }
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fprintf(f, "#!/bin/sh\ncd usr/palm/applications/%s\n./%s\n", app, mainp);
     fclose(f);
     return 1;
 }
@@ -779,6 +866,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         if (!pnd_prepare(pnd_in_zip[0] ? pnd_in_zip : gpath, cache, content_path, sizeof content_path))
             return false;
         me_setenv("MAGICEYES_DEVICE", "pandora");
+        pnd_device_set = 1;
+    }
+    if (has_ext(gpath, "ipk")) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!ipk_prepare(gpath, cache, content_path, sizeof content_path)) return false;
+        me_setenv("MAGICEYES_DEVICE", "webos");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

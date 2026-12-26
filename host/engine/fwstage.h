@@ -59,4 +59,10 @@ int fw_stage_miyoo(const char *file, const char *destdir);
    is a bare .gz); staging fails unless lib/ld-musl-armhf.so.1 resolves to an ARM ELF. */
 int fw_is_funkey(const char *file);
 int fw_stage_funkey(const char *file, const char *destdir);
+/* webOS: an .ipk (ar archive, data.tar.gz) unpacked into destdir; the webOS Doctor (a jar holding
+   resources/webOS.tar) whose root filesystem's libraries are staged */
+int fw_stage_ipk(const char *ipk, const char *destdir);
+int fw_is_webos(const char *file);
+int fw_stage_webos(const char *file, const char *destdir);
+
 #endif
