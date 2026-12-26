@@ -388,7 +388,7 @@ static void stage_device_firmware(const char *sysroot) {
             continue;
         }
         if (fw_is_funkey(f)) {                           /* FunKey S: FunKey-OS's SDK tarball */
-            snprintf(dest, sizeof dest, "%s/fw/funkey/lib/ld-musl-armhf.so.1", fwdir);
+            snprintf(dest, sizeof dest, "%s/fw/funkey/usr/share/alsa/alsa.conf", fwdir);   /* ALSA's since 73f8b35 */
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/funkey", fwdir);
             core_log(RETRO_LOG_INFO, "magiceyes: installing the FunKey S libraries from %s\n", f);
