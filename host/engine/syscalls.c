@@ -1285,7 +1285,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return r;
     }
     case 91: { /* munmap(addr, len) — recycle via the free-list rather than uc_mem_unmap,
-                  which flushes the JIT cache. Real-unmap only if the list overflows. */
+                  which flushes the JIT cache. Real-unmap only if the list overflows.
+                  An address off a page boundary is EINVAL and unmaps nothing, as on Linux:
+                  Gravity Force 2X munmaps a pointer into its stack (7ffffe28), and rounding it
+                  down put the stack's top page (argv, env) on the free list, where its next
+                  mmap of the blitter got it. */
+        if (a0 & (PAGE - 1)) return -22 /*EINVAL*/;
         uint32_t a = ALIGN_DN(a0), l = ALIGN_UP(a1);
         if (l) { if (g_nmfree < 256) g_mfree[g_nmfree++] = (struct freereg){a, l};
                  else { extern unsigned long g_uc_unmap; g_uc_unmap++; uc_mem_unmap(g_uc, a, l); } }
