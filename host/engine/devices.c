@@ -540,7 +540,7 @@ long fb_ioctl(int fd, uint32_t cmd, uint32_t arg) {
             if (!ok) fill_vscreeninfo(arg);
             return 0;
         }
-        if (arg && g_device == 4) fill_vscreeninfo(arg);
+        if (arg && (g_device == 4 || g_device == 5)) fill_vscreeninfo(arg);   /* Dingux, Miyoo */
         return 0; }
     /* FBIOPUT/GETCMAP: the fbdev palette. The Wiz firmware libSDL's fbcon driver delivers
        SDL_SetColors here (its MLC writes at init only load an all-black + RGB332 ramp), so

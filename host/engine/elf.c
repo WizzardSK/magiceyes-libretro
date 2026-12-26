@@ -156,11 +156,17 @@ uint32_t load_elf(const char *path) {
     int dev = g_arch == ME_ARCH_MIPS ? 4 : -1;   /* MIPS = Dingux (Dingoo A320) */
     const char *envdev = dev < 0 ? getenv("MAGICEYES_DEVICE") : NULL;
     if (envdev) {
-        if (eq_ci(envdev, "pandora")) dev = 3;
+        if (eq_ci(envdev, "miyoo")) dev = 5;
+        else if (eq_ci(envdev, "pandora")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200")) dev = 0;
     }
+    /* Miyoo (MiyooCFW: BittBoy, PocketGo, PowKiddy Q90/V90): ARM with the uClibc loader, which no
+       GPH device or the Pandora (glibc) uses. A static EABI binary is a Miyoo build too: the GP2X
+       and Wiz kernels are OABI-only, so their static titles are EABI version 0. */
+    if (dev < 0 && strstr(interp, "ld-uClibc")) dev = 5;
+    if (dev < 0 && !interp[0] && (eh->e_flags & 0xff000000u) >= 0x04000000u) dev = 5;
     if (dev < 0 && !interp[0]) dev = 0;   /* static ELF -> GP2X */
     if (dev < 0) {
         /* Pollux/Caanoo-only sonames + device nodes (probed: present on no GP2X/Wiz title). */
@@ -188,7 +194,7 @@ uint32_t load_elf(const char *path) {
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,
-                         dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
+                         dev == 5 ? "Miyoo" : dev == 3 ? "Pandora" : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
     /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X
@@ -259,6 +265,10 @@ uint32_t setup_stack(int argc, char **argv) {
     if (g_device == 4 && getenv("MAGICEYES_DEVICE") && (!strcasecmp(getenv("MAGICEYES_DEVICE"), "gcw0") ||
                                                         !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
         envs[nenv++] = "SDL_NOMOUSE=1";
+    if (g_device == 5) {   /* Miyoo: one LCD mode, and no mouse */
+        envs[nenv++] = "SDL_FB_BROKEN_MODES=1";
+        envs[nenv++] = "SDL_NOMOUSE=1";
+    }
     if (g_is_dynamic) {
         /* Lib search order. Many titles SHIP libs beside the .gpe (wizpong/uqm ship
            libmikmod.so.2, jump_n_blob ships lib/libSDL_gfx.so.13, supertux/openjazz a whole

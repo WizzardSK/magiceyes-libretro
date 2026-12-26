@@ -11,6 +11,7 @@
 #include "extract/squashfs.h"
 #include "extract/romfs.h"
 #include "extract/iso9660.h"
+#define XZ_USE_CRC64   /* as in extract/xz_config.h: xz_crc64_init is declared only then */
 #include "extract/xz.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -501,6 +502,7 @@ static unsigned char *xz_decode_all(const unsigned char *in, size_t n, size_t *o
     unsigned char *out = malloc((size_t)want);
     if (!out) return NULL;
     xz_crc32_init();
+    xz_crc64_init();   /* MiyooCFW's rootfs.tar.xz carries a CRC64 check */
     struct xz_dec *d = xz_dec_init(XZ_SINGLE, 0);
     if (!d) { free(out); return NULL; }
     struct xz_buf b = { in, 0, n, out, 0, (size_t)want };
@@ -663,5 +665,41 @@ int fw_stage_gcw0(const char *file, const char *destdir) {
     }
     collect_free(&c);
     free(sq);
+    return rc;
+}
+
+/* Miyoo (MiyooCFW: BittBoy, PocketGo, PowKiddy Q90/V90): the rootfs.tar.xz of MiyooCFW's sdcard
+   repo, an ARM uClibc root filesystem. fw_is_miyoo is the xz magic only (no other device's
+   firmware is a bare xz); fw_stage_miyoo checks that lib/ld-uClibc.so.0 is there and ARM. */
+int fw_is_miyoo(const char *file) {
+    unsigned char h[6];
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    return got == 6 && !memcmp(h, "\xfd" "7zXZ\0", 6);
+}
+int fw_stage_miyoo(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    size_t n = 0, tn = 0;
+    unsigned char *xz = slurp(file, &n), *tar = NULL;
+    if (!xz) return -1;
+    tar = xz_decode_all(xz, n, &tn);
+    free(xz);
+    if (!tar) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    c.symlinks = 1;
+    int rc = -1;
+    if (untar_mem(tar, tn, collect_cb, &c) == 0) {
+        int idx = find_ent(&c, "lib/ld-uClibc.so.0");
+        const struct ent *ld = idx >= 0 ? resolve_link(&c, idx, 0) : NULL;
+        if (ld && ld->size > 20 && !memcmp(ld->data, "\x7f" "ELF", 4) && ld->data[18] == 40 /* EM_ARM */) {
+            mkdirs(destdir);
+            rc = stage_collect(&c, destdir, NULL, NULL);
+        }
+    }
+    collect_free(&c);
+    free(tar);
     return rc;
 }

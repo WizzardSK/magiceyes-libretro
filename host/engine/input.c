@@ -362,6 +362,15 @@ int input_state_load(struct scur *c) {
    press and keycode|0x80 for a release. ---- */
 static uint32_t g_tty_last;
 static uint8_t tty_keycode(int bit) {
+    if (g_device == 5) switch (bit) {   /* Miyoo (MiyooCFW's key table): A/B the other way round, X/Y too */
+    case GP2X_UP: return 103;    case GP2X_DOWN: return 108;
+    case GP2X_LEFT: return 105;  case GP2X_RIGHT: return 106;
+    case GP2X_A: return 56;      /* LALT */       case GP2X_B: return 29;   /* LCTRL */
+    case GP2X_X: return 42;      /* LSHIFT */     case GP2X_Y: return 57;   /* SPACE */
+    case GP2X_L: return 15;      /* TAB */        case GP2X_R: return 14;   /* BACKSPACE */
+    case GP2X_START: return 28;  /* ENTER */      case GP2X_SELECT: return 1; /* ESC */
+    default: return 0;
+    }
     switch (bit) {
     case GP2X_UP: return 103;    case GP2X_DOWN: return 108;
     case GP2X_LEFT: return 105;  case GP2X_RIGHT: return 106;

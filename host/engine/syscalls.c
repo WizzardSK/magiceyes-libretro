@@ -146,9 +146,9 @@ static void rootfs_build_cands(void) {
        Caanoo titles (it only supplies fonts, via the data overlay in me_rootfs_resolve). */
     char wr[PATH_MAX];
     if (me_writable_root(wr, sizeof wr)) {
-        /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS only */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw" };
-        for (int d = 0; d < 6; d++)
+        /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM */
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo" };
+        for (int d = 0; d < 7; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -187,8 +187,10 @@ static int cand_device_mismatch(int i) {
             snprintf(fw, sizeof fw, "/fw/%s", mips[k]);
             if (strstr(p, fw)) return 1;
         }
-        return 0;
+        return strstr(p, "/fw/miyoo") != NULL;
     }
+    /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
+    if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw")) return 1;
     if (g_device != 1) return 0;                /* only a confident Wiz title is picky */
     return strstr(p, "/fw/f100") || strstr(p, "/fw/f200");
 }
@@ -1205,7 +1207,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (dev_type((int)a0) == DEV_INPUT_EV || dev_type((int)a0) == DEV_INPUT_JS)
             return input_read((int)a0, a1, a2);                     /* evdev/js stick + buttons */
         if (dev_type((int)a0) == DEV_TOUCH) return ts_read(a1, a2); /* F200 touchscreen samples */
-        if (dev_type((int)a0) == DEV_TTY && g_device == 4) return tty_kbd_read(a1, a2);  /* Dingux keys */
+        if (dev_type((int)a0) == DEV_TTY && (g_device == 4 || g_device == 5)) return tty_kbd_read(a1, a2);  /* Dingux keys */
         if (dev_type((int)a0)) return 0;   /* other stub devices: EOF (never host-read a fake fd) */
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
         uint8_t *tmp = malloc(a2 ? a2 : 1);
@@ -1787,7 +1789,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
                 else if (dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) r = input_pending(fd);
                 else if (dt == DEV_TOUCH) r = ts_pending();
-                else if (dt == DEV_TTY && g_device == 4) r = tty_kbd_pending();
+                else if (dt == DEV_TTY && (g_device == 4 || g_device == 5)) r = tty_kbd_pending();
                 if (dt && getenv("ME_INPUTLOG")) { static int ns = 0, nr = 0;
                     if (ns++ < 10 || (r && nr++ < 40))
                         fprintf(stderr, "[sel] watch fd=%x dt=%d ready=%d\n", fd, dt, r); }
@@ -1816,7 +1818,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             else if (dt == DEV_GPIO) { if (ev & 1) rev |= 1; }               /* button device: state always ready */
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
-            else if (dt == DEV_TTY && g_device == 4 && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
+            else if (dt == DEV_TTY && (g_device == 4 || g_device == 5) && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
             if (ev & 4) rev |= 4;                                            /* devices/files always writable */
             uc_mem_write(g_uc, a0 + i * 8 + 6, &rev, 2);
             if (rev) ready++;

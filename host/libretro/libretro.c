@@ -378,6 +378,15 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a RetroFW rootfs, or installing it failed\n", f);
             continue;
         }
+        if (fw_is_miyoo(f)) {                            /* Miyoo: MiyooCFW's rootfs.tar.xz */
+            snprintf(dest, sizeof dest, "%s/fw/miyoo/lib/ld-uClibc.so.0", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/miyoo", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the Miyoo libraries from %s\n", f);
+            if (fw_stage_miyoo(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: miyoo firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a MiyooCFW rootfs, or installing it failed\n", f);
+            continue;
+        }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
             snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib", fwdir);
             if (stat(dest, &st) == 0) continue;

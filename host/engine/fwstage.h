@@ -42,4 +42,9 @@ int fw_stage_gcw0(const char *file, const char *destdir);
    fw_is_retrofw is the squashfs magic only; staging fails unless etc/os-release says retrofw. */
 int fw_is_retrofw(const char *file);
 int fw_stage_retrofw(const char *file, const char *destdir);
+
+/* Miyoo: MiyooCFW's rootfs.tar.xz -> the console's library dirs in destdir.
+   fw_is_miyoo is the xz magic only; staging fails unless lib/ld-uClibc.so.0 is an ARM ELF. */
+int fw_is_miyoo(const char *file);
+int fw_stage_miyoo(const char *file, const char *destdir);
 #endif
