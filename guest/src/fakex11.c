@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -313,6 +314,71 @@ Bool XF86VidModeGetAllModeLines(Display *d, int s, int *n, void ***modes) {
 Bool XF86VidModeSwitchToMode(Display *d, int s, void *m) { (void)d; (void)s; (void)m; return False; }
 Bool XF86VidModeSetViewPort(Display *d, int s, int x, int y) { (void)d; (void)s; (void)x; (void)y; return False; }
 Bool XF86VidModeLockModeSwitch(Display *d, int s, int l) { (void)d; (void)s; (void)l; return False; }
+
+/* XParseColor: "#rgb" in 1-4 hex digits a channel, "rgb:r/g/b" and the common names; the
+   colour goes back in 16-bit channels (Allegro, Excellent Bifurcation, White Butterfly) */
+typedef struct { unsigned long pixel; unsigned short red, green, blue; char flags, pad; } FakeXColor;
+static int hexval(int c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+static int hexchan(const char *p, int n, unsigned short *out) {
+    unsigned v = 0;
+    for (int i = 0; i < n; i++) { int h = hexval(p[i]); if (h < 0) return 0; v = v << 4 | (unsigned)h; }
+    /* scale n digits to 16 bits by repeating them, as Xlib does for #rgb */
+    unsigned bits = 4u * (unsigned)n, r = 0, got = 0;
+    while (got < 16) { r = (r << bits) | v; got += bits; }
+    *out = (unsigned short)(r >> (got - 16));
+    return 1;
+}
+Status XParseColor(Display *d, unsigned long cmap, const char *spec, FakeXColor *c) {
+    (void)d; (void)cmap;
+    if (!spec || !c) return 0;
+    c->flags = 7; c->pixel = 0;
+    if (spec[0] == '#') {
+        size_t n = strlen(spec + 1);
+        if (n == 0 || n % 3 || n > 12) return 0;
+        int k = (int)(n / 3);
+        return hexchan(spec + 1, k, &c->red) && hexchan(spec + 1 + k, k, &c->green) &&
+               hexchan(spec + 1 + 2 * k, k, &c->blue);
+    }
+    if (!strncasecmp(spec, "rgb:", 4)) {
+        const char *p = spec + 4; unsigned short *ch[3] = { &c->red, &c->green, &c->blue };
+        for (int i = 0; i < 3; i++) {
+            const char *e = p; while (*e && *e != '/') e++;
+            if (e == p || e - p > 4 || !hexchan(p, (int)(e - p), ch[i])) return 0;
+            if (i < 2) { if (*e != '/') return 0; p = e + 1; } else if (*e) return 0;
+        }
+        return 1;
+    }
+    static const struct { const char *n; unsigned rgb; } names[] = {
+        {"black", 0x000000}, {"white", 0xffffff}, {"red", 0xff0000}, {"green", 0x00ff00},
+        {"blue", 0x0000ff}, {"yellow", 0xffff00}, {"cyan", 0x00ffff}, {"magenta", 0xff00ff},
+        {"gray", 0xbebebe}, {"grey", 0xbebebe}, {"orange", 0xffa500}, {"purple", 0xa020f0},
+        {"brown", 0xa52a2a}, {"pink", 0xffc0cb}, {"darkgray", 0xa9a9a9}, {"lightgray", 0xd3d3d3},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcasecmp(spec, names[i].n)) {
+            c->red = (unsigned short)((names[i].rgb >> 16 & 0xff) * 0x101);
+            c->green = (unsigned short)((names[i].rgb >> 8 & 0xff) * 0x101);
+            c->blue = (unsigned short)((names[i].rgb & 0xff) * 0x101);
+            return 1;
+        }
+    return 0;
+}
+Status XLookupColor(Display *d, unsigned long cmap, const char *spec, FakeXColor *exact, FakeXColor *screen) {
+    if (!XParseColor(d, cmap, spec, exact)) return 0;
+    if (screen) *screen = *exact;
+    return 1;
+}
+Status XAllocNamedColor(Display *d, unsigned long cmap, const char *spec, FakeXColor *screen, FakeXColor *exact) {
+    FakeXColor c;
+    if (!XParseColor(d, cmap, spec, &c)) return 0;
+    /* TrueColor RGB565, as the window */
+    c.pixel = (unsigned long)((c.red >> 11) << 11 | (c.green >> 10) << 5 | (c.blue >> 11));
+    if (screen) *screen = c;
+    if (exact) *exact = c;
+    return 1;
+}
 
 /* everything else that only talks to the server: succeeds, has no effect */
 #define NOP(name) int name() { return 1; }
