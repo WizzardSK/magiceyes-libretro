@@ -33,4 +33,8 @@ int fw_stage_pandora(const char *file, const char *destdir);
 /* Dingux: the setup-pack zip (or a bare romfs) -> its whole root filesystem in destdir */
 int fw_is_dingux(const char *file);
 int fw_stage_dingux(const char *file, const char *destdir);
+
+/* GCW Zero: the OpenDingux rescue CD image -> the console's library dirs (+ ALSA config) in destdir */
+int fw_is_gcw0(const char *file);
+int fw_stage_gcw0(const char *file, const char *destdir);
 #endif

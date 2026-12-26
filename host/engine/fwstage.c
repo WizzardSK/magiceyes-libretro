@@ -11,6 +11,7 @@
 #include "extract/squashfs.h"
 #include "extract/romfs.h"
 #include "extract/iso9660.h"
+#include "extract/xz.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -416,5 +417,191 @@ int fw_stage_dingux(const char *file, const char *destdir) {
         rc = stage_collect(&c, destdir, NULL, NULL);
     collect_free(&c);
     mz_free(buf);
+    return rc;
+}
+
+
+/* ---- GCW Zero (OpenDingux) ----
+   The firmware is the OpenDingux rescue CD (opendingux-rescue-cd-v0.3.iso, May 2014): its
+   ROOTFS.XZ is an xz-compressed cpio (the PC rescue system), which carries the image it flashes,
+   usr/share/od-rescue-cd/images/system.bin: a FAT32 partition holding rootfs.squashfs, the
+   console's own root filesystem (uClibc 0.9.33 with NPTL, SDL 1.2 on fbcon, ALSA). Its library
+   dirs and the ALSA configuration are staged; the rest of the system is never used. */
+static int ci_eq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
+struct find_one { const char *name; const unsigned char *data; size_t size; };
+static int find_one_cb(void *ud, const char *path, int type, const char *link,
+                       const unsigned char *data, size_t size, unsigned mode) {
+    (void)link; (void)mode;
+    struct find_one *f = ud;
+    const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+    if (type == TAR_FILE && ci_eq(b, f->name)) { f->data = data; f->size = size; return 1; }
+    return 0;
+}
+
+int fw_is_gcw0(const char *file) {
+    unsigned char h[2048];
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    int yes = fseek(f, 16 * 2048, SEEK_SET) == 0 && fread(h, 1, sizeof h, f) == sizeof h &&
+              h[0] == 1 && !memcmp(h + 1, "CD001", 5) && !memcmp(h + 40, "OD_RESCUE_CD", 12);
+    fclose(f);
+    return yes;
+}
+
+/* the uncompressed size of a single-stream .xz, from its index; 0 if it cannot be read */
+static int xz_vli(const unsigned char *p, size_t n, size_t *i, uint64_t *v) {
+    *v = 0;
+    for (int s = 0; s < 63 && *i < n; s += 7) {
+        unsigned char b = p[(*i)++];
+        *v |= (uint64_t)(b & 0x7f) << s;
+        if (!(b & 0x80)) return 0;
+    }
+    return -1;
+}
+static uint64_t xz_uncompressed_size(const unsigned char *x, size_t n) {
+    if (n < 24 || memcmp(x + n - 2, "YZ", 2)) return 0;
+    size_t isz = ((size_t)(x[n - 8] | x[n - 7] << 8 | x[n - 6] << 16 | (uint32_t)x[n - 5] << 24) + 1) * 4;
+    if (isz + 12 > n) return 0;
+    const unsigned char *ix = x + n - 12 - isz;
+    size_t i = 1; uint64_t recs, unp, total = 0;
+    if (ix[0] != 0 || xz_vli(ix, isz, &i, &recs)) return 0;
+    for (uint64_t r = 0; r < recs; r++) {
+        if (xz_vli(ix, isz, &i, &unp) || xz_vli(ix, isz, &i, &unp)) return 0;
+        total += unp;
+    }
+    return total;
+}
+static unsigned char *xz_decode_all(const unsigned char *in, size_t n, size_t *outlen) {
+    uint64_t want = xz_uncompressed_size(in, n);
+    if (!want || want > (uint64_t)1 << 30) return NULL;
+    unsigned char *out = malloc((size_t)want);
+    if (!out) return NULL;
+    xz_crc32_init();
+    struct xz_dec *d = xz_dec_init(XZ_SINGLE, 0);
+    if (!d) { free(out); return NULL; }
+    struct xz_buf b = { in, 0, n, out, 0, (size_t)want };
+    enum xz_ret r = xz_dec_run(d, &b);
+    xz_dec_end(d);
+    if (r != XZ_STREAM_END) { free(out); return NULL; }
+    *outlen = b.out_pos;
+    return out;
+}
+
+/* a file in a cpio "newc" archive; points into the archive */
+static unsigned hex8(const unsigned char *p) {
+    unsigned v = 0;
+    for (int i = 0; i < 8; i++) {
+        char c = (char)p[i];
+        v = v << 4 | (unsigned)(c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+                                c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0);
+    }
+    return v;
+}
+static const unsigned char *cpio_find(const unsigned char *a, size_t n, const char *want, size_t *size) {
+    size_t o = 0;
+    while (o + 110 <= n && !memcmp(a + o, "07070", 5)) {
+        unsigned fsz = hex8(a + o + 54), nsz = hex8(a + o + 94);
+        size_t name = o + 110, data = (name + nsz + 3) & ~(size_t)3;
+        if (data > n || fsz > n - data) return NULL;
+        const char *nm = (const char *)a + name;
+        if (nsz >= 11 && !memcmp(nm, "TRAILER!!!", 10)) return NULL;
+        if (nsz > 0 && strlen(want) == nsz - 1 && !memcmp(nm, want, nsz - 1)) { *size = fsz; return a + data; }
+        o = (data + fsz + 3) & ~(size_t)3;
+    }
+    return NULL;
+}
+
+/* a file in the root directory of a FAT32 image (long or short name) -> malloc'd copy */
+static unsigned char *fat32_root_file(const unsigned char *img, size_t n, const char *want, size_t *size) {
+    if (n < 512 || img[510] != 0x55 || img[511] != 0xaa) return NULL;
+    uint32_t bps = img[11] | img[12] << 8, spc = img[13], rsv = img[14] | img[15] << 8, nfat = img[16];
+    uint32_t spf = img[36] | img[37] << 8 | img[38] << 16 | (uint32_t)img[39] << 24;
+    uint32_t root = img[44] | img[45] << 8 | img[46] << 16 | (uint32_t)img[47] << 24;
+    if (!bps || !spc || !spf) return NULL;
+    size_t csz = (size_t)bps * spc, fat = (size_t)rsv * bps, data = fat + (size_t)nfat * spf * bps;
+    #define FAT_NEXT(c) ((fat + (size_t)(c) * 4 + 4 <= n) ? \
+        ((uint32_t)(img[fat + (c) * 4] | img[fat + (c) * 4 + 1] << 8 | img[fat + (c) * 4 + 2] << 16 | \
+        (uint32_t)img[fat + (c) * 4 + 3] << 24) & 0x0fffffff) : 0x0fffffff)
+    #define CLUS(c) (data + ((size_t)(c) - 2) * csz)
+    char lfn[260] = "";
+    uint32_t first = 0, fsize = 0;
+    for (uint32_t c = root, guard = 0; c >= 2 && c < 0x0ffffff8 && guard < 65536 && !first; c = FAT_NEXT(c), guard++) {
+        if (CLUS(c) + csz > n) return NULL;
+        for (size_t e = 0; e < csz && !first; e += 32) {
+            const unsigned char *d = img + CLUS(c) + e;
+            if (d[0] == 0) break;
+            if (d[0] == 0xe5) { lfn[0] = 0; continue; }
+            if (d[11] == 0x0f) {   /* long name part: 13 UCS-2 chars, sequence number in d[0] */
+                int seq = (d[0] & 0x1f) - 1;
+                static const int at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+                if (d[0] & 0x40) memset(lfn, 0, sizeof lfn);
+                for (int k = 0; k < 13 && seq >= 0 && seq * 13 + k < 259; k++) {
+                    unsigned ch = d[at[k]] | d[at[k] + 1] << 8;
+                    if (ch == 0 || ch == 0xffff) break;
+                    lfn[seq * 13 + k] = ch < 128 ? (char)ch : '_';
+                }
+                continue;
+            }
+            char sn[13]; int l = 0;
+            for (int k = 0; k < 8 && d[k] != ' '; k++) sn[l++] = (char)d[k];
+            if (d[8] != ' ') { sn[l++] = '.'; for (int k = 8; k < 11 && d[k] != ' '; k++) sn[l++] = (char)d[k]; }
+            sn[l] = 0;
+            if (!(d[11] & 0x18) && (ci_eq(lfn, want) || ci_eq(sn, want))) {
+                first = (uint32_t)(d[26] | d[27] << 8) | (uint32_t)(d[20] | d[21] << 8) << 16;
+                fsize = d[28] | d[29] << 8 | d[30] << 16 | (uint32_t)d[31] << 24;
+            }
+            lfn[0] = 0;
+        }
+    }
+    if (!first) return NULL;
+    unsigned char *out = malloc(fsize ? fsize : 1);
+    if (!out) return NULL;
+    size_t got = 0;
+    for (uint32_t c = first; got < fsize && c >= 2 && c < 0x0ffffff8; c = FAT_NEXT(c)) {
+        size_t k = fsize - got < csz ? fsize - got : csz;
+        if (CLUS(c) + k > n) break;
+        memcpy(out + got, img + CLUS(c), k);
+        got += k;
+    }
+    #undef FAT_NEXT
+    #undef CLUS
+    if (got != fsize) { free(out); return NULL; }
+    *size = fsize;
+    return out;
+}
+
+int fw_stage_gcw0(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
+    size_t n = 0, xn = 0, sysn = 0, sqn = 0;
+    unsigned char *iso = slurp(file, &n), *cpio = NULL, *sq = NULL;
+    if (!iso) return -1;
+    struct find_one fx = { "ROOTFS.XZ", NULL, 0 };
+    if (iso9660_detect(iso, n)) iso9660_mem(iso, n, find_one_cb, &fx);
+    if (fx.data) cpio = xz_decode_all(fx.data, fx.size, &xn);
+    free(iso);
+    if (!cpio) return -1;
+    const unsigned char *sys = cpio_find(cpio, xn, "usr/share/od-rescue-cd/images/system.bin", &sysn);
+    if (sys) sq = fat32_root_file(sys, sysn, "rootfs.squashfs", &sqn);
+    free(cpio);
+    if (!sq) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    c.symlinks = 1;
+    int rc = -1;
+    if (squashfs_detect(sq, sqn)) {
+        mkdirs(destdir);
+        if (squashfs_mem(sq, sqn, collect_cb, &c) == 0) rc = stage_collect(&c, destdir, NULL, NULL);
+    }
+    collect_free(&c);
+    free(sq);
     return rc;
 }

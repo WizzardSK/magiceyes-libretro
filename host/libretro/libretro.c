@@ -275,7 +275,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "magiceyes";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd";
+    info->valid_extensions = "gpe|zip|pnd|opk";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -355,6 +355,15 @@ static void stage_device_firmware(const char *sysroot) {
             snprintf(dest, sizeof dest, "%s/fw/dingux", fwdir);
             core_log(RETRO_LOG_INFO, "magiceyes: installing the Dingux root filesystem from %s\n", f);
             if (fw_stage_dingux(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: dingux rootfs ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            continue;
+        }
+        if (fw_is_gcw0(f)) {                             /* GCW Zero: the OpenDingux rescue CD */
+            snprintf(dest, sizeof dest, "%s/fw/gcw0/lib/ld-uClibc.so.0", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/gcw0", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the GCW Zero libraries from %s\n", f);
+            if (fw_stage_gcw0(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: gcw0 firmware ready\n");
             else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
             continue;
         }
@@ -500,6 +509,70 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     return 1;
 }
 
+/* ---- GCW Zero .opk ----
+   An .opk is a squashfs image with the program, its data and a default.<platform>.desktop file
+   whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>. */
+static int opk_desktop_exec(const char *dir, char *cmd, size_t cap) {
+    static const char *const names[] = { "default.gcw0.desktop", "default.rg350.desktop",
+                                         "default.rs90.desktop", "default.retrofw.desktop", NULL };
+    char p[PATH_MAX], line[1024];
+    cmd[0] = 0;
+    for (int i = 0; names[i] && !cmd[0]; i++) {
+        snprintf(p, sizeof p, "%s/%s", dir, names[i]);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        while (fgets(line, sizeof line, f)) {
+            if (strncmp(line, "Exec=", 5)) continue;
+            char *v = line + 5, *o = cmd, *end = cmd + cap - 1;
+            /* drop the field codes (%f, %F, %u...) a launcher fills in with a picked file */
+            for (; *v && *v != '\n' && *v != '\r' && o < end; v++) {
+                if (v[0] == '%' && v[1] && v[1] != '%') { v++; continue; }
+                *o++ = *v;
+            }
+            while (o > cmd && o[-1] == ' ') o--;
+            *o = 0;
+            break;
+        }
+        fclose(f);
+    }
+    return cmd[0] != 0;
+}
+static int opk_prepare(const char *opk, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(opk, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(opk, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : opk;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "", cmd[512];
+    snprintf(dir, sizeof dir, "%s/opk/%s", cache_root, name);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-opk", dir);
+    struct stat st;
+    if (stat(opk, &st) != 0) return 0;
+    snprintf(want, sizeof want, "%lld %lld", (long long)st.st_size, (long long)st.st_mtime);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", opk);
+        me_mkdirs(dir);
+        if (fw_stage_pnd(opk, dir) != 0) {   /* the same squashfs unpacker */
+            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a squashfs .opk?)\n", opk);
+            return 0;
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    if (!opk_desktop_exec(dir, cmd, sizeof cmd)) {
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop with an Exec= line\n", opk);
+        return 0;
+    }
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fprintf(f, "#!/bin/sh\n%s%s\n", cmd[0] == '/' ? "" : "./", cmd);
+    fclose(f);
+    return 1;
+}
+
 static int has_ext(const char *p, const char *ext);
 /* A zip holding a .pnd (how TOSEC ships every OpenPandora package): the .pnd is taken out into
    cache/pnd once (again when the zip changes) and loaded like a bare one. out = its path. */
@@ -592,6 +665,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         if (!pnd_prepare(pnd_in_zip[0] ? pnd_in_zip : game->path, cache, content_path, sizeof content_path))
             return false;
         me_setenv("MAGICEYES_DEVICE", "pandora");
+        pnd_device_set = 1;
+    }
+    if (has_ext(game->path, "opk")) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!opk_prepare(game->path, cache, content_path, sizeof content_path)) return false;
+        me_setenv("MAGICEYES_DEVICE", "gcw0");
         pnd_device_set = 1;
     }
 
