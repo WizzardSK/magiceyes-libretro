@@ -384,6 +384,15 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "magiceyes: %s is not an RS-90 update, or installing it failed\n", f);
             continue;
         }
+        if (fw_is_odbeta(f)) {                           /* GCW Zero: OpenDingux beta 2020 */
+            snprintf(dest, sizeof dest, "%s/fw/gcw0/.magiceyes-odbeta", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/gcw0", fwdir);
+            core_log(RETRO_LOG_INFO, "magiceyes: installing the OpenDingux beta libraries from %s\n", f);
+            if (fw_stage_odbeta(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: gcw0 firmware (OpenDingux beta) ready\n");
+            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not an OpenDingux beta update, or installing it failed\n", f);
+            continue;
+        }
         if (fw_is_retrofw(f)) {                          /* RetroFW: its rootfs.squashfs */
             snprintf(dest, sizeof dest, "%s/fw/retrofw/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;

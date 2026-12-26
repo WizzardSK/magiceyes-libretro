@@ -883,3 +883,39 @@ int fw_stage_rs90(const char *file, const char *destdir) {
     return put_text(destdir, "run/udev/data/c13:64",
                     "E:ID_INPUT=1\nE:ID_INPUT_KEY=1\nE:ID_INPUT_KEYBOARD=1\nG:seat\n");
 }
+
+/* GCW Zero / RG350, OpenDingux beta 2020 (rg350-update-2020-05-04.opk, e.g. from the RG350 HDMI
+   beta image): an update OPK whose rootfs.squashfs is still uClibc with SDL 1.2 on fbdev, like
+   the 2014 rescue CD, but with the libraries the RG350-era OPKs link (SDL2, SDL2_mixer, Allegro,
+   a newer libstdc++). Staged over fw/gcw0, so it wins over the rescue CD's. The 2022 update
+   (musl, zstd squashfs) is not this. */
+int fw_is_odbeta(const char *file) {
+    const char *b = file, *q;
+    for (q = file; *q; q++) if (*q == '/' || *q == '\\') b = q + 1;
+    char low[256]; size_t i;
+    for (i = 0; b[i] && i < sizeof low - 1; i++) low[i] = (char)tolower((unsigned char)b[i]);
+    low[i] = 0;
+    return (strstr(low, "rg350-update-") || strstr(low, "gcw0-update-")) && fw_is_retrofw(file);
+}
+int fw_stage_odbeta(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
+                                        "usr/share/alsa/pcm", NULL };
+    size_t n = 0;
+    unsigned char *opk = slurp(file, &n);
+    if (!opk) return -1;
+    struct grab g = { "rootfs.squashfs", NULL, 0 };
+    if (squashfs_detect(opk, n)) squashfs_mem(opk, n, grab_cb, &g);
+    free(opk);
+    if (!g.data || !squashfs_detect(g.data, g.size)) { free(g.data); return -1; }   /* zstd: 2022 */
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep;
+    c.symlinks = 1;
+    mkdirs(destdir);
+    int rc = -1;
+    if (squashfs_mem(g.data, g.size, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-uClibc.so.0") >= 0)
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    collect_free(&c);
+    free(g.data);
+    if (rc == 0) rc = put_text(destdir, ".magiceyes-odbeta", "OpenDingux beta 2020\n");
+    return rc;
+}

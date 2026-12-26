@@ -45,6 +45,9 @@ int fw_stage_retrofw(const char *file, const char *destdir);
 /* RS-90 (OpenDingux 2022): rs90-update-<date>.opk, a squashfs with rs90/rootfs.squashfs. */
 int fw_is_rs90(const char *file);
 int fw_stage_rs90(const char *file, const char *destdir);
+/* GCW Zero / RG350, OpenDingux beta 2020: rg350-update-<date>.opk (uClibc), staged over fw/gcw0. */
+int fw_is_odbeta(const char *file);
+int fw_stage_odbeta(const char *file, const char *destdir);
 
 /* Miyoo: MiyooCFW's rootfs.tar.xz -> the console's library dirs in destdir.
    fw_is_miyoo is the xz magic only; staging fails unless lib/ld-uClibc.so.0 is an ARM ELF. */
