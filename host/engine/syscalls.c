@@ -277,6 +277,31 @@ static int shared_asset_overlay(const char *guest, char *out, size_t cap) {
         }
     return 0;
 }
+/* OpenPandora: neither rootfs-eabi nor the staged firmware has an /etc/fonts, so fontconfig
+   (Battle for Wesnoth) read the host's, whose newer syntax its 2.8 rejects ("non-double matrix
+   element") and gave up. /etc/fonts is a folder of the core's own instead, holding a fonts.conf
+   that lists the firmware's font dirs; anything else under it (conf.d) does not exist. */
+static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
+    if (strncmp(guest, "/etc/fonts", 10) || (guest[10] && guest[10] != '/')) return 0;
+    char wr[PATH_MAX], dir[PATH_MAX];
+    if (!me_writable_root(wr, sizeof wr)) return 0;
+    snprintf(dir, sizeof dir, "%s/fw/pandora-fonts", wr);
+    char conf[PATH_MAX]; snprintf(conf, sizeof conf, "%s/fonts.conf", dir);
+    struct stat st;
+    if (stat(conf, &st) != 0) {
+        ME_MKDIR(dir);
+        FILE *f = fopen(conf, "w");
+        if (f) {
+            fputs("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
+                  "  <dir>/usr/share/fonts</dir>\n  <dir>/usr/local/share/fonts</dir>\n"
+                  "  <cachedir>/tmp/fontconfig</cachedir>\n</fontconfig>\n", f);
+            fclose(f);
+        }
+    }
+    snprintf(out, cap, "%s%s", dir, guest + 10);
+    return 1;
+}
+
 int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     me_rootfs_init();
     if (g_rootfs_ok != 1 || !guest || guest[0] != '/') return 0;
@@ -288,6 +313,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
+    if (g_device == 3 && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* OpenPandora: our libraries in rootfs-eabi/pandora (from the core's release) win over
            the Wiz/Caanoo shim and the firmware's own: the SDL shim built against stock SDL 1.2
