@@ -595,6 +595,8 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
+/* X resources: none set (Tubularix) */
+char *XGetDefault(Display *d, const char *prog, const char *opt) { (void)d; (void)prog; (void)opt; return NULL; }
 /* XSync extension (libXext): not there (Tubularix) */
 Bool XSyncQueryExtension(Display *d, int *ev, int *er) { (void)d; if (ev) *ev = 0; if (er) *er = 0; return False; }
 Status XSyncInitialize(Display *d, int *ma, int *mi) { (void)d; if (ma) *ma = 0; if (mi) *mi = 0; return 0; }
