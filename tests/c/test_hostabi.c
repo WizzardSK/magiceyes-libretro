@@ -88,7 +88,17 @@ static void test_open_flags_do_not_invent_creation(void **st) {
     assert_false(hf & O_APPEND);
 }
 #else
-/* On Linux the guest IS the host, so translating at all would be the bug. */
+#if defined(__x86_64__) || defined(__i386__)
+/* ARM's O_LARGEFILE (0400000) is x86's O_NOFOLLOW: passed on, every open through a symlink
+   failed with ELOOP (musl adds O_LARGEFILE to every open). */
+static void test_open_flags_arm_largefile_is_not_nofollow(void **st) {
+    (void)st;
+    assert_false(host_open_flags(0400000) & O_NOFOLLOW);
+    assert_true(host_open_flags(0100000) & O_NOFOLLOW);
+    assert_true(host_open_flags(040000) & O_DIRECTORY);
+}
+#endif
+/* On Linux the guest's basic flags are the host's. */
 static void test_open_flags_are_identity_on_linux(void **st) {
     (void)st;
     const int guest_flags[] = {0, 1, 2, O_CREAT, O_TRUNC, O_APPEND, O_CREAT | O_WRONLY | O_TRUNC};
@@ -370,6 +380,9 @@ int main(void) {
         cmocka_unit_test(test_open_flags_do_not_invent_creation),
 #else
         cmocka_unit_test(test_open_flags_are_identity_on_linux),
+#if defined(__x86_64__) || defined(__i386__)
+        cmocka_unit_test(test_open_flags_arm_largefile_is_not_nofollow),
+#endif
 #endif
         cmocka_unit_test(test_common_errnos_pass_through),
         cmocka_unit_test(test_high_errnos_are_the_linux_numbers),

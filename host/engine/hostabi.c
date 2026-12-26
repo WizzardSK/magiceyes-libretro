@@ -21,6 +21,18 @@ int host_open_flags(int gf) {
     if (gf & LO_TRUNC)  hf |= O_TRUNC;
     if (gf & LO_APPEND) hf |= O_APPEND;
     return hf | O_BINARY;                   /* GP2X files are all binary */
+#elif defined(__x86_64__) || defined(__i386__)
+    /* ARM's (and aarch64's) O_DIRECTORY, O_NOFOLLOW, O_DIRECT and O_LARGEFILE are other bits
+       than x86's: ARM O_LARGEFILE (0400000) is x86 O_NOFOLLOW. musl passes O_LARGEFILE on every
+       open, so its loader got ELOOP for every library reached through a symlink (FunKey S). */
+    enum { LO_DIRECTORY = 040000, LO_NOFOLLOW = 0100000, LO_DIRECT = 0200000, LO_LARGEFILE = 0400000 };
+    int hf = gf & ~(LO_DIRECTORY | LO_NOFOLLOW | LO_DIRECT | LO_LARGEFILE);
+    if (gf & LO_DIRECTORY) hf |= O_DIRECTORY;
+    if (gf & LO_NOFOLLOW)  hf |= O_NOFOLLOW;
+#ifdef O_LARGEFILE
+    if (gf & LO_LARGEFILE) hf |= O_LARGEFILE;
+#endif
+    return hf;                              /* O_DIRECT dropped: page cache is fine here */
 #else
     return gf;
 #endif
