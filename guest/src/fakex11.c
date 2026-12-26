@@ -686,6 +686,110 @@ Status XGetWMNormalHints(Display *d, Window w, void *h, long *s) { (void)d; (voi
 void *XAllocSizeHints(void) { return calloc(1, 128); }
 void *XAllocWMHints(void) { return calloc(1, 64); }
 void *XGetWMHints(Display *d, Window w) { (void)d; (void)w; return calloc(1, 64); }   /* Qt 4 */
+/* ---- what the firmware's extension libraries (libXfixes, libXrender, libXdamage...) need when
+   the extension is absent: XInitExtension gives NULL, and they hang their cleanup on a private
+   extension from XAddExtension (Golly's libXfixes). Nothing goes over a wire here, so the
+   protocol helpers do nothing and every reply fails ---- */
+typedef struct { int extension, major_opcode, first_event, first_error; } FakeXExtCodesA;
+FakeXExtCodesA *XAddExtension(Display *d) {
+    (void)d; static int next = 128;
+    FakeXExtCodesA *c = calloc(1, sizeof *c);
+    if (c) c->extension = next++;
+    return c;
+}
+void *XESetCloseDisplay(Display *d, int ext, void *f) { (void)d; (void)ext; (void)f; return NULL; }
+void *XESetWireToEvent(Display *d, int ev, void *f) { (void)d; (void)ev; (void)f; return NULL; }
+void *XESetEventToWire(Display *d, int ev, void *f) { (void)d; (void)ev; (void)f; return NULL; }
+void *XESetWireToEventCookie(Display *d, int ext, void *f) { (void)d; (void)ext; (void)f; return NULL; }
+void *XESetCopyEventCookie(Display *d, int ext, void *f) { (void)d; (void)ext; (void)f; return NULL; }
+void *XESetError(Display *d, int ext, void *f) { (void)d; (void)ext; (void)f; return NULL; }
+void *XESetErrorString(Display *d, int ext, void *f) { (void)d; (void)ext; (void)f; return NULL; }
+int _XReply(Display *d, void *rep, int extra, Bool discard) { (void)d; (void)rep; (void)extra; (void)discard; return 0; }
+void _XFlush(Display *d) { (void)d; }
+void _XEatData(Display *d, unsigned long n) { (void)d; (void)n; }
+int _XRead(Display *d, char *b, long n) { (void)d; if (b && n > 0) memset(b, 0, (size_t)n); return 0; }
+void _XReadPad(Display *d, char *b, long n) { (void)d; if (b && n > 0) memset(b, 0, (size_t)n); }
+void _XSend(Display *d, const char *b, long n) { (void)d; (void)b; (void)n; }
+unsigned long _XSetLastRequestRead(Display *d, void *rep) { (void)d; (void)rep; return g_serial; }
+void *_XGetAsyncReply(Display *d, char *repl, void *rep, char *buf, int len, int extra, Bool discard) {
+    (void)d; (void)rep; (void)buf; (void)len; (void)extra; (void)discard; return repl;
+}
+void _XDeqAsyncHandler(Display *d, void *h) { (void)d; (void)h; }
+char *_XAllocTemp(Display *d, unsigned long n) { (void)d; return calloc(1, n ? n : 1); }
+void _XFreeTemp(Display *d, char *b, unsigned long n) { (void)d; (void)n; free(b); }
+Visual *_XVIDtoVisual(Display *d, unsigned long id) { (void)id; return &d->visual; }
+Bool _XUnknownNativeEvent(Display *d, XEvent *e, void *w) { (void)d; (void)e; (void)w; return False; }
+
+/* ---- the rest of Xlib Qt 4 and Xt link (Tubularix): with the raster graphics system Qt draws
+   into an image and hands it to XPutImage, so X drawing, fonts and window-manager calls only
+   need to exist ---- */
+typedef struct { short x1, y1, x2, y2; } FakeBox;
+void *XCreateRegion(void) { return calloc(1, 64); }
+int XDestroyRegion(void *r) { free(r); return 1; }
+int XEmptyRegion(void *r) { (void)r; return 1; }
+int XClipBox(void *r, void *rect) { (void)r; if (rect) memset(rect, 0, 8); return 1; }
+void *XLoadQueryFont(Display *d, const char *n) { (void)d; (void)n; return NULL; }
+void *XQueryFont(Display *d, unsigned long f) { (void)d; (void)f; return NULL; }
+unsigned long XLoadFont(Display *d, const char *n) { (void)d; (void)n; return 0; }
+char **XListFonts(Display *d, const char *p, int max, int *n) { (void)d; (void)p; (void)max; if (n) *n = 0; return NULL; }
+char **XGetFontPath(Display *d, int *n) { (void)d; if (n) *n = 0; return NULL; }
+Bool XGetFontProperty(void *f, Atom a, unsigned long *v) { (void)f; (void)a; if (v) *v = 0; return False; }
+void *XCreateFontSet(Display *d, const char *b, char ***miss, int *nmiss, char **def) {
+    (void)d; (void)b; if (miss) *miss = NULL; if (nmiss) *nmiss = 0; if (def) *def = (char *)""; return NULL;
+}
+long XMaxRequestSize(Display *d) { (void)d; return 65535; }
+long XExtendedMaxRequestSize(Display *d) { (void)d; return 0; }
+void *XSynchronize(Display *d, Bool on) { (void)d; (void)on; return NULL; }
+void *XSetAfterFunction(Display *d, void *f) { (void)d; (void)f; return NULL; }
+int XParseGeometry(const char *g, int *x, int *y, unsigned *w, unsigned *h) { (void)g; (void)x; (void)y; (void)w; (void)h; return 0; }
+int XWMGeometry(Display *d, int s, const char *u, const char *def, unsigned bw, void *hints, int *x, int *y, int *w, int *h, int *grav) {
+    (void)d; (void)s; (void)u; (void)def; (void)bw; (void)hints; (void)x; (void)y; (void)w; (void)h; if (grav) *grav = 1; return 0;
+}
+void XConvertCase(KeySym k, KeySym *lo, KeySym *up) {
+    KeySym l = k, u = k;
+    if (k >= 'A' && k <= 'Z') l = k + 32; else if (k >= 'a' && k <= 'z') u = k - 32;
+    if (lo) *lo = l; if (up) *up = u;
+}
+char *XLocaleOfIM(void *im) { (void)im; return (char *)"C"; }
+void *XVaCreateNestedList(int dummy, ...) { (void)dummy; return NULL; }
+Bool XRegisterIMInstantiateCallback(Display *d, void *db, char *rn, char *rc, void *cb, void *cd) {
+    (void)d; (void)db; (void)rn; (void)rc; (void)cb; (void)cd; return False;
+}
+Bool XUnregisterIMInstantiateCallback(Display *d, void *db, char *rn, char *rc, void *cb, void *cd) {
+    (void)d; (void)db; (void)rn; (void)rc; (void)cb; (void)cd; return False;
+}
+int XmbLookupString(void *ic, void *ev, char *buf, int n, KeySym *ks, int *st) {
+    (void)ic; (void)ev; (void)buf; (void)n; if (ks) *ks = 0; if (st) *st = 1; /* XLookupNone */ return 0;
+}
+char *XmbResetIC(void *ic) { (void)ic; return NULL; }
+int XmbTextPropertyToTextList(Display *d, const void *tp, char ***list, int *n) {
+    (void)d; (void)tp; if (list) *list = NULL; if (n) *n = 0; return 0;
+}
+int XGetErrorDatabaseText(Display *d, const char *name, const char *msg, const char *def, char *buf, int n) {
+    (void)d; (void)name; (void)msg;
+    if (buf && n > 0) { snprintf(buf, (size_t)n, "%s", def ? def : ""); }
+    return 1;
+}
+Status XGetWMColormapWindows(Display *d, Window w, Window **ws, int *n) { (void)d; (void)w; if (ws) *ws = NULL; if (n) *n = 0; return 0; }
+int *XListDepths(Display *d, int s, int *n) { (void)d; (void)s; int *v = malloc(sizeof *v); if (v) *v = 16; if (n) *n = v ? 1 : 0; return v; }
+Display *XDisplayOfScreen(Screen *s) { (void)s; return g_dpy; }
+int XScreenNumberOfScreen(Screen *s) { (void)s; return 0; }
+char *XResourceManagerString(Display *d) { (void)d; return NULL; }
+char *XScreenResourceString(Screen *s) { (void)s; return NULL; }
+unsigned long XShmCreatePixmap(Display *d, Drawable w, char *data, void *s, unsigned wd, unsigned ht, unsigned depth) {
+    (void)d; (void)w; (void)data; (void)s; (void)wd; (void)ht; (void)depth; return 0;
+}
+#define NOP(name) int name() { return 1; }
+NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabKey) NOP(XAddToSaveSet)
+NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetClipRectangles) NOP(XSetDashes) NOP(XSetFillRule)
+NOP(XSetFillStyle) NOP(XSetFont) NOP(XSetStipple) NOP(XSetSubwindowMode) NOP(XSetTile) NOP(XSetTSOrigin)
+NOP(XSetWindowBackgroundPixmap) NOP(XShapeCombineMask) NOP(XShapeCombineRegion) NOP(XDrawArc) NOP(XDrawLines)
+NOP(XDrawPoints) NOP(XDrawRectangles) NOP(XDrawString16) NOP(XDrawString) NOP(XDrawSegments) NOP(XFillArc)
+NOP(XFillPolygon) NOP(XFillRectangles) NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
+NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont) NOP(XCopyGC)
+NOP(XIntersectRegion) NOP(XUnionRegion) NOP(XSetRegion) NOP(XOffsetRegion)
+#undef NOP
+
 /* XInitExtension: no extension here (libXfixes and the like ask for theirs; Golly) */
 void *XInitExtension(Display *d, const char *name) { (void)d; (void)name; return NULL; }
 /* the SYNC extension's value helpers (libXext): Qt 4 links them even with no SYNC server */
