@@ -248,6 +248,45 @@ void SDL_SetError(const char *fmt, ...) {
 void SDL_Error(SDL_errorcode code) { SDL_SetError("SDL error %d", (int)code); }
 
 /* ---------------------------------------------------------------- video */
+/* SDL_OPENGL and SDL_GL_*: on OpenPandora SDL 1.2 made the window's OpenGL ES context itself, so
+   games set SDL_OPENGL and swap with SDL_GL_SwapBuffers. Done here over EGL (weak: only Pandora,
+   guest/src/glpass.c, has it), with the ES version asked through SDL_GL_SetAttribute; a game that
+   made its own EGL context keeps it. */
+typedef void *me_egl_t;
+extern me_egl_t eglGetDisplay(void *) __attribute__((weak));
+extern unsigned eglInitialize(me_egl_t, int *, int *) __attribute__((weak));
+extern unsigned eglChooseConfig(me_egl_t, const int *, me_egl_t *, int, int *) __attribute__((weak));
+extern me_egl_t eglCreateWindowSurface(me_egl_t, me_egl_t, unsigned long, const int *) __attribute__((weak));
+extern me_egl_t eglCreateContext(me_egl_t, me_egl_t, me_egl_t, const int *) __attribute__((weak));
+extern unsigned eglMakeCurrent(me_egl_t, me_egl_t, me_egl_t, me_egl_t) __attribute__((weak));
+extern unsigned eglSwapBuffers(me_egl_t, me_egl_t) __attribute__((weak));
+extern me_egl_t eglGetCurrentContext(void) __attribute__((weak));
+extern me_egl_t eglGetCurrentDisplay(void) __attribute__((weak));
+extern me_egl_t eglGetCurrentSurface(int) __attribute__((weak));
+extern void *eglGetProcAddress(const char *) __attribute__((weak));
+static int g_gl_attr[32];
+static void sdl_gl_context(void) {
+    if (!eglGetDisplay || !eglCreateContext || (eglGetCurrentContext && eglGetCurrentContext())) return;
+    me_egl_t d = eglGetDisplay(NULL), cfg = NULL;
+    int n = 0, depth = g_gl_attr[6] > 16 ? 24 : 16;   /* SDL_GL_DEPTH_SIZE */
+    const int att[] = { 0x3025 /* EGL_DEPTH_SIZE */, depth, 0x3038 };
+    if (!eglInitialize(d, NULL, NULL) || !eglChooseConfig(d, att, &cfg, 1, &n) || !n) return;
+    me_egl_t sf = eglCreateWindowSurface(d, cfg, 0, NULL);
+    const int catt[] = { 0x3098 /* EGL_CONTEXT_CLIENT_VERSION */, g_gl_attr[17] >= 2 ? 2 : 1   /* past SDL 1.2's last attribute: ES 2 only if a game asks */, 0x3038 };
+    me_egl_t c = eglCreateContext(d, cfg, NULL, catt);
+    if (sf && c) eglMakeCurrent(d, sf, sf, c);
+}
+int SDL_GL_SetAttribute(SDL_GLattr attr, int value) { if ((int)attr >= 0 && (int)attr < 32) g_gl_attr[attr] = value; return 0; }
+int SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
+    if (value) *value = (int)attr >= 0 && (int)attr < 32 ? g_gl_attr[attr] : 0;
+    return 0;
+}
+void SDL_GL_SwapBuffers(void) {
+    if (eglSwapBuffers && eglGetCurrentDisplay)
+        eglSwapBuffers(eglGetCurrentDisplay(), eglGetCurrentSurface(0x3059 /* EGL_DRAW */));
+}
+void *SDL_GL_GetProcAddress(const char *name) { return eglGetProcAddress ? eglGetProcAddress(name) : NULL; }
+int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     if (!g_inited) SDL_Init(0);
     if (bpp <= 0) bpp = 16;
@@ -265,6 +304,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
     fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp\n", w, h, bpp);
+    if (flags & 0x00000002) sdl_gl_context();   /* SDL_OPENGL */
     return g_screen;
 }
 SDL_Surface *SDL_GetVideoSurface(void) { return g_screen; }

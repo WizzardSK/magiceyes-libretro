@@ -18,6 +18,7 @@
  * game reports it has no GL. */
 #include "engine.h"
 #include "glcmd.h"
+#include "es1emu.h"
 
 #include "glpass_gen.h"
 
@@ -106,9 +107,10 @@ static void *g_libgl[2];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define MAXOBJ 64
-static struct gctx { int used, ver; EGLContext h; } g_ctx[MAXOBJ];
+static struct gctx { int used, ver; EGLContext h; struct es1 *emu; } g_ctx[MAXOBJ];
 static struct gsurf { int used, w, h; EGLSurface hs; uint32_t *rb; } g_surf[MAXOBJ];
 static __thread int t_ctx, t_draw, t_read;           /* guest handles current on this thread */
+static __thread struct es1 *t_emu;                  /* its ES 1 emulation, when it has one */
 static __thread EGLint t_err = EGL_SUCCESS;
 
 static void *G(uint32_t a) { return a ? guest_to_host(a) : NULL; }
@@ -121,6 +123,12 @@ static void *resolve(int op) {
     if (glp_fp[op]) return glp_fp[op];
     void *p = E.GetProcAddress ? E.GetProcAddress(glp_fname[op]) : NULL;
     for (int i = 0; !p && i < 2; i++) if (g_libgl[i]) p = dlsym(g_libgl[i], glp_fname[op]);
+    size_t n = strlen(glp_fname[op]);
+    if (!p && n > 3 && !strcmp(glp_fname[op] + n - 3, "OES") && E.GetProcAddress) {
+        /* an ES 1 extension that is core in ES 2 (framebuffer objects, blend equations) */
+        char core[96]; snprintf(core, sizeof core, "%.*s", (int)(n - 3), glp_fname[op]);
+        p = E.GetProcAddress(core);
+    }
     if (!p && glp_log()) fprintf(stderr, "[glpass] no host %s\n", glp_fname[op]);
     return glp_fp[op] = p;
 }
@@ -372,7 +380,7 @@ static uint32_t egl_call(int op, const uint32_t *a) {
     }
     case EGLP_ReleaseThread:
         if (g_init > 0) E.MakeCurrent(g_hdpy, NULL, NULL, NULL);
-        t_ctx = t_draw = t_read = 0;
+        t_ctx = t_draw = t_read = 0; t_emu = NULL;
         return 1;
     case EGLP_CreateContext: {
         if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
@@ -384,26 +392,40 @@ static uint32_t egl_call(int op, const uint32_t *a) {
         }
         struct gctx *share = ctx(a[2]);
         EGLint catt[] = { EGL_CONTEXT_CLIENT_VERSION, ver >= 2 ? 2 : 1, EGL_NONE };
-        EGLContext h = E.CreateContext(g_hdpy, g_hcfg, share ? share->h : NULL, catt);
+        static int force_emu = -1;
+        if (force_emu < 0) force_emu = getenv("ME_GLPASS_ES1EMU") ? 1 : 0;
+        EGLContext h = ver < 2 && force_emu ? NULL : E.CreateContext(g_hdpy, g_hcfg, share ? share->h : NULL, catt);
+        struct es1 *emu = NULL;
+        if (!h && ver < 2) {   /* no ES 1 on the host: ES 2 with ES 1 emulated over it */
+            catt[1] = 2;
+            h = E.CreateContext(g_hdpy, g_hcfg, share ? share->h : NULL, catt);
+            if (h) {
+                emu = es1_new(fn);
+                static int said;
+                if (!said++) fprintf(stderr, "magiceyes: OpenGL ES 1 emulated over the host's ES 2\n");
+            }
+        }
         if (!h) { t_err = EGL_BAD_MATCH; fprintf(stderr, "magiceyes: the host has no OpenGL ES %d context\n", ver); return 0; }
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < MAXOBJ; i++)
             if (!g_ctx[i].used) {
-                g_ctx[i].used = 1; g_ctx[i].ver = ver >= 2 ? 2 : 1; g_ctx[i].h = h;
+                g_ctx[i].used = 1; g_ctx[i].ver = ver >= 2 ? 2 : 1; g_ctx[i].h = h; g_ctx[i].emu = emu;
                 pthread_mutex_unlock(&g_lock);
                 if (glp_log()) fprintf(stderr, "[glpass] context %d: OpenGL ES %d\n", i + 1, g_ctx[i].ver);
                 return (uint32_t)(i + 1);
             }
         pthread_mutex_unlock(&g_lock);
         E.DestroyContext(g_hdpy, h);
+        es1_free(emu);
         t_err = EGL_BAD_ALLOC;
         return 0;
     }
     case EGLP_DestroyContext: {
         struct gctx *c = ctx(a[1]);
         if (!c) { t_err = EGL_BAD_CONTEXT; return 0; }
-        if ((int)a[1] == t_ctx) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_ctx = t_draw = t_read = 0; }
+        if ((int)a[1] == t_ctx) { E.MakeCurrent(g_hdpy, NULL, NULL, NULL); t_ctx = t_draw = t_read = 0; t_emu = NULL; }
         E.DestroyContext(g_hdpy, c->h);
+        es1_free(c->emu);
         memset(c, 0, sizeof *c);
         return 1;
     }
@@ -418,7 +440,7 @@ static uint32_t egl_call(int op, const uint32_t *a) {
             t_err = E.GetError ? E.GetError() : EGL_BAD_MATCH;
             return 0;
         }
-        t_ctx = (int)a[3]; t_draw = (int)a[1]; t_read = (int)a[2];
+        t_ctx = (int)a[3]; t_draw = (int)a[1]; t_read = (int)a[2]; t_emu = c ? c->emu : NULL;
         return 1;
     }
     case EGLP_GetCurrent: return a[0] == 0 ? (uint32_t)t_ctx : a[0] == 1 ? (uint32_t)t_draw : (g_init > 0 ? 1u : 0u);
@@ -446,7 +468,8 @@ static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
     int bound = 0;
     switch (op) {
     case GLP_glGetString: {
-        const char *s = ((const char *(*)(unsigned))fp)(a[0]);
+        const char *s = t_emu ? es1_string(t_emu, a[0]) : NULL;
+        if (!s && fp) s = ((const char *(*)(unsigned))fp)(a[0]);
         if (!s || !a[2]) return 0;
         size_t n = strlen(s) + 1; if (n > a[2]) n = a[2];
         uc_mem_write(g_uc, a[1], s, n);
@@ -454,6 +477,7 @@ static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
         return 1;
     }
     case GLP_glShaderSource: {
+        if (!fp) return 0;
         int count = (int)a[1];
         if (count < 0 || count > 4096) return 0;
         const char **src = calloc((size_t)count + 1, sizeof *src);
@@ -466,20 +490,36 @@ static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
     case GLP_glVertexPointer: case GLP_glColorPointer: case GLP_glTexCoordPointer:
     case GLP_glMatrixIndexPointerOES: case GLP_glWeightPointerOES:
         if (GetIntegerv) GetIntegerv(0x8894, &bound);   /* GL_ARRAY_BUFFER_BINDING: a buffer offset */
+        if (t_emu) {
+            if (op == GLP_glMatrixIndexPointerOES || op == GLP_glWeightPointerOES) return 0;
+            es1_pointer(t_emu, op == GLP_glVertexPointer ? 0 : op == GLP_glColorPointer ? 1 : 3, (int)a[0], a[1],
+                        (int)a[2], bound ? (const void *)(uintptr_t)a[3] : G(a[3]), (unsigned)bound);
+            return 0;
+        }
+        if (!fp) return 0;
         ((void (*)(int, unsigned, int, const void *))fp)((int)a[0], a[1], (int)a[2],
             bound ? (const void *)(uintptr_t)a[3] : G(a[3]));
         return 0;
     case GLP_glNormalPointer: case GLP_glPointSizePointerOES:
         if (GetIntegerv) GetIntegerv(0x8894, &bound);
+        if (t_emu) {
+            if (op == GLP_glNormalPointer)
+                es1_pointer(t_emu, 2, 3, a[0], (int)a[1], bound ? (const void *)(uintptr_t)a[2] : G(a[2]), (unsigned)bound);
+            return 0;
+        }
+        if (!fp) return 0;
         ((void (*)(unsigned, int, const void *))fp)(a[0], (int)a[1], bound ? (const void *)(uintptr_t)a[2] : G(a[2]));
         return 0;
     case GLP_glVertexAttribPointer:
+        if (!fp) return 0;
         if (GetIntegerv) GetIntegerv(0x8894, &bound);
         ((void (*)(unsigned, int, unsigned, unsigned char, int, const void *))fp)(a[0], (int)a[1], a[2],
             (unsigned char)a[3], (int)a[4], bound ? (const void *)(uintptr_t)a[5] : G(a[5]));
         return 0;
     case GLP_glDrawElements:
         if (GetIntegerv) GetIntegerv(0x8895, &bound);   /* GL_ELEMENT_ARRAY_BUFFER_BINDING */
+        if (t_emu) { es1_draw_elements(t_emu, a[0], (int)a[1], a[2], bound ? (const void *)(uintptr_t)a[3] : G(a[3])); return 0; }
+        if (!fp) return 0;
         ((void (*)(unsigned, int, unsigned, const void *))fp)(a[0], (int)a[1], a[2],
             bound ? (const void *)(uintptr_t)a[3] : G(a[3]));
         return 0;
@@ -498,8 +538,10 @@ long glp_syscall(uint32_t op, uint32_t argp) {
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
     else {
         void *fp = g_init > 0 ? resolve((int)op) : NULL;
-        if (!fp) r = 0;
+        if (g_init <= 0) r = 0;
+        else if (t_emu && !glp_special[op] && es1_call(t_emu, (int)op, a, &r)) { /* ES 1 state, kept here */ }
         else if (glp_special[op]) r = gl_special((int)op, fp, a);
+        else if (!fp) r = 0;
         else r = glp_dispatch((int)op, fp, a);
     }
     BIGLOCK_LOCK();
