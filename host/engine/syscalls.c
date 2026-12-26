@@ -2029,8 +2029,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return 0;
     }
     case 162: { /* nanosleep(req, rem): a real sleep, releasing the engine lock */
-        if (a1) { uint32_t z[2] = {0, 0}; uc_mem_write(g_uc, a1, z, 8); }
+        /* read req before zeroing rem: SDL 1.2's SDL_Delay passes the same timespec for both
+           (nanosleep(&tv, &tv)), and zeroing first made every sleep 0 (the RS-90's Snake spun) */
         uint32_t ts[2] = {0, 0}; if (a0) uc_mem_read(g_uc, a0, ts, 8);
+        if (a1) { uint32_t z[2] = {0, 0}; uc_mem_write(g_uc, a1, z, 8); }
         double dur = (double)ts[0] + (double)ts[1] * 1e-9;
         if (dur > 0.1) dur = 0.1;
         if (dur > 0) { BIGLOCK_UNLOCK();
