@@ -1645,3 +1645,45 @@ XImage *XGetImage(Display *d, Drawable w, int x, int y, unsigned wd, unsigned h,
     }
     return im;
 }
+
+/* GTK 2 (Maemo's libgdk-x11) links these from libX11 and the extension libraries (Xcomposite,
+   Xdamage, Xfixes, Xcursor, XInput, Xrender, Xrandr, XKB). Extensions answer "not there", the
+   rest does nothing or reports nothing, so gdk takes its plain-X paths. */
+typedef struct { int depth, bits_per_pixel, scanline_pad; } FakePixmapFormat;
+void *XListPixmapFormats(Display *d, int *n) {
+    (void)d; FakePixmapFormat *f = calloc(2, sizeof *f);
+    if (!f) { if (n) *n = 0; return NULL; }
+    f[0].depth = 1; f[0].bits_per_pixel = 1; f[0].scanline_pad = 32;
+    f[1].depth = 16; f[1].bits_per_pixel = 16; f[1].scanline_pad = 32;
+    if (n) *n = 2; return f;
+}
+void *XListInputDevices(Display *d, int *n) { (void)d; if (n) *n = 0; return NULL; }
+void *XGetMotionEvents(Display *d, Window w, unsigned long a, unsigned long b, int *n) { (void)d; (void)w; (void)a; (void)b; if (n) *n = 0; return NULL; }
+void *XGetDeviceMotionEvents(Display *d, void *dev, unsigned long a, unsigned long b, int *n, int *m, int *e) {
+    (void)d; (void)dev; (void)a; (void)b; if (n) *n = 0; if (m) *m = 0; if (e) *e = 0; return NULL; }
+Status XQueryBestCursor(Display *d, Drawable w, unsigned wd, unsigned ht, unsigned *rw, unsigned *rh) {
+    (void)d; (void)w; if (rw) *rw = wd; if (rh) *rh = ht; return 1; }
+Bool XkbLibraryVersion(int *maj, int *min) { (void)maj; (void)min; return False; }
+Bool XkbQueryExtension(Display *d, int *op, int *ev, int *err, int *maj, int *min) {
+    (void)d; (void)op; (void)ev; (void)err; (void)maj; (void)min; return False; }
+#define ZERO(name) long name() { return 0; }
+ZERO(XCompositeQueryExtension) ZERO(XCompositeQueryVersion) ZERO(XCompositeRedirectWindow) ZERO(XCompositeUnredirectWindow)
+ZERO(XDamageQueryExtension) ZERO(XDamageCreate) ZERO(XDamageDestroy) ZERO(XDamageSubtract)
+ZERO(XFixesQueryExtension) ZERO(XFixesCreateRegion) ZERO(XFixesDestroyRegion) ZERO(XFixesChangeCursor)
+ZERO(XFixesSelectSelectionInput)
+ZERO(XcursorImagesDestroy) ZERO(XcursorLibraryLoadImages) ZERO(XcursorSetDefaultSize) ZERO(XcursorShapeLoadCursor)
+ZERO(XcursorShapeLoadImages)
+ZERO(XRenderQueryExtension) ZERO(XRenderQuerySubpixelOrder) ZERO(XRenderFindFormat) ZERO(XRenderFindVisualFormat)
+ZERO(XRenderCreatePicture) ZERO(XRenderFreePicture) ZERO(XRenderChangePicture) ZERO(XRenderComposite)
+ZERO(XRenderSetPictureClipRectangles)
+ZERO(XRRQueryExtension) ZERO(XRRQueryVersion) ZERO(XRRSelectInput) ZERO(XRRUpdateConfiguration)
+ZERO(XkbBell) ZERO(XkbFreeKeyboard) ZERO(XkbGetControls) ZERO(XkbGetMap) ZERO(XkbGetNames) ZERO(XkbGetState)
+ZERO(XkbGetUpdatedMap) ZERO(XkbSelectEventDetails) ZERO(XkbSelectEvents) ZERO(XkbSetDetectableAutoRepeat)
+ZERO(XOpenDevice) ZERO(XGrabDevice) ZERO(XUngrabDevice) ZERO(XQueryDeviceState) ZERO(XSelectExtensionEvent)
+ZERO(XFreeDeviceList) ZERO(XFreeDeviceMotionEvents) ZERO(XFreeDeviceState)
+ZERO(XShmGetEventBase) ZERO(XProcessInternalConnection) ZERO(XAllocColorCells) ZERO(XGetSubImage)
+ZERO(XBaseFontNameListOfFontSet) ZERO(XFontsOfFontSet)
+ZERO(XmbSetWMProperties) ZERO(XmbDrawString) ZERO(XmbTextEscapement) ZERO(XmbTextExtents)
+ZERO(XwcDrawString) ZERO(XwcTextEscapement) ZERO(XwcTextExtents) ZERO(XwcFreeStringList)
+ZERO(XwcTextListToTextProperty) ZERO(XwcTextPropertyToTextList)
+ZERO(XTextExtents) ZERO(XTextExtents16) ZERO(XTextWidth) ZERO(XTextWidth16)
