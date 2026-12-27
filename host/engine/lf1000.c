@@ -1,0 +1,204 @@
+/* LeapFrog LF1000 display (Didj): the kernel drivers' character devices, after the GPL
+ * LF1000 kernel (drivers/lf1000/{mlc,dpc}, include/linux/lf1000/{mlc,dpc}_ioctl.h).
+ *
+ *   /dev/dpc        display controller: sync timings, clocks, backlight. Stored, nothing to do.
+ *   /dev/mlc        multi-layer controller: screen size, background colour, layer priority,
+ *                   and the physical address/size of the frame buffer memory.
+ *   /dev/layer0..2  the MLC's layers (0, 1 RGB; 2 video). A layer's ioctls set its frame buffer
+ *                   address (physical), strides, format and position; mmap() of a layer fd at
+ *                   offset = physical address maps that frame buffer memory.
+ *
+ * The frame buffer memory is one guest region standing in for the reserved RAM at FB_PHYS:
+ * every mmap of a layer returns the part of it at the offset asked for, so two mappings of the
+ * same address share their pixels as on the device. A layer's dirty flag presents the screen:
+ * the enabled RGB layers composited, layer 0 on top, over the background colour. */
+#include "engine.h"
+#include "gp2xshm.h"
+#include <string.h>
+#include <stdlib.h>
+
+#define FB_PHYS   0x02000000u
+#define FB_SIZE   (14u << 20)              /* CONFIG_LF1000_MLC_RESERVE_MEMORY = 14 MB */
+#define RGB_SIZE  (2u << 20)
+#define YUV_SIZE  (1u << 20)
+#define NLAYER    3
+static const uint32_t fboffset[NLAYER] = { 0, RGB_SIZE + YUV_SIZE, RGB_SIZE };
+static const uint32_t fbsize[NLAYER]   = { RGB_SIZE, FB_SIZE - RGB_SIZE - YUV_SIZE, YUV_SIZE };
+
+struct layer {
+    uint32_t en, addr, hstride, vstride, format, alpha, tpcolor, blend, transp, dirty, enb3d;
+    int32_t top, left, right, bottom;
+};
+static struct layer g_l[NLAYER];
+static uint32_t g_lfb_guest;                /* guest address of FB_PHYS, 0 until the first mmap */
+static uint32_t g_bg, g_priority, g_dpc[16];
+static uint32_t g_scr_w = 320, g_scr_h = 240;
+int g_lf_used = 0;                         /* a layer presented: the fbdev present path stays out */
+
+static void rd(uint32_t a, void *p, size_t n) { if (uc_mem_read(g_uc, a, p, n) != UC_ERR_OK) memset(p, 0, n); }
+static void wr(uint32_t a, const void *p, size_t n) { uc_mem_write(g_uc, a, p, n); }
+
+static void layer_defaults(void) {
+    memset(g_l, 0, sizeof g_l);
+    for (int i = 0; i < NLAYER; i++) {
+        g_l[i].addr = FB_PHYS + fboffset[i];
+        g_l[i].hstride = 2; g_l[i].vstride = 320 * 2; g_l[i].format = 0x4432;   /* R5G6B5 */
+        g_l[i].right = 319; g_l[i].bottom = 239;
+    }
+}
+
+static uint16_t rgb565(uint32_t r, uint32_t g, uint32_t b) {
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+static uint16_t blend565(uint16_t d, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    uint32_t dr = (d >> 11) << 3, dg = ((d >> 5) & 0x3f) << 2, db = (d & 0x1f) << 3;
+    return rgb565((r * a + dr * (255 - a)) / 255, (g * a + dg * (255 - a)) / 255, (b * a + db * (255 - a)) / 255);
+}
+
+/* One RGB layer over the screen. The format's low 12 bits name the pixel layout; bit 15 swaps
+   R and B (the B*G*R* formats). hstride is the bytes per pixel, vstride the bytes per line. */
+static void draw_layer(uint16_t *dst, const struct layer *l) {
+    if (!g_lfb_guest || l->addr < FB_PHYS || l->addr >= FB_PHYS + FB_SIZE) return;
+    uint32_t base = g_lfb_guest + (l->addr - FB_PHYS);
+    int bpp = (int)l->hstride, pitch = (int)l->vstride;
+    if (bpp < 1 || bpp > 4) bpp = 2;
+    if (pitch <= 0) pitch = bpp * 320;
+    int x0 = l->left, y0 = l->top, w = l->right - l->left + 1, h = l->bottom - l->top + 1;
+    if (w <= 0 || h <= 0) return;
+    uint32_t fmt = l->format & 0x7fff; int swap = (l->format & 0x8000) != 0;
+    int alpha_fmt = (l->format & 0x7000) != 0x4000;   /* 0x4xxx: no alpha, else A in the top bits */
+    for (int y = 0; y < h; y++) {
+        int sy = y0 + y; if (sy < 0 || sy >= (int)g_scr_h) continue;
+        const uint8_t *s = guest_to_host(base + (uint32_t)(y * pitch));
+        if (!s) return;
+        uint16_t *d = dst + (size_t)sy * GP2XSHM_MAXW;
+        for (int x = 0; x < w; x++) {
+            int sx = x0 + x; if (sx < 0 || sx >= (int)g_scr_w) continue;
+            const uint8_t *p = s + x * bpp;
+            uint32_t r, g, b, a = 255; uint16_t v;
+            if (bpp == 2) {
+                memcpy(&v, p, 2);
+                switch (fmt & 0x0fff) {
+                case 0x432: r = (v >> 11) << 3; g = ((v >> 5) & 0x3f) << 2; b = (v & 0x1f) << 3; break;
+                case 0x342: r = ((v >> 10) & 0x1f) << 3; g = ((v >> 5) & 0x1f) << 3; b = (v & 0x1f) << 3;
+                            if (alpha_fmt) a = (v & 0x8000) ? 255 : 0; break;
+                case 0x211: r = ((v >> 8) & 0xf) * 17; g = ((v >> 4) & 0xf) * 17; b = (v & 0xf) * 17;
+                            if (alpha_fmt) a = (v >> 12) * 17; break;
+                case 0x120: r = ((v >> 5) & 7) * 36; g = ((v >> 2) & 7) * 36; b = (v & 3) * 85;
+                            if (alpha_fmt) a = v >> 8; break;
+                default:    r = (v >> 11) << 3; g = ((v >> 5) & 0x3f) << 2; b = (v & 0x1f) << 3; break;
+                }
+            } else if (bpp == 3) { b = p[0]; g = p[1]; r = p[2]; }
+            else { b = p[0]; g = p[1]; r = p[2]; if (alpha_fmt) a = p[3]; }
+            if (swap) { uint32_t t = r; r = b; b = t; }
+            if (l->transp && bpp >= 2) {   /* transparency colour (24-bit RGB) */
+                uint32_t c = ((r & 0xf8) << 16) | ((g & 0xfc) << 8) | (b & 0xf8);
+                uint32_t k = l->tpcolor & 0xf8fcf8;
+                if (c == k) continue;
+            }
+            if (l->blend && !alpha_fmt) a = l->alpha > 15 ? 255 : l->alpha * 17;   /* layer alpha 0..15 */
+            if (a == 255) d[sx] = rgb565(r, g, b);
+            else if (a) d[sx] = blend565(d[sx], r, g, b, a);
+        }
+    }
+}
+
+static void lf_present(void) {
+    if (!g_shm) return;
+    uint16_t *dst = (uint16_t *)g_shm->pixels;
+    uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
+    for (uint32_t y = 0; y < g_scr_h; y++)
+        for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
+    for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
+        if (g_l[i].en) draw_layer(dst, &g_l[i]);
+    g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
+    g_lf_used = 1;
+}
+void lf_refresh(void) { lf_present(); }
+
+int lf_classify(const char *path, int *layer) {
+    static int inited;
+    if (!inited) { inited = 1; layer_defaults(); }
+    if (!strcmp(path, "/dev/dpc")) return DEV_LF_DPC;
+    if (!strcmp(path, "/dev/mlc")) return DEV_LF_MLC;
+    if (!strncmp(path, "/dev/layer", 10) && path[10] >= '0' && path[10] < '0' + NLAYER && !path[11]) {
+        *layer = path[10] - '0'; return DEV_LF_LAYER;
+    }
+    return 0;
+}
+
+long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
+    uint32_t nr = cmd & 0xff;
+    if (type == DEV_LF_DPC) {             /* everything is stored; queries read it back */
+        if (nr < 16) {
+            if (cmd & 0x80000000u) { if (arg) wr(arg, &g_dpc[nr], 4); return 0; }   /* _IOR */
+            if (nr >= 11 && nr <= 13) return (long)g_dpc[nr - 3];                     /* _IOR by return */
+            g_dpc[nr] = arg;
+        }
+        return 0;
+    }
+    if (type == DEV_LF_MLC) {
+        switch (nr) {
+        case 0: case 5: return 0;                                     /* ENABLE, TOPDIRTY */
+        case 1: g_bg = arg; return 0;                                 /* TBACKGND */
+        case 2: return (long)g_bg;
+        case 3: g_priority = arg; return 0;
+        case 4: return (long)g_priority;
+        case 6: { uint32_t s[2]; rd(arg, s, 8); if (s[0] && s[0] <= GP2XSHM_MAXW) g_scr_w = s[0];
+                  if (s[1] && s[1] <= GP2XSHM_MAXH) g_scr_h = s[1]; return 0; }
+        case 7: { uint32_t s[2] = { g_scr_w, g_scr_h }; wr(arg, s, 8); return 0; }
+        case 25: return (long)FB_PHYS;                                /* QADDRESS */
+        case 29: return (long)FB_SIZE;                                /* QFBSIZE */
+        }
+        return -25;   /* ENOTTY */
+    }
+    struct layer *l = &g_l[layer];
+    switch (nr) {
+    case 8:  l->en = arg; lf_present(); return 0;
+    case 40: return (long)l->en;
+    case 9:  l->addr = arg; return 0;
+    case 25: return (long)l->addr;
+    case 10: l->hstride = arg; return 0;
+    case 26: return (long)l->hstride;
+    case 11: l->vstride = arg; return 0;
+    case 27: return (long)l->vstride;
+    case 12: return 0;                                                /* LOCKSIZE */
+    case 13: { int32_t p[4]; rd(arg, p, 16); l->top = p[0]; l->left = p[1]; l->right = p[2]; l->bottom = p[3]; return 0; }
+    case 14: { int32_t p[4] = { l->top, l->left, l->right, l->bottom }; wr(arg, p, 16); return 0; }
+    case 15: l->format = arg; return 0;
+    case 16: return (long)l->format;
+    case 17: l->dirty = 1; lf_present(); l->dirty = 0; return 0;      /* DIRTY: the frame is shown */
+    case 32: return (long)l->dirty;
+    case 18: l->enb3d = arg; return 0;
+    case 33: return (long)l->enb3d;
+    case 19: l->alpha = arg; return 0;
+    case 28: return (long)l->alpha;
+    case 20: l->tpcolor = arg; return 0;
+    case 21: l->blend = arg; return 0;
+    case 22: l->transp = arg; return 0;
+    case 23: case 24: case 34: case 36: case 38: case 39: return 0;
+    case 35: return 0;
+    case 29: return (long)fbsize[layer];
+    case 30: return 0;                                                /* SOVERLAYSIZE */
+    case 31: case 37: { uint32_t z[4] = { 0, 0, 0, 0 }; wr(arg, z, 16); return 0; }
+    }
+    return -25;
+}
+
+/* mmap of a layer fd: offset = the physical address wanted, inside the frame buffer memory */
+long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
+    (void)addr; (void)flags;
+    if (off < FB_PHYS || off + len > (uint64_t)FB_PHYS + FB_SIZE) return -22L;
+    if (!g_lfb_guest) {
+        long at = do_mmap(0, FB_SIZE, GMAP_ANON | 0x02 /* MAP_PRIVATE */, -1, 0);
+        if (at <= 0 || (unsigned long)at >= 0xfffff000ul) return at;
+        g_lfb_guest = (uint32_t)at;
+    }
+    return (long)(g_lfb_guest + (uint32_t)(off - FB_PHYS));
+}
+
+void lf_reset(void) {
+    layer_defaults();
+    g_lfb_guest = 0; g_bg = 0; g_priority = 0; memset(g_dpc, 0, sizeof g_dpc);
+    g_scr_w = 320; g_scr_h = 240; g_lf_used = 0;
+}

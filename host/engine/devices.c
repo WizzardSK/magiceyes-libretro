@@ -41,6 +41,7 @@ int dev_open(const char *path) {
        mouse->touch plumbing (gp2xshm touch_x/y/down) is the data source. */
     else if (!strcmp(path, "/dev/touchscreen/wm97xx")) t = DEV_TOUCH;
     else if (!strcmp(path, "/dev/shm/gp2x_fb")) t = DEV_SHMFB; /* fake-SDL shim's framebuffer shm */
+    else if ((t = lf_classify(path, &fbno))) { /* /dev/dpc, /dev/mlc, /dev/layerN: LF1000 (lf1000.c) */ }
     else if ((t = input_classify(path))) { /* /dev/input/event*, /dev/input/js*: Linux input subsystem */ }
     else {
         /* A /dev node we don't model: record it (so the harness/agent learns which device a new
@@ -378,6 +379,7 @@ void present_active(void) {
     if (now - g_present_last < 0.008) return;  /* rate cap: allow up to ~100fps */
     g_present_last = now;
     if (g_drm_used) { drm_refresh(); return; }   /* KMS (drm.c): the plane's framebuffer */
+    if (g_lf_used) { lf_refresh(); return; }     /* LF1000 MLC layers (lf1000.c) */
     {   /* ME_FBDIAG=1: what present sees, about once a second */
         static int diag = -1, nd = 0;
         if (diag < 0) diag = getenv("ME_FBDIAG") ? 1 : 0;
@@ -1562,6 +1564,7 @@ void shm_reset_for_new_game(void) {
 void devices_reset(void) {
     memset(g_devtype, 0, sizeof g_devtype); g_devn = 0;
     drm_reset();
+    lf_reset();
     memset(g_fbnum, 0, sizeof g_fbnum);
     memset(g_mem, 0, sizeof g_mem); g_nmem = 0;
     g_blit_guest = 0; g_nblit = 0; memset(&g_blt, 0, sizeof g_blt);
