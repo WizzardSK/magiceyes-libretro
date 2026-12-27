@@ -1397,6 +1397,14 @@ Display *XDisplayOfScreen(Screen *s) { (void)s; return g_dpy; }
 int XScreenNumberOfScreen(Screen *s) { (void)s; return 0; }
 char *XResourceManagerString(Display *d) { (void)d; return NULL; }
 char *XScreenResourceString(Screen *s) { (void)s; return NULL; }
+/* libXext's SHAPE: no shaped windows here; GTK 2 (libgdk-x11) asks for it at start (Maemo games) */
+Bool XShapeQueryExtension(Display *d, int *ev, int *err) { (void)d; if (ev) *ev = 0; if (err) *err = 0; return False; }
+Status XShapeQueryVersion(Display *d, int *maj, int *min) { (void)d; if (maj) *maj = 1; if (min) *min = 1; return 0; }
+int XShapeSelectInput(Display *d, Window w, unsigned long m) { (void)d; (void)w; (void)m; return 1; }
+int XShapeCombineRectangles() { return 1; }
+int XShapeCombineShape() { return 1; }
+int XShapeOffsetShape() { return 1; }
+void *XShapeGetRectangles(Display *d, Window w, int k, int *n, int *o) { (void)d; (void)w; (void)k; if (n) *n = 0; if (o) *o = 0; return NULL; }
 #define NOP(name) int name() { return 1; }
 NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabKey) NOP(XAddToSaveSet)
 NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetDashes)
