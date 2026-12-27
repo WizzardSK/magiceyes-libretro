@@ -188,8 +188,22 @@ Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; 
 /* pixmaps carry a tag bit, so an image put into one does not land on the screen (Qt 4 fills its
    icons that way: they showed at the top left, Tubularix) */
 #define PIXMAP_TAG 0x10000000ul
+/* pixmaps of the screen's depth keep their pixels (RGB565), so images put into them and copies
+   out of them show (Qt 4's X11 paint engine draws everything into pixmaps, Tubularix) */
+#define MAXPM 512
+static struct { Pixmap id; unsigned w, h; uint16_t *px; } g_pm[MAXPM];
+static int pm_find(Pixmap id) {
+    for (int i = 0; i < MAXPM; i++) if (g_pm[i].id == id) return i;
+    return -1;
+}
 Pixmap XCreatePixmap(Display *d, Drawable w, unsigned wd, unsigned h, unsigned depth) {
-    (void)d; (void)w; (void)wd; (void)h; (void)depth; return g_next_id++ | PIXMAP_TAG;
+    (void)d; (void)w;
+    Pixmap id = g_next_id++ | PIXMAP_TAG;
+    if (depth > 1 && wd && h && (unsigned long long)wd * h <= 4096ull * 4096ull) {
+        int k = pm_find(0);
+        if (k >= 0 && (g_pm[k].px = calloc((size_t)wd * h, 2))) { g_pm[k].id = id; g_pm[k].w = wd; g_pm[k].h = h; }
+    }
+    return id;
 }
 Pixmap XCreateBitmapFromData(Display *d, Drawable w, const char *data, unsigned wd, unsigned h) {
     (void)d; (void)w; (void)data; (void)wd; (void)h; return g_next_id++ | PIXMAP_TAG;
@@ -198,7 +212,46 @@ Cursor XCreatePixmapCursor(Display *d, Pixmap s, Pixmap m, void *fg, void *bg, u
     (void)d; (void)s; (void)m; (void)fg; (void)bg; (void)x; (void)y; return g_next_id++;
 }
 Cursor XCreateFontCursor(Display *d, unsigned shape) { (void)d; (void)shape; return g_next_id++; }
-void *XCreateGC(Display *d, Drawable w, unsigned long mask, void *v) { (void)w; (void)mask; (void)v; return d->gc; }
+/* GCs: only the foreground is kept (for the fills), in a word of the 64 bytes clients see as
+   opaque; the display's default GC draws black */
+#define GC_FG(gc) (((unsigned long *)(gc))[15])
+void *XCreateGC(Display *d, Drawable w, unsigned long mask, void *v) {
+    (void)d; (void)w;
+    unsigned long *gc = calloc(1, 64);
+    if (!gc) return d->gc;
+    if ((mask & 4) && v) GC_FG(gc) = ((unsigned long *)v)[2];   /* XGCValues: function, plane_mask, foreground */
+    return gc;
+}
+int XSetForeground(Display *d, void *gc, unsigned long fg) { (void)d; if (gc) GC_FG(gc) = fg; return 1; }
+int XFreeGC(Display *d, void *gc) { if (gc && gc != (void *)d->gc) free(gc); return 1; }
+static int screen_changed(int big);
+static void fill_rect(Drawable w, void *gc, int x, int y, int wd, int ht) {
+    uint16_t *dst; int stride, tw, th;
+    if (w & PIXMAP_TAG) {
+        int k = pm_find(w);
+        if (k < 0 || !g_pm[k].px) return;
+        dst = g_pm[k].px; stride = tw = (int)g_pm[k].w; th = (int)g_pm[k].h;
+    } else {
+        if (!g_shm) shm_attach();
+        if (!g_shm) return;
+        dst = (uint16_t *)g_shm->pixels; stride = GP2XSHM_MAXW; tw = SCR_W; th = SCR_H;
+    }
+    if (x < 0) { wd += x; x = 0; }
+    if (y < 0) { ht += y; y = 0; }
+    if (x + wd > tw) wd = tw - x;
+    if (y + ht > th) ht = th - y;
+    if (wd <= 0 || ht <= 0) return;
+    uint16_t c = (uint16_t)(gc ? GC_FG(gc) : 0);
+    for (int r = 0; r < ht; r++) { uint16_t *o = dst + (size_t)(y + r) * stride + x; for (int i = 0; i < wd; i++) o[i] = c; }
+    if (!(w & PIXMAP_TAG)) screen_changed(0);
+}
+int XFillRectangle(Display *d, Drawable w, void *gc, int x, int y, unsigned wd, unsigned ht) {
+    (void)d; fill_rect(w, gc, x, y, (int)wd, (int)ht); return 1;
+}
+typedef struct { short x, y; unsigned short width, height; } FakeXRectangle;
+int XFillRectangles(Display *d, Drawable w, void *gc, FakeXRectangle *r, int n) {
+    (void)d; for (int i = 0; r && i < n; i++) fill_rect(w, gc, r[i].x, r[i].y, r[i].width, r[i].height); return 1;
+}
 Status XGetWindowAttributes(Display *d, Window w, XWindowAttributes *a) {
     (void)w; memset(a, 0, sizeof *a);
     a->width = SCR_W; a->height = SCR_H; a->depth = 16; a->visual = &d->visual; a->root = ROOT;
@@ -648,12 +701,14 @@ unsigned long XShmCreatePixmap(Display *d, Drawable w, char *data, void *s, unsi
 int XFreePixmap(Display *d, Pixmap p) {
     (void)d;
     for (int i = 0; i < MAXSHMPM; i++) if (g_shmpm[i].id == p) g_shmpm[i].id = 0;
+    int k = pm_find(p);
+    if (k >= 0 && p) { free(g_pm[k].px); g_pm[k].px = NULL; g_pm[k].id = 0; }
     return 1;
 }
 /* XCopyArea: only from a shared-memory pixmap to a window is drawn; the rest only shows in the log */
 int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy) {
     if (xlog()) fprintf(stderr, "fakex11: XCopyArea %lx -> %lx %ux%u %d,%d -> %d,%d\n", src, dst, w, h, sx, sy, dx, dy);
-    if (!src || (dst & PIXMAP_TAG)) return 1;
+    if (!src) return 1;
     for (int i = 0; i < MAXSHMPM; i++) {
         if (g_shmpm[i].id != src || !g_shmpm[i].data) continue;
         XImage im; memset(&im, 0, sizeof im);
@@ -667,6 +722,19 @@ int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, 
             if (sx + (int)w > im.width) w = (unsigned)(im.width - sx);
             if (sy + (int)h > im.height) h = (unsigned)(im.height - sy);
         }
+        return XPutImage(d, dst, gc, &im, sx, sy, dx, dy, w, h);
+    }
+    int k = pm_find(src);
+    if (k >= 0 && g_pm[k].px) {
+        XImage im; memset(&im, 0, sizeof im);
+        im.width = (int)g_pm[k].w; im.height = (int)g_pm[k].h; im.format = 2; im.data = (char *)g_pm[k].px;
+        im.depth = 16; im.bits_per_pixel = 16; im.bytes_per_line = (int)g_pm[k].w * 2;
+        im.red_mask = 0xf800; im.green_mask = 0x7e0; im.blue_mask = 0x1f;
+        if (sx < 0) { dx -= sx; w += (unsigned)sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += (unsigned)sy; sy = 0; }
+        if ((int)w <= 0 || (int)h <= 0 || sx >= im.width || sy >= im.height) return 1;
+        if (sx + (int)w > im.width) w = (unsigned)(im.width - sx);
+        if (sy + (int)h > im.height) h = (unsigned)(im.height - sy);
         return XPutImage(d, dst, gc, &im, sx, sy, dx, dy, w, h);
     }
     return 1;
@@ -709,9 +777,9 @@ NOP(XSetWMName) NOP(XSetWMIconName) NOP(XSetTextProperty) NOP(XSetCommand) NOP(X
 NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangeProperty) NOP(XDeleteProperty)
 NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell) NOP(XAutoRepeatOn)
 NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
-NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor) NOP(XFreeGC)
-NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetForeground) NOP(XSetBackground)
-NOP(XFillRectangle) NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XStoreColors)
+NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor)
+NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetBackground)
+NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XStoreColors)
 NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors) NOP(XSetFunction) NOP(XSetClipMask) NOP(XSetClipOrigin)
 NOP(XSetGraphicsExposures) NOP(XIconifyWindow) NOP(XWithdrawWindow) NOP(XSetCloseDownMode) NOP(XRefreshKeyboardMapping)
 NOP(XCloseIM) NOP(XDestroyIC) NOP(XSetICFocus) NOP(XUnsetICFocus) NOP(XFreeModifiermap) NOP(XFreeStringList)
@@ -818,7 +886,7 @@ NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetClipRectangles) NOP(XSetDas
 NOP(XSetFillStyle) NOP(XSetFont) NOP(XSetStipple) NOP(XSetSubwindowMode) NOP(XSetTile) NOP(XSetTSOrigin)
 NOP(XSetWindowBackgroundPixmap) NOP(XShapeCombineMask) NOP(XShapeCombineRegion) NOP(XDrawArc) NOP(XDrawLines)
 NOP(XDrawPoints) NOP(XDrawRectangles) NOP(XDrawString16) NOP(XDrawString) NOP(XDrawSegments) NOP(XFillArc)
-NOP(XFillPolygon) NOP(XFillRectangles) NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
+NOP(XFillPolygon) NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
 NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont) NOP(XCopyGC)
 NOP(XIntersectRegion) NOP(XUnionRegion) NOP(XSetRegion) NOP(XOffsetRegion)
 #undef NOP
@@ -956,17 +1024,25 @@ static long now_ms(void) {
 int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
     (void)d; (void)gc;
     if (xlog()) fprintf(stderr, "fakex11: XPutImage win=%lx %ux%u at %d,%d from %d,%d bpp=%d\n", w, wd, ht, dx, dy, sx, sy, im ? im->bits_per_pixel : 0);
-    if (w & PIXMAP_TAG) return 1;
-    if (!g_shm) shm_attach();
-    if (!g_shm || !im || !im->data) return 0;
+    if (!im || !im->data) return 0;
+    uint16_t *dst; int stride, tw, th, topix = 0;
+    if (w & PIXMAP_TAG) {
+        int k = pm_find(w);
+        if (k < 0 || !g_pm[k].px) return 1;
+        dst = g_pm[k].px; stride = (int)g_pm[k].w; tw = (int)g_pm[k].w; th = (int)g_pm[k].h; topix = 1;
+    } else {
+        if (!g_shm) shm_attach();
+        if (!g_shm) return 0;
+        dst = (uint16_t *)g_shm->pixels; stride = GP2XSHM_MAXW; tw = SCR_W; th = SCR_H;
+    }
     if (dx < 0) { sx -= dx; wd += (unsigned)dx; dx = 0; }
     if (dy < 0) { sy -= dy; ht += (unsigned)dy; dy = 0; }
-    if (dx + (int)wd > SCR_W) wd = (unsigned)(SCR_W - dx);
-    if (dy + (int)ht > SCR_H) ht = (unsigned)(SCR_H - dy);
-    uint16_t *dst = (uint16_t *)g_shm->pixels;
+    if ((int)wd <= 0 || (int)ht <= 0 || dx >= tw || dy >= th) return 1;
+    if (dx + (int)wd > tw) wd = (unsigned)(tw - dx);
+    if (dy + (int)ht > th) ht = (unsigned)(th - dy);
     for (unsigned y = 0; y < ht; y++) {
         const uint8_t *row = (const uint8_t *)im->data + (size_t)(sy + (int)y) * im->bytes_per_line;
-        uint16_t *o = dst + (size_t)(dy + (int)y) * GP2XSHM_MAXW + dx;
+        uint16_t *o = dst + (size_t)(dy + (int)y) * stride + dx;
         if (im->bits_per_pixel == 16) memcpy(o, row + sx * 2, wd * 2);
         else if (im->bits_per_pixel == 32)
             for (unsigned x = 0; x < wd; x++) {
@@ -974,9 +1050,16 @@ int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int 
                 o[x] = (uint16_t)(((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x1F));
             }
     }
+    if (topix) return 1;
+    return screen_changed(wd * ht >= (unsigned)(SCR_W * SCR_H / 4));
+}
+/* the screen changed: a frame for the core; a large change also waits for the next vsync, as
+   the SDL shim's flip (small ones, Qt's many little copies, do not) */
+static int screen_changed(int big) {
     extern int magiceyes_gl_active __attribute__((weak));
     if (&magiceyes_gl_active && magiceyes_gl_active) return 1;
     g_shm->width = SCR_W; g_shm->height = SCR_H; g_shm->frame_seq++;
+    if (!big) return 1;
     /* a frame a vsync, as the SDL shim's flip */
     static long last;
     long el;
