@@ -319,8 +319,9 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
         const char *d = getenv("MAGICEYES_DEVICE");
         int webos = d && !strcmp(d, "webos");
         const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
-        if (w <= 0) w = pre ? 320 : webos ? 1024 : 320;
-        if (h <= 0) h = pre ? 480 : webos ? 768 : 240;
+        int maemo = d && !strcmp(d, "maemo");   /* the N900's 800x480 */
+        if (w <= 0) w = pre ? 320 : webos ? 1024 : maemo ? 800 : 320;
+        if (h <= 0) h = pre ? 480 : webos ? 768 : maemo ? 480 : 240;
     }
     if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
     if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
@@ -826,7 +827,15 @@ static Sint16 caanoo_axis(int axis) {
    click is Return, which menus everywhere want. Joystick events still go out as well. */
 static int dev_pandora(void) {
     static int v = -1;
-    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && (!strcmp(d, "pandora") || !strcmp(d, "webos"))) ? 1 : 0; }
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && (!strcmp(d, "pandora") || !strcmp(d, "webos") || !strcmp(d, "maemo"))) ? 1 : 0; }
+    return v;
+}
+/* Nokia N900 (MAGICEYES_DEVICE=maemo): the games read its keyboard, the cursor keys and what
+   SDL ports use most: A Space, B Left Ctrl, X Left Shift, Y Left Alt, L/R Page Up/Down,
+   Start Return, Select Escape, the stick click Tab */
+static int dev_maemo(void) {
+    static int v = -1;
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = d && !strcmp(d, "maemo"); }
     return v;
 }
 static Uint8 g_keys[SDLK_LAST];
@@ -839,6 +848,18 @@ static void pandora_keys(unsigned b, Uint8 *down) {
     down[SDLK_DOWN]  = (Uint8)(B(GP2X_DOWN) | B(GP2X_DOWNLEFT) | B(GP2X_DOWNRIGHT));
     down[SDLK_LEFT]  = (Uint8)(B(GP2X_LEFT) | B(GP2X_UPLEFT) | B(GP2X_DOWNLEFT));
     down[SDLK_RIGHT] = (Uint8)(B(GP2X_RIGHT) | B(GP2X_UPRIGHT) | B(GP2X_DOWNRIGHT));
+    if (dev_maemo()) {
+        down[SDLK_SPACE]    = (Uint8)B(GP2X_A);
+        down[SDLK_LCTRL]    = (Uint8)B(GP2X_B);
+        down[SDLK_LSHIFT]   = (Uint8)B(GP2X_X);
+        down[SDLK_LALT]     = (Uint8)B(GP2X_Y);
+        down[SDLK_PAGEUP]   = (Uint8)B(GP2X_L);
+        down[SDLK_PAGEDOWN] = (Uint8)B(GP2X_R);
+        down[SDLK_RETURN]   = (Uint8)B(GP2X_START);
+        down[SDLK_ESCAPE]   = (Uint8)B(GP2X_SELECT);
+        down[SDLK_TAB]      = (Uint8)B(GP2X_CLICK);
+        return;
+    }
     down[SDLK_HOME]     = (Uint8)B(GP2X_A);
     down[SDLK_END]      = (Uint8)B(GP2X_B);
     down[SDLK_PAGEDOWN] = (Uint8)B(GP2X_X);
@@ -852,14 +873,15 @@ static void pandora_keys(unsigned b, Uint8 *down) {
 }
 static void pump_pandora_keys(unsigned b) {
     static const SDLKey order[] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_HOME, SDLK_END,
-        SDLK_PAGEDOWN, SDLK_PAGEUP, SDLK_RSHIFT, SDLK_RCTRL, SDLK_LALT, SDLK_LCTRL, SDLK_RETURN };
+        SDLK_PAGEDOWN, SDLK_PAGEUP, SDLK_RSHIFT, SDLK_RCTRL, SDLK_LALT, SDLK_LCTRL, SDLK_RETURN,
+        SDLK_SPACE, SDLK_LSHIFT, SDLK_ESCAPE, SDLK_TAB };
     Uint8 now[SDLK_LAST];
     pandora_keys(b, now);
     for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) {
         SDLKey k = order[i];
         if (now[k] == g_keys[k]) continue;
         g_keys[k] = now[k];
-        SDLMod m = k == SDLK_RSHIFT ? KMOD_RSHIFT : k == SDLK_RCTRL ? KMOD_RCTRL :
+        SDLMod m = k == SDLK_RSHIFT ? KMOD_RSHIFT : k == SDLK_RCTRL ? KMOD_RCTRL : k == SDLK_LSHIFT ? KMOD_LSHIFT :
                    k == SDLK_LALT ? KMOD_LALT : k == SDLK_LCTRL ? KMOD_LCTRL : KMOD_NONE;
         if (now[k]) g_mod = (SDLMod)(g_mod | m); else g_mod = (SDLMod)(g_mod & ~m);
         SDL_Event e; memset(&e, 0, sizeof e);
@@ -868,7 +890,7 @@ static void pump_pandora_keys(unsigned b) {
         e.key.state = (Uint8)(now[k] ? SDL_PRESSED : SDL_RELEASED);
         e.key.keysym.sym = k;
         e.key.keysym.mod = g_mod;
-        e.key.keysym.unicode = k == SDLK_RETURN ? '\r' : 0;
+        e.key.keysym.unicode = k == SDLK_RETURN ? '\r' : k == SDLK_SPACE ? ' ' : k == SDLK_ESCAPE ? 27 : k == SDLK_TAB ? '\t' : 0;
         push_event(&e);
     }
 }
@@ -2143,8 +2165,9 @@ const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     vi.vfmt = g_screen ? g_screen->format : screen_fmt();
     { const char *d = getenv("MAGICEYES_DEVICE"); int webos = d && !strcmp(d, "webos");
       const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
-      vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : 320;
-      vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : 240; }
+      int maemo = d && !strcmp(d, "maemo");
+      vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : maemo ? 800 : 320;
+      vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : maemo ? 480 : 240; }
     vi.hw_available = 0; vi.wm_available = 1; vi.video_mem = 0x10000;
     return &vi;
 }

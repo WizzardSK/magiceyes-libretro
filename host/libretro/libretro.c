@@ -306,7 +306,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "magiceyes";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk|ipk";
+    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -689,6 +689,158 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
     return 1;
 }
 
+/* ---- Maemo 5 (Nokia N900) .deb ----
+   A .deb is an ar archive like an .ipk (data.tar.gz). Its .desktop file in
+   usr/share/applications/hildon names the program (Exec=, or X-Osso-Service= with the D-Bus
+   service file's Exec=). Unpacked into <save>/magiceyes/cache/deb/<short name>; the engine maps
+   the package's absolute paths (/usr/bin, /opt, /usr/share/<game>) there. */
+static int desktop_key(const char *path, const char *key, char *out, size_t cap) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[1024]; size_t kl = strlen(key); int found = 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        if (strncmp(line, key, kl) || line[kl] != '=') continue;
+        char *v = line + kl + 1, *e = v + strlen(v);
+        while (e > v && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+        snprintf(out, cap, "%s", v); found = out[0] != 0;
+    }
+    fclose(f);
+    return found;
+}
+static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
+    static const char *const appdirs[] = { "usr/share/applications/hildon", "usr/share/applications", NULL };
+    char svc[256] = "";
+    for (int i = 0; appdirs[i] && !cmd[0]; i++) {
+        char ad[PATH_MAX]; snprintf(ad, sizeof ad, "%s/%s", dir, appdirs[i]);
+        DIR *d = opendir(ad); struct dirent *de;
+        while (d && !cmd[0] && (de = readdir(d))) {
+            size_t n = strlen(de->d_name);
+            if (n < 9 || strcmp(de->d_name + n - 8, ".desktop")) continue;
+            char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", ad, de->d_name);
+            if (!desktop_key(p, "Exec", cmd, cap) && !svc[0]) desktop_key(p, "X-Osso-Service", svc, sizeof svc);
+        }
+        if (d) closedir(d);
+    }
+    if (!cmd[0] && svc[0]) {   /* started through D-Bus: the service file with that name */
+        char sd[PATH_MAX]; snprintf(sd, sizeof sd, "%s/usr/share/dbus-1/services", dir);
+        DIR *d = opendir(sd); struct dirent *de;
+        while (d && !cmd[0] && (de = readdir(d))) {
+            if (de->d_name[0] == '.') continue;
+            char p[PATH_MAX], name[256] = ""; snprintf(p, sizeof p, "%s/%s", sd, de->d_name);
+            if (!desktop_key(p, "Name", name, sizeof name)) continue;
+            size_t a = strlen(name), b = strlen(svc);
+            if (a >= b && !strcmp(name + a - b, svc)) desktop_key(p, "Exec", cmd, cap);
+        }
+        if (d) closedir(d);
+    }
+    if (!cmd[0]) return 0;
+    /* drop the launch helpers (run-standalone.sh, maemo-invoker and its options) and the
+       desktop field codes (%U...) */
+    char out[1024] = ""; size_t o = 0; int lead = 1;
+    char tmp[1024]; snprintf(tmp, sizeof tmp, "%s", cmd);
+    for (char *t = strtok(tmp, " \t"); t; t = strtok(NULL, " \t")) {
+        const char *b = strrchr(t, '/'); b = b ? b + 1 : t;
+        if (lead && (!strcmp(b, "run-standalone.sh") || !strcmp(b, "maemo-invoker") || !strcmp(b, "invoker") ||
+                     (t[0] == '-' && o == 0))) continue;
+        if (t[0] == '%' && t[1] && !t[2]) continue;
+        lead = 0;
+        o += (size_t)snprintf(out + o, sizeof out - o, "%s%s", o ? " " : "", t);
+        if (o >= sizeof out) break;
+    }
+    snprintf(cmd, cap, "%s", out);
+    return cmd[0] != 0;
+}
+static int deb_prepare(const char *deb, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(deb, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(deb, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : deb;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+    char shortname[40]; { uint32_t h = 2166136261u; int n = 0;
+        for (const char *c = name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        for (const char *c = name; *c && *c != '_' && n < 16; c++)
+            if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')) shortname[n++] = *c;
+        snprintf(shortname + n, sizeof shortname - n, "-%08x", h); }
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/deb/%s", cache_root, shortname);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-deb", dir);
+    struct stat st;
+    if (stat(deb, &st) != 0) return 0;
+    snprintf(want, sizeof want, "%lld %lld", (long long)st.st_size, (long long)st.st_mtime);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", deb);
+        me_mkdirs(dir);
+        if (fw_stage_ipk(deb, dir) != 0) {
+            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a .deb?)\n", deb);
+            return 0;
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    char cmd[1024] = "";
+    if (!deb_find_exec(dir, cmd, sizeof cmd)) {
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no .desktop file naming a program\n", deb);
+        return 0;
+    }
+    /* the program: an absolute path in the package, or a bare name in its bin dirs */
+    char prog[512], args[512] = "";
+    { const char *sp = strchr(cmd, ' ');
+      size_t n = sp ? (size_t)(sp - cmd) : strlen(cmd);
+      snprintf(prog, sizeof prog, "%.*s", (int)n, cmd);
+      if (sp) snprintf(args, sizeof args, "%s", sp + 1); }
+    if (prog[0] != '/') {
+        static const char *const bins[] = { "/usr/bin/", "/usr/games/", "/bin/", "/opt/", NULL };
+        for (int i = 0; bins[i]; i++) {
+            char p[PATH_MAX]; snprintf(p, sizeof p, "%s%s%s", dir, bins[i], prog);
+            if (stat(p, &st) == 0) { char t[512]; snprintf(t, sizeof t, "%s%s", bins[i], prog); snprintf(prog, sizeof prog, "%s", t); break; }
+        }
+    }
+    char hostprog[PATH_MAX]; snprintf(hostprog, sizeof hostprog, "%s%s", dir, prog);
+    if (prog[0] != '/' || stat(hostprog, &st) != 0) {
+        core_log(RETRO_LOG_ERROR, "magiceyes: %s runs %s, which the package does not hold\n", deb, cmd);
+        return 0;
+    }
+    char *slash = strrchr(prog, '/');
+    *slash = 0;
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fprintf(f, "#!/bin/sh\nexport HOME=/home/user\ncd %s\n./%s%s%s\n", prog[0] ? prog + 1 : ".", slash + 1,
+            args[0] ? " " : "", args);
+    fclose(f);
+    core_log(RETRO_LOG_INFO, "magiceyes: %s runs %s%s %s\n", deb, prog, "/", slash + 1);
+    return 1;
+}
+
+/* Maemo libraries and data: every .deb in <system>/magiceyes/firmware/maemo (the launchers put
+   the SDK's and Extras' packages a game depends on there) is unpacked into firmware/fw/maemo
+   once; a stamp per package in fw/maemo/.debs */
+static void stage_maemo_debs(const char *sysroot) {
+    char src[PATH_MAX], dest[PATH_MAX], stamps[PATH_MAX];
+    join_path(src, sizeof src, sysroot, "firmware/maemo");
+    join_path(dest, sizeof dest, sysroot, "firmware/fw/maemo");
+    snprintf(stamps, sizeof stamps, "%s/.debs", dest);
+    DIR *d = opendir(src);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".deb")) continue;
+        char f[PATH_MAX], st[PATH_MAX]; struct stat s;
+        snprintf(f, sizeof f, "%s/%s", src, e->d_name);
+        snprintf(st, sizeof st, "%s/%s", stamps, e->d_name);
+        if (stat(st, &s) == 0) continue;
+        me_mkdirs(stamps);
+        if (fw_stage_ipk(f, dest) == 0) {
+            FILE *o = fopen(st, "w"); if (o) fclose(o);
+            core_log(RETRO_LOG_INFO, "magiceyes: installed the Maemo package %s\n", e->d_name);
+        } else core_log(RETRO_LOG_WARN, "magiceyes: cannot unpack the Maemo package %s\n", e->d_name);
+    }
+    closedir(d);
+}
+
 /* ---- GCW Zero and RetroFW .opk ----
    An .opk is a squashfs image with the program, its data and a default.<platform>.desktop file
    whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>.
@@ -856,6 +1008,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     join_path(p, sizeof p, sysroot, "firmware"); me_paths_set_runtime(ME_PATH_FIRMWARE, p);
     join_path(p, sizeof p, saveroot, "cache");   me_paths_set_runtime(ME_PATH_CACHE, p);
     stage_device_firmware(sysroot);
+    stage_maemo_debs(sysroot);
     me_save_set_base(saveroot);
     int state_n = snprintf(state_path, sizeof state_path, "%s/.libretro-state-%ld.mst",
                            p, (long)getpid());
@@ -898,6 +1051,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         /* phone apps (Pre, Pixi) drew on a 320x480 screen and many rotate for themselves;
            the option says which device this app was made for (an env override wins) */
         if (!getenv("MAGICEYES_WEBOS_MODEL")) me_setenv("MAGICEYES_WEBOS_MODEL", webos_pre ? "pre" : "touchpad");
+        pnd_device_set = 1;
+    }
+    if (has_ext(gpath, "deb")) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!deb_prepare(gpath, cache, content_path, sizeof content_path)) return false;
+        me_setenv("MAGICEYES_DEVICE", "maemo");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

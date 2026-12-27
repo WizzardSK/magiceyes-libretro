@@ -351,7 +351,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
             static const char *const dirs[] = { "usr/lib", "lib" };   /* by name: ld.so tries /lib first */
             for (int k = 0; k < 2; k++) {
-                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : "pandora", dirs[k], b);
+                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : g_maemo ? "maemo" : "pandora", dirs[k], b);
                 if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
             }
         }
@@ -362,10 +362,13 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
            our SDL shim always win over the firmware's own. */
         char wr[PATH_MAX];
         int alsa = !strncmp(guest, "/usr/share/alsa/", 16);
-        if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9) && !alsa) ||
+        /* Maemo: the installed packages (fw/maemo) hold data too (/usr/share/<game>, fonts) */
+        if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9) && !alsa &&
+                              !(g_maemo && strncmp(guest, "/dev/", 5) && strncmp(guest, "/proc/", 6) &&
+                                strncmp(guest, "/sys/", 5) && strncmp(guest, "/tmp", 4))) ||
             !me_writable_root(wr, sizeof wr))
             return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
-        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : "pandora", guest);
+        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : g_maemo ? "maemo" : "pandora", guest);
         if (stat(hp, &s) != 0) return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
         /* ALSA's configuration never comes from the host: a newer alsa.conf than the guest's
            alsa-lib reads ("id of field is not and integer") broke its parser, and libbass then
@@ -431,6 +434,28 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
            folder, so the whole path goes there), its files on the USB drive /media/internal */
         if (!strncmp(guest, "/usr/palm/applications/", 23)) rest = guest;
         else if (!strncmp(guest, "/media/internal", 15) && (guest[15] == 0 || guest[15] == '/')) rest = guest;
+    }
+    else if (g_maemo) {
+        /* Maemo: the package is unpacked into the game's folder, so a path the package holds
+           (/usr/bin/<game>, /opt/<game>, /usr/share/<game>) goes there; the user's home
+           /home/user (MyDocs, the game's dot dirs) too, its writes in the save overlay */
+        if (!strncmp(guest, "/home/user", 10) && (guest[10] == 0 || guest[10] == '/')) rest = guest;
+        else if (guest[0] == '/' && guest[1] && strncmp(guest, "/dev/", 5) && strncmp(guest, "/proc/", 6)) {
+            static const char *const shared[] = { "/usr", "/usr/share", "/usr/lib", "/usr/bin", "/usr/games",
+                "/usr/share/games", "/usr/share/applications", "/usr/share/icons", "/usr/share/pixmaps",
+                "/usr/share/doc", "/usr/share/fonts", "/opt", "/etc", "/var", "/lib", NULL };
+            char hp[PATH_MAX], par[PATH_MAX]; struct stat s;
+            snprintf(hp, sizeof hp, "%s%s", g_game_root, guest);
+            snprintf(par, sizeof par, "%s", guest);
+            char *sl = strrchr(par, '/'); if (sl) *sl = 0;
+            int gen = 0, pgen = !par[0];
+            for (int i = 0; shared[i]; i++) { if (!strcmp(guest, shared[i])) gen = 1; if (!strcmp(par, shared[i])) pgen = 1; }
+            if (stat(hp, &s) == 0) { if (!S_ISDIR(s.st_mode) || !gen) rest = guest; }
+            else if (!pgen) {   /* a new file in one of the package's own directories (its saves) */
+                snprintf(hp, sizeof hp, "%s%s", g_game_root, par);
+                if (stat(hp, &s) == 0 && S_ISDIR(s.st_mode)) rest = guest;
+            }
+        }
     }
     else if (g_device == 3) {
         /* OpenPandora: a running .pnd is mounted at /mnt/utmp/<appid> (its files, union-mounted
