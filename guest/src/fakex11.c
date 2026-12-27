@@ -466,10 +466,12 @@ static void fill_rect(const Target *t, const FakeGC *g, int x, int y, int wd, in
     for (int r = 0; r < ht; r++) span(t, g, y + r, x, x + wd);
 }
 int XFillRectangle(Display *d, Drawable w, FakeGC *g, int x, int y, unsigned wd, unsigned ht) {
+    if (xlog()) fprintf(stderr, "fakex11: XFillRectangle %lx %ux%u at %d,%d\n", w, wd, ht, x, y);
     Target t; if (!target_of(w, &t)) return 1;
     fill_rect(&t, g ? g : d->gc, x, y, (int)wd, (int)ht); target_done(&t); return 1;
 }
 int XFillRectangles(Display *d, Drawable w, FakeGC *g, FakeXRectangle *r, int n) {
+    if (xlog()) fprintf(stderr, "fakex11: XFillRectangles %lx n=%d\n", w, n);
     Target t; if (!target_of(w, &t)) return 1;
     for (int i = 0; r && i < n; i++) fill_rect(&t, g ? g : d->gc, r[i].x, r[i].y, r[i].width, r[i].height);
     target_done(&t); return 1;
@@ -873,7 +875,7 @@ static int q_take(evmatch m, long a, long b, XEvent *out, int peek) {
         XEvent *e = &g_q[(g_qh + i) % QLEN];
         if (m && !m(e, a, b)) continue;
         *out = *e;
-        if (!peek) q_remove_locked(i);
+        if (!peek) { q_remove_locked(i); if (xlog()) fprintf(stderr, "fakex11: event %d window %lx\n", e->type, ev_window(out)); }
         qunlock();
         return 1;
     }
