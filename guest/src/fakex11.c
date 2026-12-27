@@ -172,14 +172,14 @@ int XFree(void *p) { free(p); return 1; }
 
 /* windows: ids and sizes, for the events that mapping one sends */
 #define MAXWIN 256
-static struct { Window id; unsigned w, h; int mapped; } g_win[MAXWIN];
+static struct { Window id, parent; int x, y; unsigned w, h; int mapped; } g_win[MAXWIN];
 static int g_nwin;
-static Window win_new(unsigned w, unsigned h) {
+static Window win_new(Window parent, int x, int y, unsigned w, unsigned h) {
     Window id = g_next_id++;
     int i = -1;
     for (int k = 0; k < g_nwin; k++) if (!g_win[k].id) { i = k; break; }   /* a destroyed window's slot */
     if (i < 0) i = g_nwin < MAXWIN ? g_nwin++ : MAXWIN - 1;
-    g_win[i].mapped = 0;
+    g_win[i].mapped = 0; g_win[i].parent = parent; g_win[i].x = x; g_win[i].y = y;
     g_win[i].id = id; g_win[i].w = w ? w : SCR_W; g_win[i].h = h ? h : SCR_H;
     return id;
 }
@@ -187,16 +187,33 @@ static void win_size(Window id, unsigned *w, unsigned *h) {
     *w = SCR_W; *h = SCR_H;
     for (int i = 0; i < g_nwin; i++) if (g_win[i].id == id) { *w = g_win[i].w; *h = g_win[i].h; }
 }
+static int win_find(Window id) {
+    if (!id) return -1;
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id == id) return i;
+    return -1;
+}
+/* a window's place on the screen: its position plus its parents' (GTK's child windows) */
+static void win_origin(Window id, int *ox, int *oy) {
+    *ox = 0; *oy = 0;
+    for (int depth = 0; depth < 32; depth++) {
+        int i = win_find(id);
+        if (i < 0 || win_find(g_win[i].parent) < 0) return;   /* a top-level window: at 0,0, where the
+                                                               device's window manager puts it */
+        *ox += g_win[i].x; *oy += g_win[i].y;
+        id = g_win[i].parent;
+    }
+}
+static void win_move(Window id, int x, int y) { int i = win_find(id); if (i >= 0) { g_win[i].x = x; g_win[i].y = y; } }
 Window XCreateWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw, int depth,
                      unsigned cls, Visual *vis, unsigned long mask, void *attrs) {
-    (void)d; (void)parent; (void)x; (void)y; (void)bw; (void)depth; (void)cls; (void)vis;
+    (void)d; (void)bw; (void)depth; (void)cls; (void)vis;
     (void)mask; (void)attrs;
-    return win_new(w, h);
+    return win_new(parent, x, y, w, h);
 }
 Window XCreateSimpleWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw,
                            unsigned long border, unsigned long bg) {
-    (void)d; (void)parent; (void)x; (void)y; (void)bw; (void)border; (void)bg;
-    return win_new(w, h);
+    (void)d; (void)bw; (void)border; (void)bg;
+    return win_new(parent, x, y, w, h);
 }
 Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; (void)w; (void)v; (void)alloc; return g_next_id++; }
 /* pixmaps carry a tag bit, so an image put into one does not land on the screen (Qt 4 fills its
@@ -369,6 +386,16 @@ static int target_of(Drawable dr, Target *t) {
     if (!g_shm) shm_attach();
     if (!g_shm) return 0;
     t->px = (uint16_t *)g_shm->pixels; t->stride = GP2XSHM_MAXW; t->w = SCR_W; t->h = SCR_H; t->screen = 1;
+    int i = win_find(dr);
+    if (i >= 0) {   /* a window draws at its place on the screen, clipped to its size */
+        int ox, oy; win_origin(dr, &ox, &oy);
+        if (ox < 0) ox = 0;
+        if (oy < 0) oy = 0;
+        if (ox >= SCR_W || oy >= SCR_H) return 0;
+        t->px += (size_t)oy * GP2XSHM_MAXW + ox;
+        t->w = (int)g_win[i].w < SCR_W - ox ? (int)g_win[i].w : SCR_W - ox;
+        t->h = (int)g_win[i].h < SCR_H - oy ? (int)g_win[i].h : SCR_H - oy;
+    }
     return 1;
 }
 static void target_done(const Target *t) { if (t->screen) screen_changed(0); }
@@ -692,20 +719,23 @@ int XDrawArcs(Display *d, Drawable w, FakeGC *g, FakeXArc *a, int n) {
     return 1;
 }
 Status XGetWindowAttributes(Display *d, Window w, XWindowAttributes *a) {
-    (void)w; memset(a, 0, sizeof *a);
-    a->width = SCR_W; a->height = SCR_H; a->depth = 16; a->visual = &d->visual; a->root = ROOT;
+    memset(a, 0, sizeof *a);
+    a->width = SCR_W; a->height = SCR_H;
+    { int i = win_find(w); if (i >= 0) { a->x = g_win[i].x; a->y = g_win[i].y; a->width = (int)g_win[i].w; a->height = (int)g_win[i].h; } } a->depth = 16; a->visual = &d->visual; a->root = ROOT;
     a->class_ = 1; a->map_state = 2; a->screen = &d->screen; a->colormap = 0x20;
     return 1;
 }
 Status XGetGeometry(Display *d, Drawable w, Window *root, int *x, int *y, unsigned *wd, unsigned *h,
                     unsigned *bw, unsigned *depth) {
-    (void)d; (void)w;
+    (void)d;
     if (root) *root = ROOT; if (x) *x = 0; if (y) *y = 0; if (wd) *wd = SCR_W; if (h) *h = SCR_H;
+    { int i = win_find(w); if (i >= 0) { if (x) *x = g_win[i].x; if (y) *y = g_win[i].y; if (wd) *wd = g_win[i].w; if (h) *h = g_win[i].h; } }
     if (bw) *bw = 0; if (depth) *depth = 16;
     return 1;
 }
 Bool XTranslateCoordinates(Display *d, Window a, Window b, int x, int y, int *dx, int *dy, Window *child) {
-    (void)d; (void)a; (void)b; if (dx) *dx = x; if (dy) *dy = y; if (child) *child = 0; return True;
+    (void)d; int ax, ay, bx, by; win_origin(a, &ax, &ay); win_origin(b, &bx, &by);
+    if (dx) *dx = x + ax - bx; if (dy) *dy = y + ay - by; if (child) *child = 0; return True;
 }
 Bool XQueryPointer(Display *d, Window w, Window *root, Window *child, int *rx, int *ry, int *wx, int *wy,
                    unsigned *mask) {
@@ -971,11 +1001,19 @@ static int resize_window(Window w, int width, int height) {
 }
 int XResizeWindow(Display *d, Window w, unsigned width, unsigned height) { (void)d; return resize_window(w, (int)width, (int)height); }
 int XMoveResizeWindow(Display *d, Window w, int x, int y, unsigned width, unsigned height) {
-    (void)d; (void)x; (void)y; return resize_window(w, (int)width, (int)height);
+    (void)d; win_move(w, x, y); return resize_window(w, (int)width, (int)height);
+}
+int XMoveWindow(Display *d, Window w, int x, int y) { (void)d; win_move(w, x, y); return 1; }
+int XReparentWindow(Display *d, Window w, Window parent, int x, int y) {
+    (void)d; int i = win_find(w); if (i >= 0) { g_win[i].parent = parent; g_win[i].x = x; g_win[i].y = y; } return 1;
 }
 typedef struct { int x, y, width, height, border_width; Window sibling; int stack_mode; } FakeXWindowChanges;
 int XConfigureWindow(Display *d, Window w, unsigned mask, FakeXWindowChanges *c) {
     (void)d;
+    if (c && (mask & 3)) {   /* CWX 1, CWY 2 */
+        int i = win_find(w);
+        if (i >= 0) { if (mask & 1) g_win[i].x = c->x; if (mask & 2) g_win[i].y = c->y; }
+    }
     if (!c || !(mask & 0xc)) return 1;   /* CWWidth 4, CWHeight 8 */
     unsigned cw, ch; win_size(w, &cw, &ch);
     return resize_window(w, (mask & 4) ? c->width : (int)cw, (mask & 8) ? c->height : (int)ch);
@@ -1345,8 +1383,8 @@ Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsign
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
 NOP(XMapSubwindows) NOP(XRaiseWindow)
-NOP(XLowerWindow) NOP(XMoveWindow)
-NOP(XReparentWindow) NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
+NOP(XLowerWindow)
+NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
 NOP(XChangeWindowAttributes) NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
 NOP(XSetWMProperties) NOP(XSetWMHints) NOP(XSetWMNormalHints) NOP(XSetNormalHints) NOP(XSetSizeHints)
 NOP(XSetWMName) NOP(XSetWMIconName) NOP(XSetTextProperty) NOP(XSetCommand) NOP(XSetWMSizeHints) NOP(XSetWMColormapWindows)   /* Tubularix */
