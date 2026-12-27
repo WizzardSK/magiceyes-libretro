@@ -184,7 +184,8 @@ static void scan_runnable_elf(const char *dir, int depth, struct gpelist *gl) {
 static int is_util_cmd(const char *base) {
     static const char *deny[] = {"pollux_dpc_set", "pollux_set", "pollux_fpu", "cpu_speed",
         "cpuspeed", "gp2xmenu", "bgdc", "load940", "stop940", "sync", "mount", "umount",
-        "sh", "bash", "echo", "rm", "chmod", "sleep", "killall", 0};
+        "sh", "bash", "echo", "rm", "chmod", "sleep", "killall",
+        "keyon", "keyoff", "dbus-send", "run-standalone.sh", 0};   /* Maemo: wolf3d's keyboard toggles, D-Bus */
     for (int i = 0; deny[i]; i++) if (!strcasecmp(base, deny[i])) return 1;
     return 0;
 }
@@ -377,6 +378,12 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             if (!*name) continue;
             if (is_util_cmd(path_base(name))) continue;
             char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, name);
+            /* Maemo: an absolute path names a file of the package, unpacked at the launcher's dir
+               (Maelstrom's "/opt/maelstrom/bin/Maelstrom", scummvm's "[ -x /opt/scummvm/bin/scummvm ]") */
+            if (*tok == '/' && dv && !strcasecmp(dv, "maemo") && g_launcher_dir[0]) {
+                char pk[PATH_MAX]; snprintf(pk, sizeof pk, "%s%s", g_launcher_dir, tok);
+                struct stat st; if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk);
+            }
             int hit = file_is_runnable_elf(cand);
             if (hit) snprintf(out, cap, "%s", cand);
             else {
