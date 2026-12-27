@@ -820,7 +820,7 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
    GTK loads no PNG/JPEG). Written when missing or empty. */
 static void maemo_write_if_empty(const char *path, const char *text) {
     struct stat s;
-    if (stat(path, &s) == 0 && s.st_size > 0) return;
+    if (stat(path, &s) == 0 && s.st_size > 16) return;   /* the firmware's are empty or one newline */
     char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s", path);
     char *sl = strrchr(dir, '/'); if (sl) { *sl = 0; me_mkdirs(dir); }
     FILE *f = fopen(path, "w");
