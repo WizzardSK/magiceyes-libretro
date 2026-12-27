@@ -250,6 +250,7 @@ uint32_t load_elf(const char *path) {
     return entry;
 }
 
+uint32_t g_auxv[64]; uint32_t g_auxv_len;   /* the guest's auxv, for /proc/self/auxv */
 /* ---- stack: argc, argv[], NULL, envp[], NULL, auxv[], NULL ---- */
 /* For dynamic binaries we also push a small envp (LD_LIBRARY_PATH so the rootfs libs resolve,
    FAKESDL_FPS for the shim's frame cap) — a static GP2X game ignores env, so it's harmless. */
@@ -471,6 +472,7 @@ uint32_t setup_stack(int argc, char **argv) {
         {0 /*AT_NULL*/,    0},
     };
     int naux = sizeof(aux) / sizeof(aux[0]);
+    memcpy(g_auxv, aux, sizeof aux); g_auxv_len = (uint32_t)sizeof aux;   /* served as /proc/self/auxv */
     /* total words: argc(1) + argv(n) + null(1) + envp(nenv) + null(1) + aux(2*naux) */
     int words = 1 + n + 1 + nenv + 1 + 2 * naux;
     uint32_t block = sp - words * 4;

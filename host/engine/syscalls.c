@@ -1165,6 +1165,10 @@ static int sysfile_open(const char *p) {
                  g_nth > 0 ? g_nth : 1, (unsigned long)0x7ffffff0u);   /* startstack: guest stack top */
         return memfd_make(sb);
     }
+    if (!strcmp(p, "/proc/self/auxv") || !strcmp(p, "/proc/1/auxv")) {   /* the guest's 32-bit auxv, not the host's 64-bit one */
+        extern uint32_t g_auxv[64], g_auxv_len;
+        return memfd_make_bin(g_auxv, g_auxv_len);
+    }
     if (!strcmp(p, "/proc/self/maps") || !strcmp(p, "/proc/1/maps")) {
         int n = mem_regions(NULL, 0);
         struct me_region *rs = n > 0 ? malloc((size_t)n * sizeof *rs) : NULL;
