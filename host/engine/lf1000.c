@@ -114,7 +114,9 @@ static int layer_has_picture(const struct layer *l) {
     for (uint32_t i = 0; i < 320u * 240u * 2u; i += 64) if (p[i]) return 1;
     return 0;
 }
+static void ga3d_idle(void);
 static void lf_present(void) {
+    ga3d_idle();
     if (!g_shm) return;
     uint16_t *dst = (uint16_t *)g_shm->pixels;
     uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
@@ -210,12 +212,25 @@ int lf_mem_is_fb(uint64_t off, uint32_t len) {
     return g_lf_open && off >= FB_PHYS && off + len <= (uint64_t)FB_PHYS + FB_SIZE;
 }
 
+/* The 3D engine's status register (+0x14): MES_GRP3D_CheckBusy waits until bits 0xbf0000 are all
+   set (every unit idle). Nothing renders on it here, so it is always idle: kept so at each present
+   in case the program wrote over it. */
+static uint32_t g_ga3d_regs;
+static void ga3d_idle(void) {
+    if (!g_ga3d_regs) return;
+    uint32_t *r = guest_to_host(g_ga3d_regs + 0x14);
+    if (r) *r |= 0x00bf0000u;
+}
+
 /* mmap of a layer fd: offset = the physical address wanted, inside the frame buffer memory */
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
     (void)addr; (void)flags;
     if (g_trace) fprintf(stderr, "  [lf1000] mmap off=%08llx len=%x\n", (unsigned long long)off, len);
-    if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE)   /* /dev/ga3d: plain memory for its registers */
-        return do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
+    if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE) {   /* /dev/ga3d: plain memory for its registers */
+        long at = do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
+        if (at > 0 && (unsigned long)at < 0xfffff000ul && len >= 0x18) { g_ga3d_regs = (uint32_t)at; ga3d_idle(); }
+        return at;
+    }
     if (off < FB_PHYS || off + len > (uint64_t)FB_PHYS + FB_SIZE) return -22L;
     if (!g_lfb_guest) {
         long at = do_mmap(0, FB_SIZE, GMAP_ANON | 0x02 /* MAP_PRIVATE */, -1, 0);
@@ -227,6 +242,7 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
 }
 
 void lf_reset(void) {
+    g_ga3d_regs = 0;
     layer_defaults();
     g_lfb_guest = 0; g_bg = 0; g_priority = 0; memset(g_dpc, 0, sizeof g_dpc);
     g_scr_w = 320; g_scr_h = 240; g_lf_used = 0; g_lf_open = 0;
