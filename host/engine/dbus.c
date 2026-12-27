@@ -15,6 +15,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
+#include "hostabi.h"
+#define LERR(e) (-(long)linux_errno(e))
 
 #define DBUSFD_N 16
 struct conn {
