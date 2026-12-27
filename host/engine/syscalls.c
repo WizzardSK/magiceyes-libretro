@@ -835,6 +835,7 @@ void fill_stat64(uint32_t gbuf, struct stat *hs) {
 }
 
 #define LERR(e) (-(long)linux_errno(e))
+int g_dsp_nonblock;   /* the guest set O_NONBLOCK on /dev/dsp (fcntl F_SETFL) */
 /* The blocking-write pacing of /dev/dsp writes and ALSA WRITEI_FRAMES (see the write case). */
 static void dsp_pace_wait(void) {
     BIGLOCK_UNLOCK();
@@ -1238,6 +1239,11 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         uint8_t *tmp = malloc(a2 ? a2 : 1);
         uc_mem_read(g_uc, a1, tmp, a2);
         if ((int)a0 == PIPEFD_W) { pipe_put(tmp, a2); free(tmp); return a2; }
+        /* O_NONBLOCK /dev/dsp with a full buffer: -EAGAIN, as OSS does. PortAudio's OSS backend
+           (the Didj's Brio audio) primes the device with silence until a write would block, and
+           only then tells Pa_StartStream it has started: a write that always succeeded kept it
+           priming forever and the caller waited for good. */
+        if (dev_type((int)a0) == DEV_DSP && g_dsp_nonblock && dsp_pace_us()) { free(tmp); return -11; }
         if (dev_type((int)a0) == DEV_DSP) { free(tmp); long r = dsp_write(a1, a2);
             /* Pace like a blocking OSS write (frees the mixer mutex + CPU; else the audio thread
                free-runs). This must LOOP until dsp_pace_us() reports we are caught up.
@@ -1591,7 +1597,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 36:   syscalls_flush_all(); return 0;   /* sync: flush every host file we track */
     case 34:   return 0;        /* nice */
     case 55:                    /* fcntl  (F_GETFL/F_SETFL/F_SETFD on device/normal fds) */
-    case 221:  return 0;        /* fcntl64 — accept (we don't honour O_NONBLOCK; harmless here) */
+    case 221:                   /* fcntl64 */
+        if (dev_type((int)a0) == DEV_DSP && g_arch != ME_ARCH_MIPS) {   /* ARM: the DSP's O_NONBLOCK is honoured (see write) */
+            if (a1 == 3) return 1 | (g_dsp_nonblock ? 04000 : 0);   /* F_GETFL: O_WRONLY */
+            if (a1 == 4) { g_dsp_nonblock = (a2 & 04000) != 0; return 0; }   /* F_SETFL */
+        }
+        return 0;        /* other fds: accepted, O_NONBLOCK not honoured */
     case 141:  return dir_getdents((int)a0, a1, a2, 0);  /* getdents   (linux_dirent)   */
     case 217:  return dir_getdents((int)a0, a1, a2, 1);  /* getdents64 (linux_dirent64) */
     case 156:  return 0;        /* sched_setscheduler (GP2X games bump their audio thread's prio) */

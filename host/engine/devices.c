@@ -53,6 +53,7 @@ int dev_open(const char *path) {
     g_devtype[i] = t; g_fbnum[i] = fbno; if (i + 1 > g_devn) g_devn = i + 1;
     if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) input_open(DEVFD_BASE + i, t);
     if (t == DEV_SND_PCM) alsa_pcm_open();
+    if (t == DEV_DSP) { extern int g_dsp_nonblock; g_dsp_nonblock = 0; }   /* a fresh open blocks */
     if (g_trace) fprintf(stderr, "  DEV open %s -> fd=%d type=%d\n", path, DEVFD_BASE + i, t);
     return DEVFD_BASE + i;
 }
