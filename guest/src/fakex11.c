@@ -632,10 +632,43 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
-/* XCopyArea: drawing between pixmaps and windows is not kept, so it only shows in the log */
+int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht);
+/* MIT-SHM pixmaps: the client's own memory, so a copy from one to a window can be shown.
+   Qt 4.6's raster graphics system draws each window into one and copies it (Tubularix) */
+#define MAXSHMPM 8
+static struct { Pixmap id; char *data; unsigned w, h, depth; } g_shmpm[MAXSHMPM];
+unsigned long XShmCreatePixmap(Display *d, Drawable w, char *data, void *s, unsigned wd, unsigned ht, unsigned depth) {
+    (void)d; (void)w; (void)s;
+    Pixmap id = g_next_id++ | PIXMAP_TAG;
+    int k = 0;
+    for (int i = 0; i < MAXSHMPM; i++) if (!g_shmpm[i].id) { k = i; break; }
+    g_shmpm[k].id = id; g_shmpm[k].data = data; g_shmpm[k].w = wd; g_shmpm[k].h = ht; g_shmpm[k].depth = depth;
+    return id;
+}
+int XFreePixmap(Display *d, Pixmap p) {
+    (void)d;
+    for (int i = 0; i < MAXSHMPM; i++) if (g_shmpm[i].id == p) g_shmpm[i].id = 0;
+    return 1;
+}
+/* XCopyArea: only from a shared-memory pixmap to a window is drawn; the rest only shows in the log */
 int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy) {
-    (void)d; (void)gc;
     if (xlog()) fprintf(stderr, "fakex11: XCopyArea %lx -> %lx %ux%u %d,%d -> %d,%d\n", src, dst, w, h, sx, sy, dx, dy);
+    if (!src || (dst & PIXMAP_TAG)) return 1;
+    for (int i = 0; i < MAXSHMPM; i++) {
+        if (g_shmpm[i].id != src || !g_shmpm[i].data) continue;
+        XImage im; memset(&im, 0, sizeof im);
+        unsigned bpp = g_shmpm[i].depth > 16 ? 32 : 16;
+        im.width = (int)g_shmpm[i].w; im.height = (int)g_shmpm[i].h; im.format = 2; im.data = g_shmpm[i].data;
+        im.depth = (int)g_shmpm[i].depth; im.bits_per_pixel = (int)bpp;
+        im.bytes_per_line = (int)((g_shmpm[i].w * bpp / 8 + 3) & ~3u);
+        im.red_mask = bpp == 32 ? 0xff0000 : 0xf800; im.green_mask = bpp == 32 ? 0xff00 : 0x7e0; im.blue_mask = bpp == 32 ? 0xff : 0x1f;
+        if (sx < 0 || sy < 0 || sx + (int)w > im.width || sy + (int)h > im.height) {
+            if (sx < 0) sx = 0; if (sy < 0) sy = 0;
+            if (sx + (int)w > im.width) w = (unsigned)(im.width - sx);
+            if (sy + (int)h > im.height) h = (unsigned)(im.height - sy);
+        }
+        return XPutImage(d, dst, gc, &im, sx, sy, dx, dy, w, h);
+    }
     return 1;
 }
 /* window titles and the like: the first string as the property (Tubularix) */
@@ -676,7 +709,7 @@ NOP(XSetWMName) NOP(XSetWMIconName) NOP(XSetTextProperty) NOP(XSetCommand) NOP(X
 NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangeProperty) NOP(XDeleteProperty)
 NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell) NOP(XAutoRepeatOn)
 NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
-NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor) NOP(XFreePixmap) NOP(XFreeGC)
+NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor) NOP(XFreeGC)
 NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetForeground) NOP(XSetBackground)
 NOP(XFillRectangle) NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XStoreColors)
 NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors) NOP(XSetFunction) NOP(XSetClipMask) NOP(XSetClipOrigin)
@@ -779,9 +812,6 @@ Display *XDisplayOfScreen(Screen *s) { (void)s; return g_dpy; }
 int XScreenNumberOfScreen(Screen *s) { (void)s; return 0; }
 char *XResourceManagerString(Display *d) { (void)d; return NULL; }
 char *XScreenResourceString(Screen *s) { (void)s; return NULL; }
-unsigned long XShmCreatePixmap(Display *d, Drawable w, char *data, void *s, unsigned wd, unsigned ht, unsigned depth) {
-    (void)d; (void)w; (void)data; (void)s; (void)wd; (void)ht; (void)depth; return 0;
-}
 #define NOP(name) int name() { return 1; }
 NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabKey) NOP(XAddToSaveSet)
 NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetClipRectangles) NOP(XSetDashes) NOP(XSetFillRule)
