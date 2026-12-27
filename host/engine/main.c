@@ -293,7 +293,7 @@ static void *helper_thread(void *arg) {
                own ~60fps cap rate-limits this 2ms loop) until flips resume; a per-frame flipper
                (Payback) refreshes last_ready every frame and never takes this path. */
             if (fresh || now - last_ready > 0.25) guarded_present();
-        } else if (!g_reloading && g_drm_used) {
+        } else if (!g_reloading && (g_drm_used || g_lf_used)) {   /* KMS, or the LF1000 MLC layers */
             /* KMS: the plane scans out between commits, so a title that draws into the buffer
                it committed once (SDL without SDL_DOUBLEBUF: the RS-90's Snake) still shows */
             guarded_present();
