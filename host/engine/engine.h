@@ -183,7 +183,7 @@ enum { DEV_FB = 1, DEV_MEM, DEV_GPIO, DEV_DSP, DEV_MIXER, DEV_TTY, DEV_I2C, DEV_
        DEV_TOUCH,                      /* /dev/touchscreen/wm97xx: F200 resistive panel */
        DEV_SND_CTL, DEV_SND_PCM,       /* /dev/snd/controlC0, /dev/snd/pcmC0D0p: ALSA (alsa.c) */
        DEV_DRM,                        /* /dev/dri/card0: KMS (drm.c), OpenDingux 2021+ */
-       DEV_LF_DPC, DEV_LF_MLC, DEV_LF_LAYER };   /* LeapFrog LF1000 display (lf1000.c), Didj */
+       DEV_LF_DPC, DEV_LF_MLC, DEV_LF_LAYER, DEV_LF_GA3D };   /* LeapFrog LF1000 display (lf1000.c), Didj */
 long ts_read(uint32_t buf, uint32_t len);   /* F200 touchscreen: TS_EVENT samples from shm touch state */
 int  ts_pending(void);
 /* Synthetic guest fds MUST stay below FD_SETSIZE (1024): games put device fds in fd_sets

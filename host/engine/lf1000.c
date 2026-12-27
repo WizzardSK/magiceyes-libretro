@@ -121,6 +121,7 @@ int lf_classify(const char *path, int *layer) {
     if (!inited) { inited = 1; layer_defaults(); }
     if (!strcmp(path, "/dev/dpc")) return DEV_LF_DPC;
     if (!strcmp(path, "/dev/mlc")) return DEV_LF_MLC;
+    if (!strcmp(path, "/dev/ga3d")) return DEV_LF_GA3D;   /* the 3D engine's registers (mmap only) */
     if (!strncmp(path, "/dev/layer", 10) && path[10] >= '0' && path[10] < '0' + NLAYER && !path[11]) {
         *layer = path[10] - '0'; return DEV_LF_LAYER;
     }
@@ -129,6 +130,7 @@ int lf_classify(const char *path, int *layer) {
 
 long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     uint32_t nr = cmd & 0xff;
+    if (type == DEV_LF_GA3D) return 0;
     if (type == DEV_LF_DPC) {             /* everything is stored; queries read it back */
         if (nr < 16) {
             if (cmd & 0x80000000u) { if (arg) wr(arg, &g_dpc[nr], 4); return 0; }   /* _IOR */
@@ -188,6 +190,8 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
 /* mmap of a layer fd: offset = the physical address wanted, inside the frame buffer memory */
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
     (void)addr; (void)flags;
+    if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE)   /* /dev/ga3d: plain memory for its registers */
+        return do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
     if (off < FB_PHYS || off + len > (uint64_t)FB_PHYS + FB_SIZE) return -22L;
     if (!g_lfb_guest) {
         long at = do_mmap(0, FB_SIZE, GMAP_ANON | 0x02 /* MAP_PRIVATE */, -1, 0);
