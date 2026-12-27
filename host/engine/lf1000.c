@@ -27,7 +27,7 @@ static const uint32_t fboffset[NLAYER] = { 0, RGB_SIZE + YUV_SIZE, RGB_SIZE };
 static const uint32_t fbsize[NLAYER]   = { RGB_SIZE, FB_SIZE - RGB_SIZE - YUV_SIZE, YUV_SIZE };
 
 struct layer {
-    uint32_t en, addr, hstride, vstride, format, alpha, tpcolor, blend, transp, dirty, enb3d;
+    uint32_t en, set_en, addr, hstride, vstride, format, alpha, tpcolor, blend, transp, dirty, enb3d;
     int32_t top, left, right, bottom;
 };
 static struct layer g_l[NLAYER];
@@ -105,6 +105,15 @@ static void draw_layer(uint16_t *dst, const struct layer *l) {
     }
 }
 
+/* A layer the program never switched on or off shows when its memory holds a picture: the
+   boot loader leaves the layers on (its splash), and libDisplay's 2D path only draws into them. */
+static int layer_has_picture(const struct layer *l) {
+    if (!g_lfb_guest || l->addr < FB_PHYS || l->addr >= FB_PHYS + FB_SIZE) return 0;
+    const uint8_t *p = guest_to_host(g_lfb_guest + (l->addr - FB_PHYS));
+    if (!p) return 0;
+    for (uint32_t i = 0; i < 320u * 240u * 2u; i += 64) if (p[i]) return 1;
+    return 0;
+}
 static void lf_present(void) {
     if (!g_shm) return;
     uint16_t *dst = (uint16_t *)g_shm->pixels;
@@ -112,7 +121,7 @@ static void lf_present(void) {
     for (uint32_t y = 0; y < g_scr_h; y++)
         for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
-        if (g_l[i].en) draw_layer(dst, &g_l[i]);
+        if (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))) draw_layer(dst, &g_l[i]);
     g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
     g_lf_used = 1;
 }
@@ -160,7 +169,7 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     }
     struct layer *l = &g_l[layer];
     switch (nr) {
-    case 8:  l->en = arg; lf_present(); return 0;
+    case 8:  l->en = arg; l->set_en = 1; lf_present(); return 0;
     case 40: return (long)l->en;
     case 9:  l->addr = arg; return 0;
     case 25: return (long)l->addr;
@@ -208,6 +217,7 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
         if (at <= 0 || (unsigned long)at >= 0xfffff000ul) return at;
         g_lfb_guest = (uint32_t)at;
     }
+    g_lf_used = 1;   /* from now on the display is the layers' */
     return (long)(g_lfb_guest + (uint32_t)(off - FB_PHYS));
 }
 
