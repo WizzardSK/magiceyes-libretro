@@ -500,6 +500,18 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     return buf;
 }
 
+/* The OSS nodes the engine serves (devices.c): portaudio's OSS backend stats /dev/dsp before it
+   opens it (the Didj's Brio audio), and a missing node meant "no audio device" */
+static int oss_fake_node(const char *p, struct stat *s) {
+    if (strcmp(p, "/dev/dsp") && strcmp(p, "/dev/mixer")) return 0;
+    memset(s, 0, sizeof *s);
+    s->st_mode = S_IFCHR | 0666;
+#ifndef _WIN32
+    s->st_rdev = !strcmp(p, "/dev/dsp") ? ((14 << 8) | 3) : (14 << 8);
+#endif
+    return 1;
+}
+
 /* Map a guest path to the host path to actually open/stat: SD/NAND games mount first, then rootfs
    (dynamic libs), then the /mnt/tmp redirect (GPEComp temps on Windows), else identity. */
 static void resolve_path(const char *guest, char *out, size_t cap) {
@@ -2156,6 +2168,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         char p[1024]; read_cstr(a0, p, sizeof p);
         struct stat s;
         if (sd_fake_node(p, &s)) { fill_oabi_stat(a1, &s); return 0; }
+        if (oss_fake_node(p, &s)) { fill_oabi_stat(a1, &s); return 0; }
         if (input_fake_node(p, &s)) { fill_oabi_stat(a1, &s); return 0; }
         char hp[PATH_MAX]; resolve_io(p, 0, hp, sizeof hp);
         if (stat(hp, &s)) return LERR(errno); fill_oabi_stat(a1, &s); return 0;
@@ -2185,6 +2198,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         else { read_cstr(a0, p, sizeof p);
                if (sd_fake_node(p, &s)) { fill_stat64(a1, &s); return 0; }   /* SD present (firmware) */
                if (input_fake_node(p, &s)) { fill_stat64(a1, &s); return 0; } /* event0/js0 (SDL joy scan) */
+               if (oss_fake_node(p, &s)) { fill_stat64(a1, &s); return 0; }
                int mf = sysfile_open(p);   /* a faked path: report it as a regular file */
                if (mf) { struct memfile *m = memfd_get(mf); struct stat ms; memset(&ms, 0, sizeof ms);
                          ms.st_mode = S_IFREG | 0644; ms.st_size = m->len; free(m->data); m->used = 0;
