@@ -45,6 +45,14 @@ typedef struct {
     unsigned long white_pixel, black_pixel; int max_maps, min_maps, backing_store; Bool save_unders;
     long root_input_mask;
 } Screen;
+typedef struct { short x, y; unsigned short width, height; } FakeXRectangle;
+/* a GC: Xlib's _XGC starts with ext_data and gid (XGContextFromGC); the rest is ours */
+typedef struct {
+    void *ext_data; unsigned long gid;
+    unsigned long fg, bg; int func, line_width, fill_style, fill_rule, arc_mode;
+    Pixmap tile, stipple, clip_mask; int ts_x, ts_y, clip_x, clip_y;
+    int nclip; FakeXRectangle *clip;   /* nclip < 0: no clip rectangles */
+} FakeGC;
 typedef struct {
     void *ext_data, *private1; int fd, private2, proto_major_version, proto_minor_version; char *vendor;
     XID private3, private4, private5; int private6; XID (*resource_alloc)(void *);
@@ -55,7 +63,7 @@ typedef struct {
     int default_screen, nscreens; Screen *screens; unsigned long motion_buffer, private16;
     int min_keycode, max_keycode; XPointer private17, private18; int private19; char *xdefaults;
     /* ours, past the public part */
-    Screen screen; Visual visual; Depth depth; char gc[64];
+    Screen screen; Visual visual; Depth depth; FakeGC gc[1];
 } Display;
 
 typedef struct { Visual *visual; VisualID visualid; int screen, depth, class_;
@@ -111,6 +119,7 @@ Display *XOpenDisplay(const char *name) {
     d->visual.visualid = VISUAL_ID; d->visual.class_ = 4; /* TrueColor */
     d->visual.red_mask = 0xF800; d->visual.green_mask = 0x07E0; d->visual.blue_mask = 0x001F;
     d->visual.bits_per_rgb = 6; d->visual.map_entries = 64;
+    d->gc->func = 3; d->gc->bg = 0xFFFF; d->gc->nclip = -1; d->gc->arc_mode = 1;   /* GXcopy, black on white */
     d->depth.depth = 16; d->depth.nvisuals = 1; d->depth.visuals = &d->visual;
     Screen *s = &d->screen;
     s->display = d; s->root = ROOT; s->width = SCR_W; s->height = SCR_H; s->mwidth = 92; s->mheight = 55;
@@ -188,69 +197,492 @@ Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; 
 /* pixmaps carry a tag bit, so an image put into one does not land on the screen (Qt 4 fills its
    icons that way: they showed at the top left, Tubularix) */
 #define PIXMAP_TAG 0x10000000ul
-/* pixmaps of the screen's depth keep their pixels (RGB565), so images put into them and copies
-   out of them show (Qt 4's X11 paint engine draws everything into pixmaps, Tubularix) */
+/* pixmaps keep their pixels: RGB565 for every depth above 1, a byte a pixel (0/1) for bitmaps.
+   Qt 4's X11 paint engine draws everything into pixmaps, masks and stipples included, and reads
+   them back with XGetImage (Tubularix) */
 #define MAXPM 512
-static struct { Pixmap id; unsigned w, h; uint16_t *px; } g_pm[MAXPM];
+static struct { Pixmap id; unsigned w, h, depth; uint16_t *px; uint8_t *bits; } g_pm[MAXPM];
 static int pm_find(Pixmap id) {
     for (int i = 0; i < MAXPM; i++) if (g_pm[i].id == id) return i;
     return -1;
 }
-Pixmap XCreatePixmap(Display *d, Drawable w, unsigned wd, unsigned h, unsigned depth) {
-    (void)d; (void)w;
+static Pixmap pm_new(unsigned wd, unsigned h, unsigned depth) {
     Pixmap id = g_next_id++ | PIXMAP_TAG;
-    if (depth > 1 && wd && h && (unsigned long long)wd * h <= 4096ull * 4096ull) {
+    if (wd && h && (unsigned long long)wd * h <= 4096ull * 4096ull) {
         int k = pm_find(0);
-        if (k >= 0 && (g_pm[k].px = calloc((size_t)wd * h, 2))) { g_pm[k].id = id; g_pm[k].w = wd; g_pm[k].h = h; }
+        if (k >= 0) {
+            if (depth == 1) g_pm[k].bits = calloc((size_t)wd * h, 1);
+            else g_pm[k].px = calloc((size_t)wd * h, 2);
+            if (g_pm[k].bits || g_pm[k].px) { g_pm[k].id = id; g_pm[k].w = wd; g_pm[k].h = h; g_pm[k].depth = depth; }
+        }
     }
     return id;
 }
+Pixmap XCreatePixmap(Display *d, Drawable w, unsigned wd, unsigned h, unsigned depth) {
+    (void)d; (void)w; return pm_new(wd, h, depth ? depth : 16);
+}
+/* bitmap data: rows of (w+7)/8 bytes, the first pixel in the low bit */
+static void pm_bits_from_data(int k, const char *data) {
+    unsigned bpl = (g_pm[k].w + 7) / 8;
+    for (unsigned y = 0; y < g_pm[k].h; y++)
+        for (unsigned x = 0; x < g_pm[k].w; x++) {
+            int b = ((const uint8_t *)data)[y * bpl + x / 8] >> (x & 7) & 1;
+            if (g_pm[k].bits) g_pm[k].bits[(size_t)y * g_pm[k].w + x] = (uint8_t)b;
+        }
+}
 Pixmap XCreateBitmapFromData(Display *d, Drawable w, const char *data, unsigned wd, unsigned h) {
-    (void)d; (void)w; (void)data; (void)wd; (void)h; return g_next_id++ | PIXMAP_TAG;
+    (void)d; (void)w;
+    Pixmap id = pm_new(wd, h, 1);
+    int k = pm_find(id);
+    if (k >= 0 && data) pm_bits_from_data(k, data);
+    return id;
+}
+Pixmap XCreatePixmapFromBitmapData(Display *d, Drawable w, char *data, unsigned wd, unsigned h,
+                                   unsigned long fg, unsigned long bg, unsigned depth) {
+    (void)d; (void)w;
+    Pixmap id = pm_new(wd, h, depth);
+    int k = pm_find(id);
+    if (k < 0 || !data) return id;
+    unsigned bpl = (wd + 7) / 8;
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < wd; x++) {
+            int b = ((const uint8_t *)data)[y * bpl + x / 8] >> (x & 7) & 1;
+            if (g_pm[k].bits) g_pm[k].bits[(size_t)y * wd + x] = (uint8_t)b;
+            else if (g_pm[k].px) g_pm[k].px[(size_t)y * wd + x] = (uint16_t)(b ? fg : bg);
+        }
+    return id;
 }
 Cursor XCreatePixmapCursor(Display *d, Pixmap s, Pixmap m, void *fg, void *bg, unsigned x, unsigned y) {
     (void)d; (void)s; (void)m; (void)fg; (void)bg; (void)x; (void)y; return g_next_id++;
 }
 Cursor XCreateFontCursor(Display *d, unsigned shape) { (void)d; (void)shape; return g_next_id++; }
-/* GCs: only the foreground is kept (for the fills), in a word of the 64 bytes clients see as
-   opaque; the display's default GC draws black */
-#define GC_FG(gc) (((unsigned long *)(gc))[15])
-void *XCreateGC(Display *d, Drawable w, unsigned long mask, void *v) {
-    (void)d; (void)w;
-    unsigned long *gc = calloc(1, 64);
-    if (!gc) return d->gc;
-    if ((mask & 4) && v) GC_FG(gc) = ((unsigned long *)v)[2];   /* XGCValues: function, plane_mask, foreground */
-    return gc;
+
+/* GCs: what drawing reads (FakeGC, before Display). XGCValues as Xlib lays it out */
+typedef struct {
+    int function; unsigned long plane_mask, foreground, background;
+    int line_width, line_style, cap_style, join_style, fill_style, fill_rule, arc_mode;
+    Pixmap tile, stipple; int ts_x_origin, ts_y_origin; Font font; int subwindow_mode;
+    Bool graphics_exposures; int clip_x_origin, clip_y_origin; Pixmap clip_mask; int dash_offset; char dashes;
+} FakeXGCValues;
+typedef struct { short x, y; } FakeXPoint;
+typedef struct { short x1, y1, x2, y2; } FakeXSegment;
+typedef struct { short x, y; unsigned short width, height; short angle1, angle2; } FakeXArc;
+static void gc_defaults(FakeGC *g) {
+    memset(g, 0, sizeof *g);
+    g->func = 3; g->bg = 1; g->nclip = -1; g->arc_mode = 1;
 }
-int XSetForeground(Display *d, void *gc, unsigned long fg) { (void)d; if (gc) GC_FG(gc) = fg; return 1; }
-int XFreeGC(Display *d, void *gc) { if (gc && gc != (void *)d->gc) free(gc); return 1; }
+static void gc_clear_clip(FakeGC *g) { free(g->clip); g->clip = NULL; g->nclip = -1; g->clip_mask = 0; }
+static void gc_apply(FakeGC *g, unsigned long m, const FakeXGCValues *v) {
+    if (!g || !v) return;
+    if (m & (1ul << 0)) g->func = v->function & 15;
+    if (m & (1ul << 2)) g->fg = v->foreground;
+    if (m & (1ul << 3)) g->bg = v->background;
+    if (m & (1ul << 4)) g->line_width = v->line_width;
+    if (m & (1ul << 8)) g->fill_style = v->fill_style;
+    if (m & (1ul << 9)) g->fill_rule = v->fill_rule;
+    if (m & (1ul << 10)) g->tile = v->tile;
+    if (m & (1ul << 11)) g->stipple = v->stipple;
+    if (m & (1ul << 12)) g->ts_x = v->ts_x_origin;
+    if (m & (1ul << 13)) g->ts_y = v->ts_y_origin;
+    if (m & (1ul << 17)) g->clip_x = v->clip_x_origin;
+    if (m & (1ul << 18)) g->clip_y = v->clip_y_origin;
+    if (m & (1ul << 19)) { gc_clear_clip(g); g->clip_mask = v->clip_mask; }
+    if (m & (1ul << 22)) g->arc_mode = v->arc_mode;
+}
+void *XCreateGC(Display *d, Drawable w, unsigned long mask, FakeXGCValues *v) {
+    (void)w;
+    FakeGC *g = malloc(sizeof *g);
+    if (!g) return d->gc;
+    gc_defaults(g); g->gid = g_next_id++;
+    gc_apply(g, mask, v);
+    return g;
+}
+int XChangeGC(Display *d, FakeGC *g, unsigned long mask, FakeXGCValues *v) { (void)d; gc_apply(g, mask, v); return 1; }
+Status XGetGCValues(Display *d, FakeGC *g, unsigned long mask, FakeXGCValues *v) {
+    (void)d; (void)mask;
+    if (!g || !v) return 0;
+    memset(v, 0, sizeof *v);
+    v->function = g->func; v->plane_mask = ~0ul; v->foreground = g->fg; v->background = g->bg;
+    v->line_width = g->line_width; v->fill_style = g->fill_style; v->fill_rule = g->fill_rule;
+    v->tile = g->tile; v->stipple = g->stipple; v->ts_x_origin = g->ts_x; v->ts_y_origin = g->ts_y;
+    v->clip_x_origin = g->clip_x; v->clip_y_origin = g->clip_y; v->arc_mode = g->arc_mode;
+    return 1;
+}
+int XCopyGC(Display *d, FakeGC *src, unsigned long mask, FakeGC *dst) {
+    (void)d; (void)mask;
+    if (!src || !dst || src == dst) return 1;
+    unsigned long gid = dst->gid;
+    free(dst->clip);
+    *dst = *src; dst->gid = gid;
+    if (src->clip && src->nclip > 0) {
+        dst->clip = malloc((size_t)src->nclip * sizeof(FakeXRectangle));
+        if (dst->clip) memcpy(dst->clip, src->clip, (size_t)src->nclip * sizeof(FakeXRectangle));
+        else dst->nclip = 0;
+    } else dst->clip = NULL;
+    return 1;
+}
+int XSetForeground(Display *d, FakeGC *g, unsigned long v) { (void)d; if (g) g->fg = v; return 1; }
+int XSetBackground(Display *d, FakeGC *g, unsigned long v) { (void)d; if (g) g->bg = v; return 1; }
+int XSetFunction(Display *d, FakeGC *g, int f) { (void)d; if (g) g->func = f & 15; return 1; }
+int XSetFillStyle(Display *d, FakeGC *g, int s) { (void)d; if (g) g->fill_style = s; return 1; }
+int XSetFillRule(Display *d, FakeGC *g, int r) { (void)d; if (g) g->fill_rule = r; return 1; }
+int XSetArcMode(Display *d, FakeGC *g, int m) { (void)d; if (g) g->arc_mode = m; return 1; }
+int XSetStipple(Display *d, FakeGC *g, Pixmap p) { (void)d; if (g) g->stipple = p; return 1; }
+int XSetTile(Display *d, FakeGC *g, Pixmap p) { (void)d; if (g) g->tile = p; return 1; }
+int XSetTSOrigin(Display *d, FakeGC *g, int x, int y) { (void)d; if (g) { g->ts_x = x; g->ts_y = y; } return 1; }
+int XSetLineAttributes(Display *d, FakeGC *g, unsigned w, int style, int cap, int join) {
+    (void)d; (void)style; (void)cap; (void)join; if (g) g->line_width = (int)w; return 1;
+}
+int XSetState(Display *d, FakeGC *g, unsigned long fg, unsigned long bg, int f, unsigned long pm) {
+    (void)d; (void)pm; if (g) { g->fg = fg; g->bg = bg; g->func = f & 15; } return 1;
+}
+int XSetPlaneMask(Display *d, FakeGC *g, unsigned long pm) { (void)d; (void)g; (void)pm; return 1; }
+int XSetClipMask(Display *d, FakeGC *g, Pixmap p) { (void)d; if (g) { gc_clear_clip(g); g->clip_mask = p; } return 1; }
+int XSetClipOrigin(Display *d, FakeGC *g, int x, int y) { (void)d; if (g) { g->clip_x = x; g->clip_y = y; } return 1; }
+int XSetClipRectangles(Display *d, FakeGC *g, int x, int y, FakeXRectangle *r, int n, int order) {
+    (void)d; (void)order;
+    if (!g) return 1;
+    gc_clear_clip(g);
+    g->clip_x = x; g->clip_y = y; g->nclip = 0;
+    if (n > 0 && r && (g->clip = malloc((size_t)n * sizeof *r))) { memcpy(g->clip, r, (size_t)n * sizeof *r); g->nclip = n; }
+    return 1;
+}
+unsigned long XGContextFromGC(FakeGC *g) { return g ? g->gid : 0; }
+int XFreeGC(Display *d, FakeGC *g) { if (g && g != d->gc) { free(g->clip); free(g); } return 1; }
+
+/* ---- drawing ---- */
 static int screen_changed(int big);
-static void fill_rect(Drawable w, void *gc, int x, int y, int wd, int ht) {
-    uint16_t *dst; int stride, tw, th;
-    if (w & PIXMAP_TAG) {
-        int k = pm_find(w);
-        if (k < 0 || !g_pm[k].px) return;
-        dst = g_pm[k].px; stride = tw = (int)g_pm[k].w; th = (int)g_pm[k].h;
-    } else {
-        if (!g_shm) shm_attach();
-        if (!g_shm) return;
-        dst = (uint16_t *)g_shm->pixels; stride = GP2XSHM_MAXW; tw = SCR_W; th = SCR_H;
+typedef struct { uint16_t *px; uint8_t *bits; int stride, w, h, screen; } Target;
+static int target_of(Drawable dr, Target *t) {
+    memset(t, 0, sizeof *t);
+    if (dr & PIXMAP_TAG) {
+        int k = pm_find(dr);
+        if (k < 0) return 0;
+        t->px = g_pm[k].px; t->bits = g_pm[k].bits; t->stride = t->w = (int)g_pm[k].w; t->h = (int)g_pm[k].h;
+        return t->px || t->bits;
     }
-    if (x < 0) { wd += x; x = 0; }
+    if (!g_shm) shm_attach();
+    if (!g_shm) return 0;
+    t->px = (uint16_t *)g_shm->pixels; t->stride = GP2XSHM_MAXW; t->w = SCR_W; t->h = SCR_H; t->screen = 1;
+    return 1;
+}
+static void target_done(const Target *t) { if (t->screen) screen_changed(0); }
+static inline unsigned tget(const Target *t, int x, int y) {
+    return t->bits ? t->bits[(size_t)y * t->stride + x] : t->px[(size_t)y * t->stride + x];
+}
+static inline unsigned rop(int f, unsigned s, unsigned d) {
+    switch (f) {
+    case 0: return 0; case 1: return s & d; case 2: return s & ~d; case 3: return s;
+    case 4: return ~s & d; case 5: return d; case 6: return s ^ d; case 7: return s | d;
+    case 8: return ~(s | d); case 9: return ~(s ^ d); case 10: return ~d; case 11: return s | ~d;
+    case 12: return ~s; case 13: return ~s | d; case 14: return ~(s & d); default: return ~0u;
+    }
+}
+static inline void tput(const Target *t, int x, int y, unsigned v, int f) {
+    size_t i = (size_t)y * t->stride + x;
+    if (t->bits) t->bits[i] = (uint8_t)((f == 3 ? v : rop(f, v, t->bits[i])) & 1);
+    else t->px[i] = (uint16_t)(f == 3 ? v : rop(f, v, t->px[i]));
+}
+/* a pixel of a bitmap (clip masks, stipples): outside it is 0 */
+static int pm_bit(Pixmap p, int x, int y) {
+    int k = pm_find(p);
+    if (k < 0 || x < 0 || y < 0 || x >= (int)g_pm[k].w || y >= (int)g_pm[k].h) return 0;
+    size_t i = (size_t)y * g_pm[k].w + x;
+    return g_pm[k].bits ? g_pm[k].bits[i] : g_pm[k].px[i] != 0;
+}
+/* the parts of [x0,x1) on row y the GC's clip rectangles leave: pairs into out, their count */
+#define MAXSPANS 64
+static int clip_spans(const FakeGC *g, int y, int x0, int x1, int *out) {
+    if (!g || g->nclip < 0) { out[0] = x0; out[1] = x1; return 1; }
+    int n = 0;
+    for (int i = 0; i < g->nclip && n < MAXSPANS; i++) {
+        const FakeXRectangle *r = &g->clip[i];
+        int ry = r->y + g->clip_y, rx = r->x + g->clip_x;
+        if (y < ry || y >= ry + r->height) continue;
+        int a = x0 > rx ? x0 : rx, b = x1 < rx + r->width ? x1 : rx + r->width;
+        if (a < b) { out[2 * n] = a; out[2 * n + 1] = b; n++; }
+    }
+    return n;
+}
+static inline int mask_ok(const FakeGC *g, int mk, int x, int y) {
+    return mk < 0 || pm_bit(g->clip_mask, x - g->clip_x, y - g->clip_y);
+}
+/* what the GC paints at (x,y): 0 = nothing (stipple off), else 1 with *v the value */
+static inline int gc_paint(const FakeGC *g, const Target *t, int x, int y, unsigned *v) {
+    unsigned fg = t->bits ? (unsigned)(g->fg & 1) : (unsigned)g->fg;
+    switch (g->fill_style) {
+    case 1: {   /* FillTiled */
+        int k = pm_find(g->tile);
+        if (k < 0) break;
+        int tw = (int)g_pm[k].w, th = (int)g_pm[k].h;
+        int tx = ((x - g->ts_x) % tw + tw) % tw, ty = ((y - g->ts_y) % th + th) % th;
+        size_t i = (size_t)ty * tw + tx;
+        *v = g_pm[k].px ? g_pm[k].px[i] : g_pm[k].bits[i] ? fg : (unsigned)g->bg;
+        return 1;
+    }
+    case 2: case 3: {   /* FillStippled, FillOpaqueStippled */
+        int k = pm_find(g->stipple);
+        if (k < 0) break;
+        int tw = (int)g_pm[k].w, th = (int)g_pm[k].h;
+        int tx = ((x - g->ts_x) % tw + tw) % tw, ty = ((y - g->ts_y) % th + th) % th;
+        size_t i = (size_t)ty * tw + tx;
+        int on = g_pm[k].bits ? g_pm[k].bits[i] : g_pm[k].px[i] != 0;
+        if (on) { *v = fg; return 1; }
+        if (g->fill_style == 2) return 0;
+        *v = t->bits ? (unsigned)(g->bg & 1) : (unsigned)g->bg;
+        return 1;
+    }
+    }
+    *v = fg;
+    return 1;
+}
+/* fill [x0,x1) of row y with the GC */
+static void span(const Target *t, const FakeGC *g, int y, int x0, int x1) {
+    if (y < 0 || y >= t->h) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 > t->w) x1 = t->w;
+    if (x0 >= x1) return;
+    int sp[2 * MAXSPANS], n = clip_spans(g, y, x0, x1, sp);
+    int mk = g->clip_mask ? pm_find(g->clip_mask) : -1;
+    if (g->clip_mask && mk < 0) return;
+    for (int s = 0; s < n; s++) {
+        int a = sp[2 * s], b = sp[2 * s + 1];
+        if (mk < 0 && g->fill_style == 0 && g->func == 3 && t->px) {
+            uint16_t c = (uint16_t)g->fg, *o = t->px + (size_t)y * t->stride;
+            for (int x = a; x < b; x++) o[x] = c;
+            continue;
+        }
+        for (int x = a; x < b; x++) {
+            unsigned v;
+            if (mask_ok(g, mk, x, y) && gc_paint(g, t, x, y, &v)) tput(t, x, y, v, g->func);
+        }
+    }
+}
+static void fill_rect(const Target *t, const FakeGC *g, int x, int y, int wd, int ht) {
     if (y < 0) { ht += y; y = 0; }
-    if (x + wd > tw) wd = tw - x;
-    if (y + ht > th) ht = th - y;
-    if (wd <= 0 || ht <= 0) return;
-    uint16_t c = (uint16_t)(gc ? GC_FG(gc) : 0);
-    for (int r = 0; r < ht; r++) { uint16_t *o = dst + (size_t)(y + r) * stride + x; for (int i = 0; i < wd; i++) o[i] = c; }
-    if (!(w & PIXMAP_TAG)) screen_changed(0);
+    if (y + ht > t->h) ht = t->h - y;
+    for (int r = 0; r < ht; r++) span(t, g, y + r, x, x + wd);
 }
-int XFillRectangle(Display *d, Drawable w, void *gc, int x, int y, unsigned wd, unsigned ht) {
-    (void)d; fill_rect(w, gc, x, y, (int)wd, (int)ht); return 1;
+int XFillRectangle(Display *d, Drawable w, FakeGC *g, int x, int y, unsigned wd, unsigned ht) {
+    Target t; if (!target_of(w, &t)) return 1;
+    fill_rect(&t, g ? g : d->gc, x, y, (int)wd, (int)ht); target_done(&t); return 1;
 }
-typedef struct { short x, y; unsigned short width, height; } FakeXRectangle;
-int XFillRectangles(Display *d, Drawable w, void *gc, FakeXRectangle *r, int n) {
-    (void)d; for (int i = 0; r && i < n; i++) fill_rect(w, gc, r[i].x, r[i].y, r[i].width, r[i].height); return 1;
+int XFillRectangles(Display *d, Drawable w, FakeGC *g, FakeXRectangle *r, int n) {
+    Target t; if (!target_of(w, &t)) return 1;
+    for (int i = 0; r && i < n; i++) fill_rect(&t, g ? g : d->gc, r[i].x, r[i].y, r[i].width, r[i].height);
+    target_done(&t); return 1;
+}
+/* polygons: scanlines through the pixel centres, even-odd or winding (16.16 fixed point) */
+static int cmp_xw(const void *a, const void *b) {
+    long x = ((const long *)a)[0], y = ((const long *)b)[0];
+    return x < y ? -1 : x > y;
+}
+static void fill_poly(const Target *t, const FakeGC *g, const long *px, const long *py, int n, int winding) {
+    if (n < 3) return;
+    long miny = py[0], maxy = py[0];
+    for (int i = 1; i < n; i++) { if (py[i] < miny) miny = py[i]; if (py[i] > maxy) maxy = py[i]; }
+    int y0 = (int)(miny >> 16), y1 = (int)((maxy + 65535) >> 16);
+    if (y0 < 0) y0 = 0;
+    if (y1 > t->h) y1 = t->h;
+    long *xs = malloc((size_t)n * 2 * sizeof *xs);
+    if (!xs) return;
+    for (int y = y0; y < y1; y++) {
+        long yc = ((long)y << 16) + 32768;
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int j = i + 1 == n ? 0 : i + 1;
+            long ya = py[i], yb = py[j];
+            if (ya == yb) continue;
+            int dir = ya < yb ? 1 : -1;
+            if (dir < 0) { long tmp = ya; ya = yb; yb = tmp; }
+            if (yc < ya || yc >= yb) continue;
+            long xa = dir > 0 ? px[i] : px[j], xb = dir > 0 ? px[j] : px[i];
+            xs[2 * m] = xa + (long)((long long)(yc - ya) * (xb - xa) / (yb - ya));
+            xs[2 * m + 1] = dir;
+            m++;
+        }
+        if (m < 2) continue;
+        qsort(xs, (size_t)m, 2 * sizeof *xs, cmp_xw);
+        int wn = 0;
+        for (int i = 0; i + 1 < m; i++) {
+            wn += (int)xs[2 * i + 1];
+            int in = winding ? wn != 0 : (i & 1) == 0;
+            if (!in) continue;
+            /* pixels whose centre lies in [xa, xb) */
+            int a = (int)((xs[2 * i] + 32767) >> 16), b = (int)((xs[2 * i + 2] + 32767) >> 16);
+            if (a < b) span(t, g, y, a, b);
+        }
+    }
+    free(xs);
+}
+int XFillPolygon(Display *d, Drawable w, FakeGC *g, FakeXPoint *p, int n, int shape, int mode) {
+    (void)shape;
+    Target t; if (!target_of(w, &t) || n < 3 || !p) return 1;
+    if (!g) g = d->gc;
+    long *pts = malloc((size_t)n * 2 * sizeof *pts);
+    if (!pts) return 1;
+    long x = 0, y = 0;
+    for (int i = 0; i < n; i++) {
+        if (mode == 1 && i) { x += p[i].x; y += p[i].y; } else { x = p[i].x; y = p[i].y; }
+        pts[i] = x << 16; pts[n + i] = y << 16;
+    }
+    fill_poly(&t, g, pts, pts + n, n, g->fill_rule == 1);
+    free(pts); target_done(&t); return 1;
+}
+static long long ceil_div(long long a, long long b) { return a >= 0 ? (a + b - 1) / b : -((-a) / b); }
+static unsigned isqrt(unsigned long long v) {
+    unsigned long long r = 0, b = 1ull << 62;
+    while (b > v) b >>= 2;
+    while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
+    return (unsigned)r;
+}
+/* lines: one pixel wide by Bresenham, wider ones as a filled quad */
+static void draw_line(const Target *t, const FakeGC *g, int x0, int y0, int x1, int y1) {
+    int lw = g->line_width;
+    if (lw > 1) {
+        long dx = x1 - x0, dy = y1 - y0;
+        unsigned long long sq = (unsigned long long)(dx * dx + dy * dy);
+        unsigned long long len = sq < (1ull << 31) ? isqrt(sq << 32) : (unsigned long long)isqrt(sq) << 16;   /* 16.16 */
+        if (!len) { fill_rect(t, g, x0 - lw / 2, y0 - lw / 2, lw, lw); return; }
+        long nx = (long)(-dy * ((long long)lw << 31) / len), ny = (long)(dx * ((long long)lw << 31) / len);   /* half width, 16.16 */
+        long px[4] = { ((long)x0 << 16) + 32768 + nx, ((long)x1 << 16) + 32768 + nx, ((long)x1 << 16) + 32768 - nx, ((long)x0 << 16) + 32768 - nx };
+        long py[4] = { ((long)y0 << 16) + 32768 + ny, ((long)y1 << 16) + 32768 + ny, ((long)y1 << 16) + 32768 - ny, ((long)y0 << 16) + 32768 - ny };
+        fill_poly(t, g, px, py, 4, 0);
+        return;
+    }
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (int guard = 0; guard < 65536; guard++) {
+        span(t, g, y0, x0, x0 + 1);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+int XDrawLine(Display *d, Drawable w, FakeGC *g, int x0, int y0, int x1, int y1) {
+    Target t; if (!target_of(w, &t)) return 1;
+    draw_line(&t, g ? g : d->gc, x0, y0, x1, y1); target_done(&t); return 1;
+}
+int XDrawLines(Display *d, Drawable w, FakeGC *g, FakeXPoint *p, int n, int mode) {
+    Target t; if (!target_of(w, &t) || !p || n < 1) return 1;
+    if (!g) g = d->gc;
+    int x = p[0].x, y = p[0].y;
+    if (n == 1) span(&t, g, y, x, x + 1);
+    for (int i = 1; i < n; i++) {
+        int nx = mode == 1 ? x + p[i].x : p[i].x, ny = mode == 1 ? y + p[i].y : p[i].y;
+        draw_line(&t, g, x, y, nx, ny); x = nx; y = ny;
+    }
+    target_done(&t); return 1;
+}
+int XDrawSegments(Display *d, Drawable w, FakeGC *g, FakeXSegment *s, int n) {
+    Target t; if (!target_of(w, &t) || !s) return 1;
+    for (int i = 0; i < n; i++) draw_line(&t, g ? g : d->gc, s[i].x1, s[i].y1, s[i].x2, s[i].y2);
+    target_done(&t); return 1;
+}
+static void draw_rect(const Target *t, const FakeGC *g, int x, int y, int wd, int ht) {
+    if (g->line_width <= 1) {
+        span(t, g, y, x, x + wd + 1); if (ht) span(t, g, y + ht, x, x + wd + 1);
+        for (int r = 1; r < ht; r++) { span(t, g, y + r, x, x + 1); if (wd) span(t, g, y + r, x + wd, x + wd + 1); }
+        return;
+    }
+    draw_line(t, g, x, y, x + wd, y); draw_line(t, g, x + wd, y, x + wd, y + ht);
+    draw_line(t, g, x + wd, y + ht, x, y + ht); draw_line(t, g, x, y + ht, x, y);
+}
+int XDrawRectangle(Display *d, Drawable w, FakeGC *g, int x, int y, unsigned wd, unsigned ht) {
+    Target t; if (!target_of(w, &t)) return 1;
+    draw_rect(&t, g ? g : d->gc, x, y, (int)wd, (int)ht); target_done(&t); return 1;
+}
+int XDrawRectangles(Display *d, Drawable w, FakeGC *g, FakeXRectangle *r, int n) {
+    Target t; if (!target_of(w, &t) || !r) return 1;
+    for (int i = 0; i < n; i++) draw_rect(&t, g ? g : d->gc, r[i].x, r[i].y, r[i].width, r[i].height);
+    target_done(&t); return 1;
+}
+int XDrawPoint(Display *d, Drawable w, FakeGC *g, int x, int y) {
+    Target t; if (!target_of(w, &t)) return 1;
+    span(&t, g ? g : d->gc, y, x, x + 1); target_done(&t); return 1;
+}
+int XDrawPoints(Display *d, Drawable w, FakeGC *g, FakeXPoint *p, int n, int mode) {
+    Target t; if (!target_of(w, &t) || !p) return 1;
+    int x = 0, y = 0;
+    for (int i = 0; i < n; i++) {
+        if (mode == 1 && i) { x += p[i].x; y += p[i].y; } else { x = p[i].x; y = p[i].y; }
+        span(&t, g ? g : d->gc, y, x, x + 1);
+    }
+    target_done(&t); return 1;
+}
+/* arcs: angles in 1/64 degree from three o'clock, counter-clockwise. sin/cos without libm */
+static long fsin16(long a64) {   /* sin of a64/64 degrees, 16.16 */
+    long a = a64 % (360 * 64); if (a < 0) a += 360 * 64;
+    int neg = 0;
+    if (a >= 180 * 64) { a -= 180 * 64; neg = 1; }
+    if (a > 90 * 64) a = 180 * 64 - a;
+    /* Bhaskara I: sin(x) ~ 4x(180-x) / (40500 - x(180-x)), x in degrees */
+    long long x = a, p = x * (180 * 64 - x);
+    long v = (long)((4 * p << 16) / (40500ll * 64 * 64 - p));
+    return neg ? -v : v;
+}
+static long fcos16(long a64) { return fsin16(a64 + 90 * 64); }
+/* the outline of an arc as points (16.16), the centre too when pie is set */
+static int arc_points(const FakeXArc *a, int pie, long *px, long *py, int max) {
+    long cx = ((long)a->x << 16) + ((long)a->width << 15), cy = ((long)a->y << 16) + ((long)a->height << 15);
+    long rx = (long)a->width << 15, ry = (long)a->height << 15;
+    long a1 = a->angle1, a2 = a->angle2;
+    if (a2 > 360 * 64) a2 = 360 * 64;
+    if (a2 < -360 * 64) a2 = -360 * 64;
+    int steps = max - 2, n = 0;
+    if (pie) { px[n] = cx; py[n] = cy; n++; }
+    for (int i = 0; i <= steps; i++) {
+        long ang = a1 + a2 * i / steps;
+        px[n] = cx + (long)((long long)rx * fcos16(ang) >> 16);
+        py[n] = cy - (long)((long long)ry * fsin16(ang) >> 16);
+        n++;
+    }
+    return n;
+}
+#define ARCPTS 66
+int XFillArc(Display *d, Drawable w, FakeGC *g, int x, int y, unsigned wd, unsigned ht, int a1, int a2) {
+    Target t; if (!target_of(w, &t) || !wd || !ht) return 1;
+    if (!g) g = d->gc;
+    if (a2 >= 360 * 64 || a2 <= -360 * 64) {   /* an ellipse: rows of pixel centres inside it */
+        long long rx = wd, ry = ht;   /* doubled radii */
+        for (unsigned r = 0; r < ht; r++) {
+            long long dy = 2 * (long long)r + 1 - ry;   /* doubled distance from the centre */
+            if (dy * dy >= ry * ry) continue;
+            /* half width, doubled, 16.16: rx * sqrt(1 - dy^2/ry^2) */
+            unsigned long long v = (unsigned long long)((ry * ry - dy * dy) * rx * rx / (ry * ry));
+            long long hw = (long long)isqrt(v << 32);
+            long long cx2 = (2 * (long long)x + (long long)wd) << 16;   /* doubled centre */
+            /* pixel i is in when its doubled centre 2i+1 lies between cx2 - hw and cx2 + hw */
+            int a = (int)ceil_div(cx2 - hw - 65536, 131072), b = (int)ceil_div(cx2 + hw - 65536, 131072);
+            span(&t, g, y + (int)r, a, b);
+        }
+    } else {
+        FakeXArc arc = { (short)x, (short)y, (unsigned short)wd, (unsigned short)ht, (short)a1, (short)a2 };
+        long px[ARCPTS + 1], py[ARCPTS + 1];
+        int n = arc_points(&arc, g->arc_mode == 1, px, py, ARCPTS);
+        fill_poly(&t, g, px, py, n, 0);
+    }
+    target_done(&t); return 1;
+}
+int XFillArcs(Display *d, Drawable w, FakeGC *g, FakeXArc *a, int n) {
+    for (int i = 0; a && i < n; i++) XFillArc(d, w, g, a[i].x, a[i].y, a[i].width, a[i].height, a[i].angle1, a[i].angle2);
+    return 1;
+}
+int XDrawArc(Display *d, Drawable w, FakeGC *g, int x, int y, unsigned wd, unsigned ht, int a1, int a2) {
+    Target t; if (!target_of(w, &t)) return 1;
+    if (!g) g = d->gc;
+    FakeXArc arc = { (short)x, (short)y, (unsigned short)wd, (unsigned short)ht, (short)a1, (short)a2 };
+    long px[ARCPTS + 1], py[ARCPTS + 1];
+    int n = arc_points(&arc, 0, px, py, ARCPTS);
+    for (int i = 1; i < n; i++)
+        draw_line(&t, g, (int)(px[i - 1] >> 16), (int)(py[i - 1] >> 16), (int)(px[i] >> 16), (int)(py[i] >> 16));
+    target_done(&t); return 1;
+}
+int XDrawArcs(Display *d, Drawable w, FakeGC *g, FakeXArc *a, int n) {
+    for (int i = 0; a && i < n; i++) XDrawArc(d, w, g, a[i].x, a[i].y, a[i].width, a[i].height, a[i].angle1, a[i].angle2);
+    return 1;
 }
 Status XGetWindowAttributes(Display *d, Window w, XWindowAttributes *a) {
     (void)w; memset(a, 0, sizeof *a);
@@ -713,7 +1145,7 @@ int XcursorGetDefaultSize(Display *d) { (void)d; return 16; }
 char *XcursorGetTheme(Display *d) { (void)d; return NULL; }
 int XcursorSetTheme(Display *d, const char *t) { (void)d; (void)t; return 1; }
 
-int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht);
+int XPutImage(Display *d, Drawable w, FakeGC *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht);
 /* MIT-SHM pixmaps: the client's own memory, so a copy from one to a window can be shown.
    Qt 4.6's raster graphics system draws each window into one and copies it (Tubularix) */
 #define MAXSHMPM 8
@@ -730,13 +1162,72 @@ int XFreePixmap(Display *d, Pixmap p) {
     (void)d;
     for (int i = 0; i < MAXSHMPM; i++) if (g_shmpm[i].id == p) g_shmpm[i].id = 0;
     int k = pm_find(p);
-    if (k >= 0 && p) { free(g_pm[k].px); g_pm[k].px = NULL; g_pm[k].id = 0; }
+    if (k >= 0 && p) { free(g_pm[k].px); free(g_pm[k].bits); g_pm[k].px = NULL; g_pm[k].bits = NULL; g_pm[k].id = 0; }
     return 1;
 }
-/* XCopyArea: only from a shared-memory pixmap to a window is drawn; the rest only shows in the log */
-int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy) {
+/* copies between drawables of one depth, through the GC's clip and function; an overlapping
+   copy within one drawable goes through a temporary buffer */
+static void copy_area(const Target *s, const Target *t, const FakeGC *g, int sx, int sy, int w, int h, int dx, int dy,
+                      int plane, unsigned long planebit) {
+    if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+    if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+    if (sx + w > s->w) w = s->w - sx;
+    if (sy + h > s->h) h = s->h - sy;
+    if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+    if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+    if (dx + w > t->w) w = t->w - dx;
+    if (dy + h > t->h) h = t->h - dy;
+    if (w <= 0 || h <= 0) return;
+    Target src = *s;
+    uint16_t *tmp16 = NULL; uint8_t *tmp8 = NULL;
+    if ((s->px && s->px == t->px) || (s->bits && s->bits == t->bits)) {   /* the same drawable */
+        if (s->px) {
+            if (!(tmp16 = malloc((size_t)w * h * 2))) return;
+            for (int r = 0; r < h; r++) memcpy(tmp16 + (size_t)r * w, s->px + (size_t)(sy + r) * s->stride + sx, (size_t)w * 2);
+            src.px = tmp16;
+        } else {
+            if (!(tmp8 = malloc((size_t)w * h))) return;
+            for (int r = 0; r < h; r++) memcpy(tmp8 + (size_t)r * w, s->bits + (size_t)(sy + r) * s->stride + sx, (size_t)w);
+            src.bits = tmp8;
+        }
+        src.stride = w; src.w = w; src.h = h; sx = sy = 0;
+    }
+    int mk = g->clip_mask ? pm_find(g->clip_mask) : -1;
+    int plain = mk < 0 && !g->clip_mask && g->func == 3 && !plane;
+    for (int r = 0; r < h; r++) {
+        int sp[2 * MAXSPANS], n = clip_spans(g, dy + r, dx, dx + w, sp);
+        for (int k = 0; k < n; k++) {
+            int a = sp[2 * k], b = sp[2 * k + 1];
+            int ox = sx + (a - dx), oy = sy + r;
+            if (plain && src.px && t->px) {
+                memcpy(t->px + (size_t)(dy + r) * t->stride + a, src.px + (size_t)oy * src.stride + ox, (size_t)(b - a) * 2);
+                continue;
+            }
+            if (plain && src.bits && t->bits) {
+                memcpy(t->bits + (size_t)(dy + r) * t->stride + a, src.bits + (size_t)oy * src.stride + ox, (size_t)(b - a));
+                continue;
+            }
+            if (g->clip_mask && mk < 0) continue;
+            for (int x = a; x < b; x++) {
+                if (!mask_ok(g, mk, x, dy + r)) continue;
+                unsigned v = tget(&src, ox + (x - a), oy);
+                if (plane) {   /* XCopyPlane: the plane's bit picks the foreground or the background */
+                    int on = src.bits ? (int)v : (v & planebit) != 0;
+                    if (plane == 2 && !on) continue;   /* a stipple-like copy leaves the background */
+                    v = on ? (unsigned)g->fg : (unsigned)g->bg;
+                    if (t->bits) v &= 1;
+                } else if (src.bits && t->px) v = v ? (unsigned)g->fg : (unsigned)g->bg;
+                else if (src.px && t->bits) v = v != 0;
+                tput(t, x, dy + r, v, g->func);
+            }
+        }
+    }
+    free(tmp16); free(tmp8);
+}
+int XCopyArea(Display *d, Drawable src, Drawable dst, FakeGC *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy) {
     if (xlog()) fprintf(stderr, "fakex11: XCopyArea %lx -> %lx %ux%u %d,%d -> %d,%d\n", src, dst, w, h, sx, sy, dx, dy);
     if (!src) return 1;
+    if (!gc) gc = d->gc;
     for (int i = 0; i < MAXSHMPM; i++) {
         if (g_shmpm[i].id != src || !g_shmpm[i].data) continue;
         XImage im; memset(&im, 0, sizeof im);
@@ -745,26 +1236,24 @@ int XCopyArea(Display *d, Drawable src, Drawable dst, void *gc, int sx, int sy, 
         im.depth = (int)g_shmpm[i].depth; im.bits_per_pixel = (int)bpp;
         im.bytes_per_line = (int)((g_shmpm[i].w * bpp / 8 + 3) & ~3u);
         im.red_mask = bpp == 32 ? 0xff0000 : 0xf800; im.green_mask = bpp == 32 ? 0xff00 : 0x7e0; im.blue_mask = bpp == 32 ? 0xff : 0x1f;
-        if (sx < 0 || sy < 0 || sx + (int)w > im.width || sy + (int)h > im.height) {
-            if (sx < 0) sx = 0; if (sy < 0) sy = 0;
-            if (sx + (int)w > im.width) w = (unsigned)(im.width - sx);
-            if (sy + (int)h > im.height) h = (unsigned)(im.height - sy);
-        }
-        return XPutImage(d, dst, gc, &im, sx, sy, dx, dy, w, h);
-    }
-    int k = pm_find(src);
-    if (k >= 0 && g_pm[k].px) {
-        XImage im; memset(&im, 0, sizeof im);
-        im.width = (int)g_pm[k].w; im.height = (int)g_pm[k].h; im.format = 2; im.data = (char *)g_pm[k].px;
-        im.depth = 16; im.bits_per_pixel = 16; im.bytes_per_line = (int)g_pm[k].w * 2;
-        im.red_mask = 0xf800; im.green_mask = 0x7e0; im.blue_mask = 0x1f;
-        if (sx < 0) { dx -= sx; w += (unsigned)sx; sx = 0; }
-        if (sy < 0) { dy -= sy; h += (unsigned)sy; sy = 0; }
-        if ((int)w <= 0 || (int)h <= 0 || sx >= im.width || sy >= im.height) return 1;
+        if (sx < 0) sx = 0; if (sy < 0) sy = 0;
         if (sx + (int)w > im.width) w = (unsigned)(im.width - sx);
         if (sy + (int)h > im.height) h = (unsigned)(im.height - sy);
         return XPutImage(d, dst, gc, &im, sx, sy, dx, dy, w, h);
     }
+    Target s, t;
+    if (!target_of(src, &s) || !target_of(dst, &t)) return 1;
+    copy_area(&s, &t, gc, sx, sy, (int)w, (int)h, dx, dy, 0, 0);
+    if (t.screen) screen_changed((unsigned long)w * h >= (unsigned long)(SCR_W * SCR_H / 4));
+    return 1;
+}
+int XCopyPlane(Display *d, Drawable src, Drawable dst, FakeGC *gc, int sx, int sy, unsigned w, unsigned h, int dx, int dy,
+               unsigned long plane) {
+    if (!gc) gc = d->gc;
+    Target s, t;
+    if (!target_of(src, &s) || !target_of(dst, &t)) return 1;
+    copy_area(&s, &t, gc, sx, sy, (int)w, (int)h, dx, dy, 1, plane);
+    target_done(&t);
     return 1;
 }
 /* window titles and the like: the first string as the property (Tubularix) */
@@ -806,13 +1295,13 @@ NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangePro
 NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell) NOP(XAutoRepeatOn)
 NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
 NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor)
-NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus) NOP(XSetBackground)
-NOP(XDrawRectangle) NOP(XDrawLine) NOP(XDrawPoint) NOP(XStoreColors)
-NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors) NOP(XSetFunction) NOP(XSetClipMask) NOP(XSetClipOrigin)
+NOP(XFreeColormap) NOP(XInstallColormap) NOP(XSetInputFocus)
+NOP(XStoreColors)
+NOP(XAllocColor) NOP(XQueryColor) NOP(XQueryColors)
 NOP(XSetGraphicsExposures) NOP(XIconifyWindow) NOP(XWithdrawWindow) NOP(XSetCloseDownMode) NOP(XRefreshKeyboardMapping)
 NOP(XCloseIM) NOP(XDestroyIC) NOP(XSetICFocus) NOP(XUnsetICFocus) NOP(XFreeModifiermap) NOP(XFreeStringList)
 NOP(XNoOp) NOP(XResetScreenSaver) NOP(XForceScreenSaver) NOP(XSetScreenSaver) NOP(XKillClient)
-NOP(XShmDetach) NOP(XFreeColors) NOP(XChangeGC)
+NOP(XShmDetach) NOP(XFreeColors)
 #undef NOP
 Status XGetWMNormalHints(Display *d, Window w, void *h, long *s) { (void)d; (void)w; (void)h; if (s) *s = 0; return 0; }
 void *XAllocSizeHints(void) { return calloc(1, 128); }
@@ -910,12 +1399,12 @@ char *XResourceManagerString(Display *d) { (void)d; return NULL; }
 char *XScreenResourceString(Screen *s) { (void)s; return NULL; }
 #define NOP(name) int name() { return 1; }
 NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabKey) NOP(XAddToSaveSet)
-NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetClipRectangles) NOP(XSetDashes) NOP(XSetFillRule)
-NOP(XSetFillStyle) NOP(XSetFont) NOP(XSetStipple) NOP(XSetSubwindowMode) NOP(XSetTile) NOP(XSetTSOrigin)
-NOP(XSetWindowBackgroundPixmap) NOP(XShapeCombineMask) NOP(XShapeCombineRegion) NOP(XDrawArc) NOP(XDrawLines)
-NOP(XDrawPoints) NOP(XDrawRectangles) NOP(XDrawString16) NOP(XDrawString) NOP(XDrawSegments) NOP(XFillArc)
-NOP(XFillPolygon) NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
-NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont) NOP(XCopyGC)
+NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetDashes)
+NOP(XSetFont) NOP(XSetSubwindowMode)
+NOP(XSetWindowBackgroundPixmap) NOP(XShapeCombineMask) NOP(XShapeCombineRegion)
+NOP(XDrawString16) NOP(XDrawString)
+NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
+NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont)
 NOP(XIntersectRegion) NOP(XUnionRegion) NOP(XSetRegion) NOP(XOffsetRegion)
 #undef NOP
 
@@ -986,6 +1475,7 @@ static unsigned long img_get_pixel(XImage *im, int x, int y) {
     case 32: return ((const uint32_t *)row)[x];
     case 16: return ((const uint16_t *)row)[x];
     case 8: return row[x];
+    case 1: return im->bitmap_bit_order ? row[x >> 3] >> (7 - (x & 7)) & 1 : row[x >> 3] >> (x & 7) & 1;
     default: return 0;
     }
 }
@@ -995,6 +1485,11 @@ static int img_put_pixel(XImage *im, int x, int y, unsigned long v) {
     case 32: ((uint32_t *)row)[x] = (uint32_t)v; break;
     case 16: ((uint16_t *)row)[x] = (uint16_t)v; break;
     case 8: row[x] = (uint8_t)v; break;
+    case 1: {
+        uint8_t b = (uint8_t)(im->bitmap_bit_order ? 0x80 >> (x & 7) : 1 << (x & 7));
+        if (v & 1) row[x >> 3] |= b; else row[x >> 3] &= (uint8_t)~b;
+        break;
+    }
     }
     return 1;
 }
@@ -1028,9 +1523,11 @@ XImage *XCreateImage(Display *d, Visual *v, unsigned depth, int format, int offs
     XImage *im = calloc(1, sizeof *im);
     if (!im) return NULL;
     im->width = (int)w; im->height = (int)h; im->format = format; im->data = data; im->depth = (int)depth;
-    im->bits_per_pixel = depth > 16 ? 32 : depth > 8 ? 16 : 8;
-    im->bitmap_pad = pad; im->bitmap_unit = 32;
-    im->bytes_per_line = bpl ? bpl : (int)((w * im->bits_per_pixel / 8 + 3) & ~3u);
+    /* bitmaps and the XY formats a bit a pixel; ZPixmap as the screen's formats */
+    im->bits_per_pixel = (depth == 1 || format != 2) ? 1 : depth > 16 ? 32 : depth > 8 ? 16 : 8;
+    if (pad != 8 && pad != 16 && pad != 32) pad = 32;
+    im->bitmap_pad = pad; im->bitmap_unit = 32; im->byte_order = 0; im->bitmap_bit_order = 0;   /* LSBFirst */
+    im->bytes_per_line = bpl ? bpl : (int)(((unsigned long)w * im->bits_per_pixel + (unsigned)pad - 1) / (unsigned)pad * (unsigned)pad / 8);
     im->red_mask = depth > 16 ? 0xFF0000 : 0xF800; im->green_mask = depth > 16 ? 0xFF00 : 0x07E0;
     im->blue_mask = depth > 16 ? 0xFF : 0x1F;
     img_funcs(im);
@@ -1049,37 +1546,54 @@ static long now_ms(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
-int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
-    (void)d; (void)gc;
+int XPutImage(Display *d, Drawable w, FakeGC *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
     if (xlog()) fprintf(stderr, "fakex11: XPutImage win=%lx %ux%u at %d,%d from %d,%d bpp=%d\n", w, wd, ht, dx, dy, sx, sy, im ? im->bits_per_pixel : 0);
     if (!im || !im->data) return 0;
-    uint16_t *dst; int stride, tw, th, topix = 0;
-    if (w & PIXMAP_TAG) {
-        int k = pm_find(w);
-        if (k < 0 || !g_pm[k].px) return 1;
-        dst = g_pm[k].px; stride = (int)g_pm[k].w; tw = (int)g_pm[k].w; th = (int)g_pm[k].h; topix = 1;
-    } else {
-        if (!g_shm) shm_attach();
-        if (!g_shm) return 0;
-        dst = (uint16_t *)g_shm->pixels; stride = GP2XSHM_MAXW; tw = SCR_W; th = SCR_H;
-    }
-    if (dx < 0) { sx -= dx; wd += (unsigned)dx; dx = 0; }
-    if (dy < 0) { sy -= dy; ht += (unsigned)dy; dy = 0; }
-    if ((int)wd <= 0 || (int)ht <= 0 || dx >= tw || dy >= th) return 1;
-    if (dx + (int)wd > tw) wd = (unsigned)(tw - dx);
-    if (dy + (int)ht > th) ht = (unsigned)(th - dy);
-    for (unsigned y = 0; y < ht; y++) {
-        const uint8_t *row = (const uint8_t *)im->data + (size_t)(sy + (int)y) * im->bytes_per_line;
-        uint16_t *o = dst + (size_t)(dy + (int)y) * stride + dx;
-        if (im->bits_per_pixel == 16) memcpy(o, row + sx * 2, wd * 2);
-        else if (im->bits_per_pixel == 32)
-            for (unsigned x = 0; x < wd; x++) {
-                uint32_t p = ((const uint32_t *)row)[sx + (int)x];
-                o[x] = (uint16_t)(((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x1F));
+    if (!gc) gc = d->gc;
+    Target t;
+    if (!target_of(w, &t)) return t.screen ? 0 : 1;
+    int W = (int)wd, H = (int)ht;
+    if (sx < 0) { dx -= sx; W += sx; sx = 0; }
+    if (sy < 0) { dy -= sy; H += sy; sy = 0; }
+    if (sx + W > im->width) W = im->width - sx;
+    if (sy + H > im->height) H = im->height - sy;
+    if (dx < 0) { sx -= dx; W += dx; dx = 0; }
+    if (dy < 0) { sy -= dy; H += dy; dy = 0; }
+    if (dx + W > t.w) W = t.w - dx;
+    if (dy + H > t.h) H = t.h - dy;
+    if (W <= 0 || H <= 0) return 1;
+    int mk = gc->clip_mask ? pm_find(gc->clip_mask) : -1;
+    if (gc->clip_mask && mk < 0) return 1;
+    int plain = mk < 0 && gc->func == 3;
+    int bpp = im->bits_per_pixel;
+    for (int y = 0; y < H; y++) {
+        const uint8_t *row = (const uint8_t *)im->data + (size_t)(sy + y) * im->bytes_per_line;
+        int sp[2 * MAXSPANS], n = clip_spans(gc, dy + y, dx, dx + W, sp);
+        for (int k = 0; k < n; k++) {
+            int a = sp[2 * k], b = sp[2 * k + 1], ox = sx + (a - dx);
+            if (plain && t.px && bpp == 16) {
+                memcpy(t.px + (size_t)(dy + y) * t.stride + a, row + (size_t)ox * 2, (size_t)(b - a) * 2);
+                continue;
             }
+            for (int x = a; x < b; x++) {
+                if (!mask_ok(gc, mk, x, dy + y)) continue;
+                int ix = ox + (x - a);
+                unsigned v;
+                if (bpp == 1) {
+                    int on = (int)img_get_pixel(im, ix, sy + y);
+                    v = t.bits ? (unsigned)on : on ? (unsigned)gc->fg : (unsigned)gc->bg;   /* XYBitmap: fg/bg */
+                } else if (bpp == 16) v = ((const uint16_t *)row)[ix];
+                else if (bpp == 32) {
+                    uint32_t p = ((const uint32_t *)row)[ix];
+                    v = ((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x1F);
+                } else v = row[ix];
+                if (t.bits && bpp != 1) v = v != 0;
+                tput(&t, x, dy + y, v, gc->func);
+            }
+        }
     }
-    if (topix) return 1;
-    return screen_changed(wd * ht >= (unsigned)(SCR_W * SCR_H / 4));
+    if (!t.screen) return 1;
+    return screen_changed((unsigned)W * (unsigned)H >= (unsigned)(SCR_W * SCR_H / 4));
 }
 /* the screen changed: a frame for the core; a large change also waits for the next vsync, as
    the SDL shim's flip (small ones, Qt's many little copies, do not) */
@@ -1099,8 +1613,27 @@ Bool XShmPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, 
                   unsigned ht, Bool send_event) {
     (void)send_event; return XPutImage(d, w, gc, im, sx, sy, dx, dy, wd, ht) ? True : False;
 }
+/* what a drawable holds: bitmaps as XYPixmap a bit a pixel, the rest as 16-bit ZPixmap (Qt 4
+   reads its pixmaps and masks back this way) */
 XImage *XGetImage(Display *d, Drawable w, int x, int y, unsigned wd, unsigned h, unsigned long planes, int fmt) {
-    (void)w; (void)x; (void)y; (void)planes;
-    char *data = calloc(1, (size_t)wd * h * 2);
-    return data ? XCreateImage(d, &d->visual, 16, fmt, 0, data, wd, h, 32, 0) : NULL;
+    (void)planes;
+    Target t;
+    int ok = target_of(w, &t);
+    int depth = ok && t.bits ? 1 : 16;
+    XImage *im = XCreateImage(d, &d->visual, (unsigned)depth, depth == 1 ? 1 : 2, 0, NULL, wd, h, 32, 0);
+    if (!im) return NULL;
+    (void)fmt;
+    im->data = calloc(1, (size_t)im->bytes_per_line * h + 1);
+    if (!im->data) { free(im); return NULL; }
+    if (!ok) return im;
+    for (unsigned r = 0; r < h; r++) {
+        int sy = y + (int)r;
+        if (sy < 0 || sy >= t.h) continue;
+        for (unsigned c = 0; c < wd; c++) {
+            int sx = x + (int)c;
+            if (sx < 0 || sx >= t.w) continue;
+            img_put_pixel(im, (int)c, (int)r, tget(&t, sx, sy));
+        }
+    }
+    return im;
 }
