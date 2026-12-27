@@ -124,6 +124,11 @@ static void lf_present(void) {
         if (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))) draw_layer(dst, &g_l[i]);
     g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
     g_lf_used = 1;
+    if (g_trace) { static unsigned n; if (n++ % 300 == 0)
+        for (int i = 0; i < NLAYER; i++)
+            fprintf(stderr, "  [lf1000] present %u layer%d en=%d set=%d addr=%08x fmt=%x hs=%u vs=%u win=%d,%d-%d,%d pic=%d\n", n, i,
+                    (int)g_l[i].en, g_l[i].set_en, g_l[i].addr, g_l[i].format, g_l[i].hstride, g_l[i].vstride,
+                    g_l[i].left, g_l[i].top, g_l[i].right, g_l[i].bottom, layer_has_picture(&g_l[i])); }
 }
 void lf_refresh(void) { lf_present(); }
 
