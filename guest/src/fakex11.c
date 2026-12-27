@@ -171,12 +171,15 @@ Status XMatchVisualInfo(Display *d, int screen, int depth, int class_, XVisualIn
 int XFree(void *p) { free(p); return 1; }
 
 /* windows: ids and sizes, for the events that mapping one sends */
-#define MAXWIN 16
-static struct { Window id; unsigned w, h; } g_win[MAXWIN];
+#define MAXWIN 256
+static struct { Window id; unsigned w, h; int mapped; } g_win[MAXWIN];
 static int g_nwin;
 static Window win_new(unsigned w, unsigned h) {
     Window id = g_next_id++;
-    int i = g_nwin < MAXWIN ? g_nwin++ : MAXWIN - 1;
+    int i = -1;
+    for (int k = 0; k < g_nwin; k++) if (!g_win[k].id) { i = k; break; }   /* a destroyed window's slot */
+    if (i < 0) i = g_nwin < MAXWIN ? g_nwin++ : MAXWIN - 1;
+    g_win[i].mapped = 0;
     g_win[i].id = id; g_win[i].w = w ? w : SCR_W; g_win[i].h = h ? h : SCR_H;
     return id;
 }
@@ -944,6 +947,7 @@ static int map_window(Display *d, Window w) {
     { XExposeEvent *x = (XExposeEvent *)&e; x->width = (int)ww; x->height = (int)wh; }
     q_push_locked(&e, 0);
     g_focus = w;
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) g_win[i].mapped = 1;
     if (g_shm) g_lastbtn = g_shm->buttons;
     qunlock();
     return 1;
@@ -990,11 +994,31 @@ static int notify(Window w, int type) {
     qunlock();
     return 1;
 }
-int XUnmapWindow(Display *d, Window w) { (void)d; if (xlog()) fprintf(stderr, "fakex11: XUnmapWindow %lx\n", w); return notify(w, UnmapNotify); }
+/* a window that goes away uncovers what was under it: the server sends Expose to the mapped
+   windows (gboggle's main window kept its loading dialog's picture) */
+static void uncover(Window w, int destroy) {
+    int was = 0;
+    XEvent e;
+    qlock();
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) { was = g_win[i].mapped; g_win[i].mapped = 0; if (destroy) g_win[i].id = 0; }
+    if (was)
+        for (int i = 0; i < g_nwin; i++) if (g_win[i].id && g_win[i].id != w && g_win[i].mapped) {
+            ev_head(&e, Expose, g_win[i].id);
+            { XExposeEvent *x = (XExposeEvent *)&e; x->width = (int)g_win[i].w; x->height = (int)g_win[i].h; }
+            q_push_locked(&e, 0);
+        }
+    qunlock();
+}
+int XUnmapWindow(Display *d, Window w) {
+    (void)d; if (xlog()) fprintf(stderr, "fakex11: XUnmapWindow %lx\n", w);
+    notify(w, UnmapNotify); uncover(w, 0); return 1;
+}
 int XDestroyWindow(Display *d, Window w) {
     (void)d; if (xlog()) fprintf(stderr, "fakex11: XDestroyWindow %lx\n", w);
     notify(w, UnmapNotify);
-    return notify(w, DestroyNotify);
+    notify(w, DestroyNotify);
+    uncover(w, 1);
+    return 1;
 }
 
 /* properties: nothing is stored, nothing is found */
