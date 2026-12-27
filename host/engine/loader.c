@@ -327,6 +327,13 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                     if (!stat(cand, &st) && S_ISDIR(st.st_mode)) snprintf(cwd, PATH_MAX, "%s", cand);
                     continue;
                 }
+                /* Maemo: the .deb is unpacked at the launcher's dir, so "cd /opt/hexen2" is there */
+                if (*tok == '/' && dv && !strcasecmp(dv, "maemo") && g_launcher_dir[0]) {
+                    char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s%s", g_launcher_dir, tok);
+                    struct stat st;
+                    if (!stat(cand, &st) && S_ISDIR(st.st_mode)) snprintf(cwd, PATH_MAX, "%s", cand);
+                    continue;
+                }
                 if (*tok != '/' && !strchr(tok, '$')) {  /* relative only; device paths stay */
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, tok);
                     struct stat st;
