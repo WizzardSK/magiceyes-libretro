@@ -1184,6 +1184,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
 }
 
 RETRO_API void retro_unload_game(void) {
+    { extern void looppc_dump(void); looppc_dump(); }   /* ME_LOOPPC: the hot guest blocks of the run */
     if (!engine_thread_valid) return;
     leave_fastforward();
     monitor_stop = 1;
