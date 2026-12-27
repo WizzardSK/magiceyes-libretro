@@ -23,6 +23,7 @@
 #include <time.h>
 #include <sys/mman.h>
 #include <sys/shm.h>
+#include <pthread.h>
 #include "gp2xshm.h"
 
 typedef unsigned long XID, Window, Drawable, Pixmap, Cursor, Colormap, Atom, VisualID, Time, KeySym, Font;
@@ -108,12 +109,13 @@ static void shm_attach(void) {
     if (p != MAP_FAILED) g_shm = p;
 }
 
+static int conn_fd(void);
 Display *XOpenDisplay(const char *name) {
     (void)name;
     if (g_dpy) return g_dpy;
     Display *d = calloc(1, sizeof *d);
     if (!d) return NULL;
-    d->fd = -1; d->proto_major_version = 11; d->vendor = "magiceyes"; d->release = 1;
+    d->fd = conn_fd(); d->proto_major_version = 11; d->vendor = "magiceyes"; d->release = 1;
     d->byte_order = 0; d->bitmap_unit = 32; d->bitmap_pad = 32; d->max_request_size = 65535;
     d->display_name = ":0.0"; d->nscreens = 1; d->screens = &d->screen; d->min_keycode = 8; d->max_keycode = 255;
     d->visual.visualid = VISUAL_ID; d->visual.class_ = 4; /* TrueColor */
@@ -146,7 +148,7 @@ int XDisplayHeight(Display *d, int n) { (void)d; (void)n; return SCR_H; }
 int XDisplayWidthMM(Display *d, int n) { (void)d; (void)n; return 92; }
 int XDisplayHeightMM(Display *d, int n) { (void)d; (void)n; return 55; }
 int XScreenCount(Display *d) { (void)d; return 1; }
-int XConnectionNumber(Display *d) { (void)d; return -1; }
+int XConnectionNumber(Display *d) { (void)d; return conn_fd(); }
 unsigned long XBlackPixel(Display *d, int n) { (void)d; (void)n; return 0; }
 unsigned long XWhitePixel(Display *d, int n) { (void)d; (void)n; return 0xFFFF; }
 VisualID XVisualIDFromVisual(Visual *v) { return v ? v->visualid : VISUAL_ID; }
@@ -761,15 +763,28 @@ static Window g_focus;          /* the last mapped window: key events go there *
 static unsigned g_lastbtn;
 static void qlock(void) { while (__sync_lock_test_and_set(&g_qlock, 1)) { struct timespec t = { 0, 100000 }; nanosleep(&t, NULL); } }
 static void qunlock(void) { __sync_lock_release(&g_qlock); }
+/* The connection's fd (ConnectionNumber): a pipe that holds one byte while events are queued.
+   GTK's main loop sleeps in poll() on it and looks at the queue only when it is readable; with
+   no fd it never woke for the Expose of a mapped window and drew nothing. A thread feeds it the
+   buttons' changes, which otherwise arrive only when the queue is looked at. */
+static int g_pipe[2] = { -1, -1 };
+static int g_pipe_full;
+static void pipe_sync_locked(void) {
+    if (g_pipe[0] < 0) return;
+    if (g_qn && !g_pipe_full) { char c = 1; if (write(g_pipe[1], &c, 1) == 1) g_pipe_full = 1; }
+    else if (!g_qn && g_pipe_full) { char c; if (read(g_pipe[0], &c, 1) == 1) g_pipe_full = 0; }
+}
 static void q_push_locked(const XEvent *e, int front) {
     if (g_qn >= QLEN) return;
     if (front) { g_qh = (g_qh + QLEN - 1) % QLEN; g_q[g_qh] = *e; }
     else g_q[(g_qh + g_qn) % QLEN] = *e;
     g_qn++;
+    pipe_sync_locked();
 }
 static void q_remove_locked(int i) {   /* i-th queued event, 0 = oldest */
     for (int k = i; k < g_qn - 1; k++) g_q[(g_qh + k) % QLEN] = g_q[(g_qh + k + 1) % QLEN];
     g_qn--;
+    pipe_sync_locked();
 }
 static void ev_head(XEvent *e, int type, Window w) {
     memset(e, 0, sizeof *e);
@@ -816,6 +831,24 @@ static void poll_keys_locked(void) {
         k->same_screen = True;
         q_push_locked(&e, 0);
     }
+}
+static void *key_ticker(void *unused) {
+    (void)unused;
+    for (;;) {
+        struct timespec t = { 0, 10000000 }; nanosleep(&t, NULL);
+        qlock(); poll_keys_locked(); qunlock();
+    }
+    return NULL;
+}
+static int conn_fd(void) {
+    if (g_pipe[0] >= 0) return g_pipe[0];
+    if (pipe(g_pipe) != 0) { g_pipe[0] = g_pipe[1] = -1; return -1; }
+    fcntl(g_pipe[0], F_SETFL, O_NONBLOCK); fcntl(g_pipe[1], F_SETFL, O_NONBLOCK);
+    fcntl(g_pipe[0], F_SETFD, FD_CLOEXEC); fcntl(g_pipe[1], F_SETFD, FD_CLOEXEC);
+    pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_create(&th, &at, key_ticker, NULL);
+    qlock(); pipe_sync_locked(); qunlock();
+    return g_pipe[0];
 }
 static long type_mask(int type) {
     switch (type) {
