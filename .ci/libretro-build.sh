@@ -53,10 +53,10 @@ if [ "$platform" = android ]; then
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF   # its unit tests do not build for arm64 Android
   ninja -C "$fork/build-android" -j "$NUMPROC"
   make -f Makefile.libretro platform=android CC="$bin/$triple$api-clang" ME_UNICORN_FORK="$fork"
-  "$bin/llvm-strip" --strip-unneeded magiceyes_libretro_android.so
-  ls -la magiceyes_libretro_android.so
-  "$bin/llvm-readelf" -d magiceyes_libretro_android.so | grep NEEDED
-  "$bin/llvm-nm" -D --defined-only magiceyes_libretro_android.so | grep -q ' retro_run$'
+  "$bin/llvm-strip" --strip-unneeded portux_libretro_android.so
+  ls -la portux_libretro_android.so
+  "$bin/llvm-readelf" -d portux_libretro_android.so | grep NEEDED
+  "$bin/llvm-nm" -D --defined-only portux_libretro_android.so | grep -q ' retro_run$'
 elif [ "$platform" = osx ]; then
   arch=${2:-$(uname -m)}
   gen=Ninja; command -v ninja >/dev/null || gen="Unix Makefiles"
@@ -67,12 +67,12 @@ elif [ "$platform" = osx ]; then
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUNICORN_BUILD_TESTS=OFF
   cmake --build "$fork/build" -j "$NUMPROC"
   MACOSX_DEPLOYMENT_TARGET=10.15 make -f Makefile.libretro platform=osx ARCHFLAGS="-arch $arch" ME_UNICORN_FORK="$fork"
-  strip -x magiceyes_libretro.dylib
-  ls -la magiceyes_libretro.dylib
-  lipo -info magiceyes_libretro.dylib
-  otool -L magiceyes_libretro.dylib
+  strip -x portux_libretro.dylib
+  ls -la portux_libretro.dylib
+  lipo -info portux_libretro.dylib
+  otool -L portux_libretro.dylib
   # grep -q would quit at the first match and nm die of the broken pipe (LLVM ERROR under pipefail)
-  nm -gU magiceyes_libretro.dylib | grep ' _retro_run$' >/dev/null
+  nm -gU portux_libretro.dylib | grep ' _retro_run$' >/dev/null
 elif [ "$platform" = win ]; then
   cmake -S "$fork" -B "$fork/build-win" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Windows \
@@ -82,8 +82,8 @@ elif [ "$platform" = win ]; then
     -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH="arm;mips" -DBUILD_SHARED_LIBS=OFF
   ninja -C "$fork/build-win" -j "$NUMPROC"
   make -f Makefile.libretro platform=win CC=x86_64-w64-mingw32-gcc-posix ME_UNICORN_FORK="$fork"
-  x86_64-w64-mingw32-strip --strip-unneeded magiceyes_libretro.dll
-  ls -la magiceyes_libretro.dll
+  x86_64-w64-mingw32-strip --strip-unneeded portux_libretro.dll
+  ls -la portux_libretro.dll
 else
   # The core is a shared library: Unicorn's objects must be position independent
   cmake -S "$fork" -B "$fork/build" -G Ninja \
@@ -91,12 +91,12 @@ else
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_FLAGS=-fPIC -DCMAKE_CXX_FLAGS=-fPIC
   ninja -C "$fork/build" -j "$NUMPROC"
   make -f Makefile.libretro ME_UNICORN_FORK="$fork"
-  strip --strip-unneeded magiceyes_libretro.so
-  ls -la magiceyes_libretro.so
-  readelf -d magiceyes_libretro.so | grep NEEDED
+  strip --strip-unneeded portux_libretro.so
+  ls -la portux_libretro.so
+  readelf -d portux_libretro.so | grep NEEDED
   # only the C library: no SDL, X11 or GL from the core
-  if readelf -d magiceyes_libretro.so | grep NEEDED | grep -vE 'lib(c|m|pthread|rt|dl)\.so|ld-linux'; then
+  if readelf -d portux_libretro.so | grep NEEDED | grep -vE 'lib(c|m|pthread|rt|dl)\.so|ld-linux'; then
     exit 1
   fi
-  nm -D --defined-only magiceyes_libretro.so | grep -q ' retro_run$'
+  nm -D --defined-only portux_libretro.so | grep -q ' retro_run$'
 fi

@@ -11,7 +11,7 @@ The core uses the same patched Unicorn checkout as the standalone engine:
 make -f Makefile.libretro ME_UNICORN_FORK="$HOME/me-unicorn-fork"
 ```
 
-This produces `magiceyes_libretro.so`. For a Windows cross-build, first build the Windows Unicorn
+This produces `portux_libretro.so`. For a Windows cross-build, first build the Windows Unicorn
 archive as described in `host/win/README.md`, then run:
 
 ```sh
@@ -21,20 +21,20 @@ make -f Makefile.libretro platform=win CC=x86_64-w64-mingw32-gcc
 `CC` may be omitted when `x86_64-w64-mingw32-gcc` is on `PATH`.
 
 Copy the resulting core (`.so`/`.dll`) into the frontend's cores directory and
-`magiceyes_libretro.info` into its core-info directory.
+`portux_libretro.info` into its core-info directory.
 
 ## Runtime files
 
 The core asks the frontend for its System and Save directories. Its layout is:
 
 ```text
-<system>/magiceyes/
+<system>/portux/
   rootfs/             optional OABI device runtime
   rootfs-eabi/        EABI runtime and guest shims
   overlay-oabi/       optional DRM/GLES guest overlays
   firmware/           staged device firmware
 
-<save>/magiceyes/
+<save>/portux/
   saves/              game-created files, separated by title
   cache/              GPEComp and zip extraction cache
   config/             future core configuration
@@ -71,7 +71,7 @@ waiting forever for a cushion it will never reach.
 Frontend save and load state operations wrap the native `.mst` snapshot format. Libretro requires
 one stable serialization size for the entire content session, so the core advertises a fixed
 96 MiB buffer and rejects a snapshot if it ever exceeds that bound. The unused portion is cleared
-for deterministic output. State files are staged briefly in `<save>/magiceyes/cache` because the
+for deterministic output. State files are staged briefly in `<save>/portux/cache` because the
 native snapshot implementation is transactional and file-oriented; the staging file is removed
 after each operation and when content unloads. Loading a state deliberately flushes frontend and
 source-ring audio, then lets the restored guest establish a fresh cushion; stale PCM from the

@@ -183,7 +183,7 @@ static int host_init(void) {
     g_init = -1;
     void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib) lib = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);
-    if (!lib) { fprintf(stderr, "magiceyes: no libEGL on the host, OpenGL ES games cannot run\n");
+    if (!lib) { fprintf(stderr, "portux: no libEGL on the host, OpenGL ES games cannot run\n");
                 pthread_mutex_unlock(&g_lock); return 0; }
     g_libgl[0] = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
     if (!g_libgl[0]) g_libgl[0] = dlopen("libGLESv2.so", RTLD_NOW | RTLD_LOCAL);
@@ -203,7 +203,7 @@ static int host_init(void) {
     if (!g_hdpy) g_hdpy = E.GetDisplay(NULL);
     EGLint maj = 0, min = 0;
     if (!g_hdpy || !E.Initialize(g_hdpy, &maj, &min)) {
-        fprintf(stderr, "magiceyes: the host EGL does not initialize, OpenGL ES games cannot run\n");
+        fprintf(stderr, "portux: the host EGL does not initialize, OpenGL ES games cannot run\n");
         pthread_mutex_unlock(&g_lock); return 0;
     }
     if (E.BindAPI) E.BindAPI(EGL_OPENGL_ES_API);
@@ -218,9 +218,9 @@ static int host_init(void) {
     EGLint n = 0;
     for (unsigned i = 0; i < sizeof want / sizeof want[0] && !n; i++)
         if (!E.ChooseConfig(g_hdpy, want[i], &g_hcfg, 1, &n)) n = 0;
-    if (!n) { fprintf(stderr, "magiceyes: the host EGL has no pbuffer config for OpenGL ES\n");
+    if (!n) { fprintf(stderr, "portux: the host EGL has no pbuffer config for OpenGL ES\n");
               pthread_mutex_unlock(&g_lock); return 0; }
-    fprintf(stderr, "magiceyes: OpenGL ES on the host's EGL %d.%d (%s)\n", maj, min,
+    fprintf(stderr, "portux: OpenGL ES on the host's EGL %d.%d (%s)\n", maj, min,
             E.QueryString ? E.QueryString(g_hdpy, EGL_VENDOR) : "?");
     g_init = 1;
     pthread_mutex_unlock(&g_lock);
@@ -455,10 +455,10 @@ static uint32_t egl_call(int op, const uint32_t *a) {
             if (h) {
                 emu = es1_new(fn);
                 static int said;
-                if (!said++) fprintf(stderr, "magiceyes: OpenGL ES 1 emulated over the host's ES 2\n");
+                if (!said++) fprintf(stderr, "portux: OpenGL ES 1 emulated over the host's ES 2\n");
             }
         }
-        if (!h) { t_err = EGL_BAD_MATCH; fprintf(stderr, "magiceyes: the host has no OpenGL ES %d context\n", ver); return 0; }
+        if (!h) { t_err = EGL_BAD_MATCH; fprintf(stderr, "portux: the host has no OpenGL ES %d context\n", ver); return 0; }
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < MAXOBJ; i++)
             if (!g_ctx[i].used) {

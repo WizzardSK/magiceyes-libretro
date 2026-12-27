@@ -70,7 +70,7 @@ static void unpack_one(const char *dir, const char *img, const char *mnt) {
             char st[PATH_MAX]; snprintf(st, sizeof st, "%s/.magiceyes-cramfs", mp);
             FILE *s = fopen(st, "w"); if (s) fclose(s);
         }
-        fprintf(stderr, "magiceyes: unpacked %s into %s (%d files%s)\n", img, mnt, c.files, rc ? ", damaged image" : "");
+        fprintf(stderr, "portux: unpacked %s into %s (%d files%s)\n", img, mnt, c.files, rc ? ", damaged image" : "");
     }
     free(b);
 }

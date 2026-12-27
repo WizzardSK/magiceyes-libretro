@@ -107,7 +107,7 @@ static int find_overlay_oabi(char *out, size_t cap) {
 static void fw_overlay_drm(const char *dest) {
     char ov[PATH_MAX];
     if (!find_overlay_oabi(ov, sizeof ov)) {
-        fprintf(stderr, "magiceyes: note: no DRM-stub dir found; Wiz Inka DRM gate may bail to "
+        fprintf(stderr, "portux: note: no DRM-stub dir found; Wiz Inka DRM gate may bail to "
                         "gp2xmenu.\n");
         return;
     }
@@ -124,7 +124,7 @@ static void fw_overlay_drm(const char *dest) {
             if (s == 1 || is_file(dst)) copy_file(src, dst);   /* .so.0 always; others if present */
         }
     }
-    fprintf(stderr, "magiceyes: overlaid Inka DRM gate stubs (%s)\n", ov);
+    fprintf(stderr, "portux: overlaid Inka DRM gate stubs (%s)\n", ov);
 }
 static long file_size(const char *p) { struct stat s; return stat(p, &s) == 0 ? (long)s.st_size : -1; }
 /* Reconcile already-installed firmware at startup, so the move to "run the real libSDL" never needs
@@ -150,7 +150,7 @@ void me_firmware_sync_overlays(void) {
         snprintf(so11, sizeof so11, "%s/fw/%s/lib/libSDL-1.2.so.0.11.2", wr, dev[d]);
         long rs = file_size(real), cs = file_size(so0);
         if (rs <= 0 || cs <= 0 || rs == cs) continue;  /* not installed, or already real (sizes match) */
-        fprintf(stderr, "magiceyes: restoring real libSDL on installed '%s' firmware (un-overlaying)\n", dev[d]);
+        fprintf(stderr, "portux: restoring real libSDL on installed '%s' firmware (un-overlaying)\n", dev[d]);
         copy_file(real, so0);
         if (file_size(so11) > 0) copy_file(real, so11);
     }
@@ -165,7 +165,7 @@ void me_firmware_sync_overlays(void) {
     if (hdrm < 0) return;                              /* wiz not installed */
     long wdrm = file_size(wantdrm);
     if (wdrm > 0 && hdrm != wdrm) {
-        fprintf(stderr, "magiceyes: refreshing Inka DRM gate stubs on installed 'wiz' firmware\n");
+        fprintf(stderr, "portux: refreshing Inka DRM gate stubs on installed 'wiz' firmware\n");
         fw_overlay_drm(dest);
     }
 }
@@ -177,15 +177,15 @@ static void cli_progress(void *ud, const char *msg, int pct) {
 int me_firmware_install(const char *file, const char *device) {
     fw_info info;
     if (!fw_detect(file, &info)) {
-        fprintf(stderr, "magiceyes: '%s': %s\n", file, info.detail); return -1;
+        fprintf(stderr, "portux: '%s': %s\n", file, info.detail); return -1;
     }
     const char *dev = (device && device[0]) ? device : info.device;
     const char *name = fw_dir_name(dev);
-    if (!name) { fprintf(stderr, "magiceyes: unknown firmware device '%s'\n", dev ? dev : "?"); return -1; }
+    if (!name) { fprintf(stderr, "portux: unknown firmware device '%s'\n", dev ? dev : "?"); return -1; }
     char wr[PATH_MAX], dest[PATH_MAX];
-    if (!me_writable_root(wr, sizeof wr)) { fprintf(stderr, "magiceyes: no writable dir (set APPDATA/HOME)\n"); return -1; }
+    if (!me_writable_root(wr, sizeof wr)) { fprintf(stderr, "portux: no writable dir (set APPDATA/HOME)\n"); return -1; }
     snprintf(dest, sizeof dest, "%s/fw/%s", wr, name);
-    fprintf(stderr, "magiceyes: installing %s -> %s\n", info.detail, dest);
+    fprintf(stderr, "portux: installing %s -> %s\n", info.detail, dest);
     int rc = fw_stage(file, dev, dest, cli_progress, NULL);
     if (rc == 0) {
         /* Run each device's OWN real libSDL (renders on the emulated MMSP2/Pollux + exports the
@@ -193,10 +193,10 @@ int me_firmware_install(const char *file, const char *device) {
            gets the Inka DRM-gate stubs overlaid: its real libinkadrm bails to gp2xmenu without a
            /dev/i2c-0 handset serial. GP2X (F100/F200) and Caanoo gp2xmenu don't link Inka DRM. */
         if (!strcmp(name, "wiz")) fw_overlay_drm(dest);
-        fprintf(stderr, "magiceyes: '%s' firmware installed. Boot it with: --firmware %s\n", name, name);
+        fprintf(stderr, "portux: '%s' firmware installed. Boot it with: --firmware %s\n", name, name);
     }
-    else if (rc == -2) fprintf(stderr, "magiceyes: staging for this format isn't implemented yet.\n");
-    else fprintf(stderr, "magiceyes: firmware install failed (%d).\n", rc);
+    else if (rc == -2) fprintf(stderr, "portux: staging for this format isn't implemented yet.\n");
+    else fprintf(stderr, "portux: firmware install failed (%d).\n", rc);
     return rc;
 }
 
@@ -209,7 +209,7 @@ int me_firmware_boot_request(const char *device) {
     me_rootfs_set(rootfs);
     g_firmware_mode = 1;
     snprintf(g_firmware_menu, sizeof g_firmware_menu, "%s", menu);
-    fprintf(DIAG, "magiceyes: firmware boot (GUI) %s -> %s (rootfs %s)\n", device, menu, rootfs);
+    fprintf(DIAG, "portux: firmware boot (GUI) %s -> %s (rootfs %s)\n", device, menu, rootfs);
     engine_request_reload(menu);
     return 1;
 }

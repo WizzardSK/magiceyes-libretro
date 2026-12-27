@@ -1,4 +1,6 @@
-# magiceyes — context for Claude
+# Portux (formerly magiceyes) — context for Claude
+
+> Renamed Portux on 27.12.2026: repo WizzardSK/portux-libretro, core `portux_libretro`, option keys `portux_*`, folders `system/portux` and `saves/portux` (the core moves `magiceyes` ones over), library name `Portux`. Internal identifiers (`MAGICEYES_*` env vars, header guards, `.magiceyes-*` stamp files) and everything about upstream zdiemer/magiceyes keep the old name.
 
 > **This branch (`libretro`) is the libretro core only** (26.12.2026): the standalone viewer, the Windows bundle, `tests/`, `tools/mcp`, the Python harness in `tools/test` (only `libretro_smoke.*` stays), `docs/DEVELOPMENT.md`, `TODOS.md` and the EABI guest shims we take ready-made (`fakegles.c`, `drmstub.c`) were removed. What follows about them describes upstream (zdiemer/magiceyes), not files here. Builds: `Makefile.libretro`, `.ci/`, `.github/workflows/libretro.yml`.
 

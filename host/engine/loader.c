@@ -548,14 +548,14 @@ static int gpecomp_to_tmp(const char *elf, char *out, size_t cap) {
     uint8_t *dec = NULL; size_t dlen = 0;
     if (gpecomp_decompress(buf, (size_t)sz, &dec, &dlen) != 0) {
         free(buf);
-        fprintf(stderr, "magiceyes: '%s' is GPEComp but decompression failed (corrupt/unsupported)\n", elf);
+        fprintf(stderr, "portux: '%s' is GPEComp but decompression failed (corrupt/unsupported)\n", elf);
         return 0;
     }
     free(buf);
     FILE *o = fopen(out, "wb");
-    if (!o) { fprintf(stderr, "magiceyes: cannot write decompressed '%s': %s\n", out, strerror(errno)); free(dec); return 0; }
+    if (!o) { fprintf(stderr, "portux: cannot write decompressed '%s': %s\n", out, strerror(errno)); free(dec); return 0; }
     size_t w = fwrite(dec, 1, dlen, o); fclose(o); free(dec);
-    if (w != dlen) { fprintf(stderr, "magiceyes: short write to '%s'\n", out); return 0; }
+    if (w != dlen) { fprintf(stderr, "portux: short write to '%s'\n", out); return 0; }
 #ifndef _WIN32
     chmod(out, 0755);
 #endif
@@ -573,7 +573,7 @@ static const char *finalize(const char *path, char *out, size_t cap) {
     else {
         elf = resolve_script(path, elfbuf, sizeof elfbuf);
         if (!elf) {
-            fprintf(stderr, "magiceyes: '%s' is not an ARM ELF and no runnable binary was found beside it\n", path);
+            fprintf(stderr, "portux: '%s' is not an ARM ELF and no runnable binary was found beside it\n", path);
             return NULL;
         }
         followed = 1;
@@ -648,7 +648,7 @@ static const char *resolve_dir(const char *dir, char *out, size_t cap) {
     struct gpelist gl; gl.n = 0;
     scan_gpe(dir, 4, &gl);
     if (gl.n == 0) scan_bare_elf(dir, 4, &gl);
-    if (gl.n == 0) { fprintf(stderr, "magiceyes: no .gpe found under '%s'\n", dir); return NULL; }
+    if (gl.n == 0) { fprintf(stderr, "portux: no .gpe found under '%s'\n", dir); return NULL; }
     int pick = 0;
     if (gl.n > 1) {
         const char *b = path_base(dir);
@@ -658,7 +658,7 @@ static const char *resolve_dir(const char *dir, char *out, size_t cap) {
             if (sc > best) { best = sc; pick = i; }
         }
         if (g_trace) {
-            fprintf(stderr, "magiceyes: %d .gpe under '%s', picking %s:\n", gl.n, dir, gl.paths[pick]);
+            fprintf(stderr, "portux: %d .gpe under '%s', picking %s:\n", gl.n, dir, gl.paths[pick]);
             for (int i = 0; i < gl.n; i++)
                 fprintf(stderr, "    [%c] %s\n", i == pick ? '*' : ' ', gl.paths[i]);
         }
@@ -705,13 +705,13 @@ static int zip_extract_in_process(const char *zip, const char *dest) {
         memset(&st, 0, sizeof st);
         char rel[PATH_MAX], path[PATH_MAX];
         if (!mz_zip_reader_file_stat(&z, i, &st)) {
-            fprintf(stderr, "magiceyes: could not read zip member %u\n", i);
+            fprintf(stderr, "portux: could not read zip member %u\n", i);
             rc = -1; break;
         }
         int path_rc = zip_member_path(st.m_filename, rel, sizeof rel);
         if (path_rc > 0 && st.m_is_directory) continue;
         if (path_rc != 0) {
-            fprintf(stderr, "magiceyes: unsafe or invalid zip member '%s'\n",
+            fprintf(stderr, "portux: unsafe or invalid zip member '%s'\n",
                     st.m_filename[0] ? st.m_filename : "(unknown)");
             rc = -1; break;
         }
@@ -723,7 +723,7 @@ static int zip_extract_in_process(const char *zip, const char *dest) {
         char *slash = strrchr(parent, '/');
         if (slash) { *slash = 0; me_mkdirs(parent); }
         if (!mz_zip_reader_extract_to_file(&z, i, path, 0)) {
-            fprintf(stderr, "magiceyes: failed to extract zip member '%s'\n", st.m_filename);
+            fprintf(stderr, "portux: failed to extract zip member '%s'\n", st.m_filename);
             rc = -1; break;
         }
     }
@@ -754,7 +754,7 @@ static int extract_zip(const char *zip, char *destbuf, size_t cap) {
     remove(marker);
     if (zip_extract_in_process(zip, destbuf) != 0) {
         remove(marker);   /* the archive itself may have contained a file with this name */
-        fprintf(stderr, "magiceyes: failed to extract '%s'\n", zip);
+        fprintf(stderr, "portux: failed to extract '%s'\n", zip);
         return -1;
     }
     FILE *done = fopen(marker, "wb");
@@ -772,7 +772,7 @@ const char *resolve_input(const char *in, char *out, size_t cap) {
     g_script_env[0] = g_script_env[1] = 0;
     g_script_libdirs[0] = 0; /* fresh per load; runtime dirs from script LD_LIBRARY_PATH lines */
     struct stat st;
-    if (stat(in, &st)) { fprintf(stderr, "magiceyes: '%s': %s\n", in, strerror(errno)); return NULL; }
+    if (stat(in, &st)) { fprintf(stderr, "portux: '%s': %s\n", in, strerror(errno)); return NULL; }
     if (S_ISDIR(st.st_mode)) return resolve_dir(in, out, cap);
     const char *ext = strrchr(in, '.');
     if (ext && !strcasecmp(ext, ".zip")) {
@@ -788,16 +788,16 @@ const char *resolve_input(const char *in, char *out, size_t cap) {
    -1 = not a usable ARM ELF (message printed). */
 int classify_elf(const char *path) {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "magiceyes: cannot open '%s': %s\n", path, strerror(errno)); return -1; }
+    if (!f) { fprintf(stderr, "portux: cannot open '%s': %s\n", path, strerror(errno)); return -1; }
     Elf32_Ehdr eh;
     if (fread(&eh, 1, sizeof eh, f) != sizeof eh) {
-        fclose(f); fprintf(stderr, "magiceyes: '%s' is too small to be an ELF\n", path); return -1;
+        fclose(f); fprintf(stderr, "portux: '%s' is too small to be an ELF\n", path); return -1;
     }
     if (memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_ident[EI_CLASS] != ELFCLASS32) {
-        fclose(f); fprintf(stderr, "magiceyes: '%s' is not a 32-bit ELF\n", path); return -1;
+        fclose(f); fprintf(stderr, "portux: '%s' is not a 32-bit ELF\n", path); return -1;
     }
     if (!me_elf_machine_ok(eh.e_machine)) {
-        fclose(f); fprintf(stderr, "magiceyes: '%s' is not an ARM binary\n", path); return -1;
+        fclose(f); fprintf(stderr, "portux: '%s' is not an ARM binary\n", path); return -1;
     }
     if (eh.e_type == ET_DYN) { fclose(f); return 1; }   /* PIE / shared object: dynamic */
     int dynamic = 0;                                    /* a dynamically-linked ET_EXEC has PT_INTERP */
@@ -812,7 +812,7 @@ int classify_elf(const char *path) {
     fclose(f);
     if (dynamic) return 1;
     if (eh.e_type != ET_EXEC) {
-        fprintf(stderr, "magiceyes: '%s' is not an executable ELF (e_type=%u)\n", path, eh.e_type);
+        fprintf(stderr, "portux: '%s' is not an executable ELF (e_type=%u)\n", path, eh.e_type);
         return -1;
     }
     return 0;

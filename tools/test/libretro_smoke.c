@@ -1,4 +1,4 @@
-/* Tiny desktop libretro frontend used to smoke-test the magiceyes shared core without requiring
+/* Tiny desktop libretro frontend used to smoke-test the Portux shared core without requiring
  * RetroArch. It deliberately exercises load -> run -> unload twice when two games are supplied. */
 #include "libretro.h"
 #include <dlfcn.h>
@@ -32,9 +32,9 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data) {
         g_geometry_updates++; return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         struct retro_variable *v = data;
-        if (!strcmp(v->key, "magiceyes_timing"))
+        if (!strcmp(v->key, "portux_timing"))
             v->value = getenv("ME_LIBRETRO_ASYNC") ? "Asynchronous" : "Synchronized";
-        else if (!strcmp(v->key, "magiceyes_pointer")) v->value = "Enabled";
+        else if (!strcmp(v->key, "portux_pointer")) v->value = "Enabled";
         else v->value = NULL;
         return v->value != NULL;
     }

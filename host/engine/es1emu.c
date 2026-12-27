@@ -264,7 +264,7 @@ static unsigned compile(struct es1 *e, unsigned type, const char *src) {
     int ok = 0; GetShaderiv(s, 0x8B81, &ok);   /* GL_COMPILE_STATUS */
     if (!ok) {
         char log[1024] = ""; GetShaderInfoLog(s, sizeof log, NULL, log);
-        fprintf(stderr, "magiceyes: ES1 emulation shader failed: %s\n%s\n", log, src);
+        fprintf(stderr, "portux: ES1 emulation shader failed: %s\n%s\n", log, src);
     }
     return s;
 }
@@ -332,7 +332,7 @@ static struct prog *program(struct es1 *e, const struct key *k) {
     if (!linked) {
         void (*GetProgramInfoLog)(unsigned, int, int *, char *) = e->fn("glGetProgramInfoLog");
         char log[1024] = ""; GetProgramInfoLog(p, sizeof log, NULL, log);
-        fprintf(stderr, "magiceyes: ES1 emulation program failed to link: %s\n", log);
+        fprintf(stderr, "portux: ES1 emulation program failed to link: %s\n", log);
     }
     struct prog *g = &e->prog[e->nprog++];
     memset(g, 0, sizeof *g);

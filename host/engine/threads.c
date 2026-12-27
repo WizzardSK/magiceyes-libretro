@@ -155,7 +155,7 @@ void *thread_entry(void *arg) {
     struct me_fault flt = {0};
     guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */
     if (flt.faulted) {       /* a worker host fault: flag the crash + tear the whole game down */
-        fprintf(stderr, "magiceyes: GAME CRASHED (worker host fault) pc=%p addr=%p in %s\n",
+        fprintf(stderr, "portux: GAME CRASHED (worker host fault) pc=%p addr=%p in %s\n",
                 (void *)flt.pc, (void *)flt.addr, g_cur_game[0] ? g_cur_game : "(unknown)");
         g_fault_addr = flt.addr; g_fault_pending = 1;   /* viewer pops a MessageBox */
         /* We can't engine_stop_all_threads() here (it would join ourselves). Instead kick the

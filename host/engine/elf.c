@@ -53,12 +53,12 @@ static uint32_t map_loads(uint8_t *buf, Elf32_Ehdr *eh, uint32_t bias) {
 /* Slurp a file into a malloc'd buffer (caller frees). Returns NULL+message on error. */
 static uint8_t *slurp(const char *path, long *out_sz) {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "magiceyes: cannot open '%s': %s\n", path, strerror(errno)); return NULL; }
+    if (!f) { fprintf(stderr, "portux: cannot open '%s': %s\n", path, strerror(errno)); return NULL; }
     fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-    if (sz <= 0) { fprintf(stderr, "magiceyes: '%s' is empty/invalid\n", path); fclose(f); return NULL; }
+    if (sz <= 0) { fprintf(stderr, "portux: '%s' is empty/invalid\n", path); fclose(f); return NULL; }
     uint8_t *buf = malloc(sz);
     if (!buf || fread(buf, 1, sz, f) != (size_t)sz) {
-        fprintf(stderr, "magiceyes: read '%s' failed\n", path); free(buf); fclose(f); return NULL; }
+        fprintf(stderr, "portux: read '%s' failed\n", path); free(buf); fclose(f); return NULL; }
     fclose(f);
     *out_sz = sz;
     return buf;
@@ -75,13 +75,13 @@ static int is_arm_elf(uint8_t *buf, long sz) {
 static uint32_t load_interp(const char *guest_interp) {
     char host[PATH_MAX];
     if (!me_rootfs_resolve(guest_interp, host, sizeof host)) {
-        fprintf(stderr, "magiceyes: interpreter '%s' not found in the device rootfs "
+        fprintf(stderr, "portux: interpreter '%s' not found in the device rootfs "
                         "(set ME_GP2X_ROOTFS; see host/win/stage_rootfs.sh)\n", guest_interp);
         return 0;
     }
     long sz; uint8_t *buf = slurp(host, &sz);
     if (!buf) return 0;
-    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: interp '%s' not an ARM/MIPS ELF\n", host); free(buf); return 0; }
+    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "portux: interp '%s' not an ARM/MIPS ELF\n", host); free(buf); return 0; }
     Elf32_Ehdr *eh = (Elf32_Ehdr *)buf;
     map_loads(buf, eh, INTERP_BASE);
     uint32_t entry = INTERP_BASE + eh->e_entry;
@@ -122,10 +122,10 @@ static int buf_has(const uint8_t *buf, long sz, const char *s) {
 uint32_t load_elf(const char *path) {
     long sz; uint8_t *buf = slurp(path, &sz);
     if (!buf) return 0;
-    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "magiceyes: '%s' is not a 32-bit ARM or MIPS ELF\n", path); free(buf); return 0; }
+    if (!is_arm_elf(buf, sz)) { fprintf(stderr, "portux: '%s' is not a 32-bit ARM or MIPS ELF\n", path); free(buf); return 0; }
     Elf32_Ehdr *eh = (Elf32_Ehdr *)buf;
     if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) {
-        fprintf(stderr, "magiceyes: '%s' is not an executable ELF (e_type=%u)\n", path, eh->e_type); free(buf); return 0; }
+        fprintf(stderr, "portux: '%s' is not an executable ELF (e_type=%u)\n", path, eh->e_type); free(buf); return 0; }
 
     /* find the program interpreter, if any */
     char interp[256] = {0};

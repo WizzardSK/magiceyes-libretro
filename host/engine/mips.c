@@ -407,7 +407,7 @@ void mips_intr(uc_engine *uc, uint32_t intno) {
     uint32_t pc = rr(UC_MIPS_REG_PC);
     if (intno != 17 /* EXCP_SYSCALL */) {
         uint32_t insn = 0; uc_mem_read(uc, pc, &insn, 4);
-        fprintf(stderr, "magiceyes: MIPS exception %u at pc=%08x insn=%08x ra=%08x sp=%08x\n", intno, pc, insn,
+        fprintf(stderr, "portux: MIPS exception %u at pc=%08x insn=%08x ra=%08x sp=%08x\n", intno, pc, insn,
                 rr(UC_MIPS_REG_RA), rr(UC_MIPS_REG_SP));
         if (getenv("ME_MIPS_PCRING")) {
             fprintf(stderr, "  last blocks:");

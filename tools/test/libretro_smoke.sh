@@ -5,4 +5,4 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cc -O2 -Wall -Wextra -I"$ROOT/host/libretro" -o "$ROOT/bin/libretro_smoke" \
   "$ROOT/tools/test/libretro_smoke.c" -ldl
-exec "$ROOT/bin/libretro_smoke" "$ROOT/magiceyes_libretro.so" "$@"
+exec "$ROOT/bin/libretro_smoke" "$ROOT/portux_libretro.so" "$@"

@@ -12,6 +12,7 @@
 #include "vfs.h"
 #include "extract/miniz.h"
 #include <dirent.h>
+#include <unistd.h>
 #ifndef RETRO_ENVIRONMENT_SET_ROTATION
 #define RETRO_ENVIRONMENT_SET_ROTATION 1   /* const unsigned *: 0..3 x 90 deg counter-clockwise */
 #endif
@@ -66,10 +67,10 @@ static unsigned video_width, video_height;
 static int video_rotation;   /* rotation last passed to the frontend (0..3 x 90 deg CCW) */
 
 static const struct retro_variable core_variables[] = {
-    {"magiceyes_timing", "Timing model; Synchronized|Asynchronous"},
-    {"magiceyes_pointer", "Pointer/touch input; Enabled|Disabled"},
-    {"magiceyes_webos_device", "webOS device (restart); HP TouchPad|Palm Pre"},
-    {"magiceyes_webos_rotation", "webOS screen rotation; Automatic|Off|Turn left|Turn right|Upside down"},
+    {"portux_timing", "Timing model; Synchronized|Asynchronous"},
+    {"portux_pointer", "Pointer/touch input; Enabled|Disabled"},
+    {"portux_webos_device", "webOS device (restart); HP TouchPad|Palm Pre"},
+    {"portux_webos_rotation", "webOS screen rotation; Automatic|Off|Turn left|Turn right|Upside down"},
     {NULL, NULL}
 };
 
@@ -117,19 +118,19 @@ static int path_has_leaf(const char *path, const char *leaf) {
 
 static void update_variables(void) {
     if (!environ_cb) return;
-    struct retro_variable v = {"magiceyes_timing", NULL};
+    struct retro_variable v = {"portux_timing", NULL};
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         timing_synchronized = strcmp(v.value, "Asynchronous") != 0;
     /* Dingux (MIPS) titles corrupt their own memory under the frame-stepped model (broken PNG
        inflates, jumps to 0; never seen asynchronous), so they always run asynchronously. */
     if (engine_thread_valid && g_arch == ME_ARCH_MIPS) timing_synchronized = 0;
-    v.key = "magiceyes_pointer"; v.value = NULL;
+    v.key = "portux_pointer"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         pointer_enabled = strcmp(v.value, "Disabled") != 0;
-    v.key = "magiceyes_webos_device"; v.value = NULL;
+    v.key = "portux_webos_device"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         webos_pre = !strcmp(v.value, "Palm Pre");
-    v.key = "magiceyes_webos_rotation"; v.value = NULL;
+    v.key = "portux_webos_rotation"; v.value = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
         webos_rotation = !strcmp(v.value, "Off") ? 0 : !strcmp(v.value, "Turn left") ? 1
                        : !strcmp(v.value, "Upside down") ? 2 : !strcmp(v.value, "Turn right") ? 3 : -1;
@@ -159,7 +160,7 @@ static void leave_fastforward(void) {
     if (!core_paused && !pause_guest(0)) return;
     guest_clock_set_rate(1.0);
     fastforward_active = 0;
-    core_log(RETRO_LOG_INFO, "magiceyes: fast-forward disabled\n");
+    core_log(RETRO_LOG_INFO, "portux: fast-forward disabled\n");
 }
 
 static void *engine_entry(void *unused) {
@@ -304,7 +305,7 @@ RETRO_API void retro_deinit(void);
 
 RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
-    info->library_name = "magiceyes";
+    info->library_name = "Portux";
     info->library_version = ME_VERSION;
     info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb";
     info->need_fullpath = true;
@@ -322,12 +323,12 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
     info->timing.sample_rate = ME_LR_AUDIO_OUTPUT_RATE;
 }
 
-/* Dynamic GP2X titles run on the device's own glibc and libraries: <system>/magiceyes/rootfs.
-   When that has no dynamic linker yet and <system>/magiceyes/firmware holds a GP2X firmware
+/* Dynamic GP2X titles run on the device's own glibc and libraries: <system>/portux/rootfs.
+   When that has no dynamic linker yet and <system>/portux/firmware holds a GP2X firmware
    the engine can stage (GPH's F100/F200 full firmware zip, with gp2xfs.tar.gz), stage it there
    once, so a frontend only has to put the firmware zip in place. */
 static void fw_log(void *ud, const char *msg, int pct) {
-    (void)ud; if (msg) core_log(RETRO_LOG_INFO, "magiceyes: firmware: %s (%d%%)\n", msg, pct);
+    (void)ud; if (msg) core_log(RETRO_LOG_INFO, "portux: firmware: %s (%d%%)\n", msg, pct);
 }
 static void stage_rootfs_from_firmware(const char *sysroot) {
     char rootfs[PATH_MAX], probe[PATH_MAX], fwdir[PATH_MAX], part[PATH_MAX];
@@ -346,23 +347,23 @@ static void stage_rootfs_from_firmware(const char *sysroot) {
         if (stat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
         if (!fw_detect(f, &info) || !info.ok ||
             (strcmp(info.device, "f100") && strcmp(info.device, "f200"))) continue;
-        core_log(RETRO_LOG_INFO, "magiceyes: staging %s (%s) into %s\n", f, info.detail, rootfs);
+        core_log(RETRO_LOG_INFO, "portux: staging %s (%s) into %s\n", f, info.detail, rootfs);
         snprintf(part, sizeof part, "%s.part", rootfs);
         if (fw_stage(f, "", part, fw_log, NULL) == 0) {
             join_path(probe, sizeof probe, part, "lib/ld-linux.so.2");
             if (stat(probe, &st) == 0 && rename(part, rootfs) == 0) {
-                core_log(RETRO_LOG_INFO, "magiceyes: rootfs ready\n");
+                core_log(RETRO_LOG_INFO, "portux: rootfs ready\n");
                 break;
             }
-            core_log(RETRO_LOG_WARN, "magiceyes: %s gave no lib/ld-linux.so.2 (rootfs not replaced)\n", f);
+            core_log(RETRO_LOG_WARN, "portux: %s gave no lib/ld-linux.so.2 (rootfs not replaced)\n", f);
         } else {
-            core_log(RETRO_LOG_WARN, "magiceyes: staging %s failed\n", f);
+            core_log(RETRO_LOG_WARN, "portux: staging %s failed\n", f);
         }
     }
     closedir(d);
 }
 
-/* Wiz and Caanoo firmware in <system>/magiceyes/firmware is installed as the standalone build
+/* Wiz and Caanoo firmware in <system>/portux/firmware is installed as the standalone build
    installs it, into firmware/fw/<device> (me_firmware_install: the Wiz gets its DRM stubs, the
    Caanoo supplies its fonts), where the engine looks for a device rootfs. GPH's Wiz firmware zip
    holds the UBI image beside its kernel and the FAT image, so wiz_ubifs.img is taken out first.
@@ -390,81 +391,81 @@ static void stage_device_firmware(const char *sysroot) {
             snprintf(dest, sizeof dest, "%s/fw/dingux/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/dingux", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the Dingux root filesystem from %s\n", f);
-            if (fw_stage_dingux(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: dingux rootfs ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the Dingux root filesystem from %s\n", f);
+            if (fw_stage_dingux(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: dingux rootfs ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
         if (fw_is_gcw0(f)) {                             /* GCW Zero: the OpenDingux rescue CD */
             snprintf(dest, sizeof dest, "%s/fw/gcw0/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/gcw0", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the GCW Zero libraries from %s\n", f);
-            if (fw_stage_gcw0(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: gcw0 firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the GCW Zero libraries from %s\n", f);
+            if (fw_stage_gcw0(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: gcw0 firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
         if (fw_is_rs90(f)) {                             /* RS-90: OpenDingux's update OPK */
             snprintf(dest, sizeof dest, "%s/fw/rs90/run/udev/data/c13:64", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/rs90", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the RS-90 libraries from %s\n", f);
-            if (fw_stage_rs90(f, dest) == 0) { core_log(RETRO_LOG_INFO, "magiceyes: rs90 firmware ready\n"); g_have_rs90 = 1; }
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not an RS-90 update, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the RS-90 libraries from %s\n", f);
+            if (fw_stage_rs90(f, dest) == 0) { core_log(RETRO_LOG_INFO, "portux: rs90 firmware ready\n"); g_have_rs90 = 1; }
+            else core_log(RETRO_LOG_WARN, "portux: %s is not an RS-90 update, or installing it failed\n", f);
             continue;
         }
         if (fw_is_odbeta(f)) {                           /* GCW Zero: OpenDingux beta 2020 */
             snprintf(dest, sizeof dest, "%s/fw/gcw0/.magiceyes-odbeta", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/gcw0", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the OpenDingux beta libraries from %s\n", f);
-            if (fw_stage_odbeta(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: gcw0 firmware (OpenDingux beta) ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not an OpenDingux beta update, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the OpenDingux beta libraries from %s\n", f);
+            if (fw_stage_odbeta(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: gcw0 firmware (OpenDingux beta) ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: %s is not an OpenDingux beta update, or installing it failed\n", f);
             continue;
         }
         if (fw_is_retrofw(f)) {                          /* RetroFW: its rootfs.squashfs */
             snprintf(dest, sizeof dest, "%s/fw/retrofw/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/retrofw", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the RetroFW libraries from %s\n", f);
-            if (fw_stage_retrofw(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: retrofw firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a RetroFW rootfs, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the RetroFW libraries from %s\n", f);
+            if (fw_stage_retrofw(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: retrofw firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: %s is not a RetroFW rootfs, or installing it failed\n", f);
             continue;
         }
         if (fw_is_miyoo(f)) {                            /* Miyoo: MiyooCFW's rootfs.tar.xz */
             snprintf(dest, sizeof dest, "%s/fw/miyoo/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/miyoo", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the Miyoo libraries from %s\n", f);
-            if (fw_stage_miyoo(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: miyoo firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a MiyooCFW rootfs, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the Miyoo libraries from %s\n", f);
+            if (fw_stage_miyoo(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: miyoo firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: %s is not a MiyooCFW rootfs, or installing it failed\n", f);
             continue;
         }
         if (fw_is_funkey(f)) {                           /* FunKey S: FunKey-OS's SDK tarball */
             snprintf(dest, sizeof dest, "%s/fw/funkey/usr/share/alsa/alsa.conf", fwdir);   /* ALSA's since 73f8b35 */
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/funkey", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the FunKey S libraries from %s\n", f);
-            if (fw_stage_funkey(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: funkey firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a FunKey-OS SDK, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the FunKey S libraries from %s\n", f);
+            if (fw_stage_funkey(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: funkey firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: %s is not a FunKey-OS SDK, or installing it failed\n", f);
             continue;
         }
         if (fw_is_webos(f)) {                            /* webOS: the Doctor's root filesystem */
             snprintf(dest, sizeof dest, "%s/fw/webos/lib/ld-linux.so.3", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/webos", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the webOS libraries from %s\n", f);
-            if (fw_stage_webos(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: webos firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: %s is not a webOS Doctor, or installing it failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the webOS libraries from %s\n", f);
+            if (fw_stage_webos(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: webos firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: %s is not a webOS Doctor, or installing it failed\n", f);
             continue;
         }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
             snprintf(dest, sizeof dest, "%s/fw/pandora/usr/share/alsa/alsa.conf", fwdir);   /* ALSA's since 26.12.2026 */
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/pandora", fwdir);
-            core_log(RETRO_LOG_INFO, "magiceyes: installing the OpenPandora firmware libraries from %s\n", f);
-            if (fw_stage_pandora(f, dest) == 0) core_log(RETRO_LOG_INFO, "magiceyes: pandora firmware ready\n");
-            else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+            core_log(RETRO_LOG_INFO, "portux: installing the OpenPandora firmware libraries from %s\n", f);
+            if (fw_stage_pandora(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: pandora firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
         if (fw_detect(f, &info) && info.ok) {
@@ -485,12 +486,12 @@ static void stage_device_firmware(const char *sysroot) {
             int ok = mz_zip_reader_init_file(&z, f, 0) &&
                      mz_zip_reader_extract_file_to_file(&z, "wiz_ubifs.img", img, 0);
             mz_zip_reader_end(&z);
-            if (!ok) { core_log(RETRO_LOG_WARN, "magiceyes: cannot read wiz_ubifs.img from %s\n", f); continue; }
+            if (!ok) { core_log(RETRO_LOG_WARN, "portux: cannot read wiz_ubifs.img from %s\n", f); continue; }
             src = img;
         }
-        core_log(RETRO_LOG_INFO, "magiceyes: installing the %s firmware from %s\n", dev, f);
-        if (me_firmware_install(src, dev) == 0) core_log(RETRO_LOG_INFO, "magiceyes: %s firmware ready\n", dev);
-        else core_log(RETRO_LOG_WARN, "magiceyes: installing %s failed\n", f);
+        core_log(RETRO_LOG_INFO, "portux: installing the %s firmware from %s\n", dev, f);
+        if (me_firmware_install(src, dev) == 0) core_log(RETRO_LOG_INFO, "portux: %s firmware ready\n", dev);
+        else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
         if (src != f) remove(src);
     }
     closedir(d);
@@ -498,7 +499,7 @@ static void stage_device_firmware(const char *sysroot) {
 
 /* ---- OpenPandora .pnd ----
    A .pnd is a squashfs image with its PXML.xml (and icon) appended. It is unpacked once into
-   <save>/magiceyes/cache/pnd/<name> (re-unpacked when the .pnd changes; files the game wrote
+   <save>/portux/cache/pnd/<name> (re-unpacked when the .pnd changes; files the game wrote
    there stay, as its appdata did on the device), and a launcher script naming the PXML <exec>
    command is written beside it for the engine's launcher-script follower. */
 static int pnd_device_set = 0;
@@ -560,12 +561,12 @@ static char *pnd_pxml(const char *pnd) {
 /* unpack pnd (if needed) and write its launcher; out = the launcher's path */
 static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_t cap) {
     char *xml = pnd_pxml(pnd);
-    if (!xml) { core_log(RETRO_LOG_ERROR, "magiceyes: no PXML in %s\n", pnd); return 0; }
+    if (!xml) { core_log(RETRO_LOG_ERROR, "portux: no PXML in %s\n", pnd); return 0; }
     char cmd[512], startdir[256];
     xml_attr(xml, "exec", "command", cmd, sizeof cmd);
     xml_attr(xml, "exec", "startdir", startdir, sizeof startdir);
     free(xml);
-    if (!cmd[0]) { core_log(RETRO_LOG_ERROR, "magiceyes: the PXML of %s names no <exec command>\n", pnd); return 0; }
+    if (!cmd[0]) { core_log(RETRO_LOG_ERROR, "portux: the PXML of %s names no <exec command>\n", pnd); return 0; }
 
     const char *base = strrchr(pnd, '/');
 #ifdef _WIN32
@@ -594,10 +595,10 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
     FILE *f = fopen(stamp, "r");
     if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
     if (strcmp(have, want)) {
-        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", pnd);
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", pnd);
         me_mkdirs(dir);
         if (fw_stage_pnd(pnd, dir) != 0) {
-            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a squashfs or ISO .pnd?)\n", pnd);
+            core_log(RETRO_LOG_ERROR, "portux: cannot unpack %s (not a squashfs or ISO .pnd?)\n", pnd);
             return 0;
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
@@ -614,7 +615,7 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
 /* ---- webOS .ipk ----
    An .ipk (ar archive) holds data.tar.gz with usr/palm/applications/<id>/: the program, its data
    and appinfo.json, whose "main" names the program of a native (PDK) app; web apps (main is an
-   .html) do not run here. Unpacked into <save>/magiceyes/cache/ipk/<short name>; the app runs
+   .html) do not run here. Unpacked into <save>/portux/cache/ipk/<short name>; the app runs
    from its folder, as webOS starts it. */
 static int has_ext(const char *p, const char *ext);
 static int json_str(const char *js, const char *key, char *out, size_t cap) {
@@ -651,10 +652,10 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
     FILE *f = fopen(stamp, "r");
     if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
     if (strcmp(have, want)) {
-        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", ipk);
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", ipk);
         me_mkdirs(dir);
         if (fw_stage_ipk(ipk, dir) != 0) {
-            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a webOS .ipk?)\n", ipk);
+            core_log(RETRO_LOG_ERROR, "portux: cannot unpack %s (not a webOS .ipk?)\n", ipk);
             return 0;
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
@@ -669,7 +670,7 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
         if (stat(js, &st) == 0) snprintf(app, sizeof app, "%s", de->d_name);
     }
     if (d) closedir(d);
-    if (!app[0]) { core_log(RETRO_LOG_ERROR, "magiceyes: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
+    if (!app[0]) { core_log(RETRO_LOG_ERROR, "portux: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
     size_t n = 0; char *txt = NULL;
     if ((f = fopen(js, "rb"))) {
         txt = calloc(1, 65537);
@@ -679,7 +680,7 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
     int ok = txt && n && json_str(txt, "main", mainp, sizeof mainp);
     free(txt);
     if (!ok || has_ext(mainp, "html") || has_ext(mainp, "htm")) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s is a web app (main: %s), not a native one\n", ipk, mainp);
+        core_log(RETRO_LOG_ERROR, "portux: %s is a web app (main: %s), not a native one\n", ipk, mainp);
         return 0;
     }
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
@@ -692,7 +693,7 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
 /* ---- Maemo 5 (Nokia N900) .deb ----
    A .deb is an ar archive like an .ipk (data.tar.gz). Its .desktop file in
    usr/share/applications/hildon names the program (Exec=, or X-Osso-Service= with the D-Bus
-   service file's Exec=). Unpacked into <save>/magiceyes/cache/deb/<short name>; the engine maps
+   service file's Exec=). Unpacked into <save>/portux/cache/deb/<short name>; the engine maps
    the package's absolute paths (/usr/bin, /opt, /usr/share/<game>) there. */
 static int desktop_key(const char *path, const char *key, char *out, size_t cap) {
     FILE *f = fopen(path, "r");
@@ -772,17 +773,17 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     FILE *f = fopen(stamp, "r");
     if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
     if (strcmp(have, want)) {
-        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", deb);
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", deb);
         me_mkdirs(dir);
         if (fw_stage_ipk(deb, dir) != 0) {
-            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a .deb?)\n", deb);
+            core_log(RETRO_LOG_ERROR, "portux: cannot unpack %s (not a .deb?)\n", deb);
             return 0;
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     char cmd[1024] = "";
     if (!deb_find_exec(dir, cmd, sizeof cmd)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no .desktop file naming a program\n", deb);
+        core_log(RETRO_LOG_ERROR, "portux: %s has no .desktop file naming a program\n", deb);
         return 0;
     }
     /* the program: an absolute path in the package, or a bare name in its bin dirs */
@@ -800,7 +801,7 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     }
     char hostprog[PATH_MAX]; snprintf(hostprog, sizeof hostprog, "%s%s", dir, prog);
     if (prog[0] != '/' || stat(hostprog, &st) != 0) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s runs %s, which the package does not hold\n", deb, cmd);
+        core_log(RETRO_LOG_ERROR, "portux: %s runs %s, which the package does not hold\n", deb, cmd);
         return 0;
     }
     char *slash = strrchr(prog, '/');
@@ -810,11 +811,11 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     fprintf(f, "#!/bin/sh\nexport HOME=/home/user\ncd %s\n./%s%s%s\n", prog[0] ? prog + 1 : ".", slash + 1,
             args[0] ? " " : "", args);
     fclose(f);
-    core_log(RETRO_LOG_INFO, "magiceyes: %s runs %s%s %s\n", deb, prog, "/", slash + 1);
+    core_log(RETRO_LOG_INFO, "portux: %s runs %s%s %s\n", deb, prog, "/", slash + 1);
     return 1;
 }
 
-/* Maemo libraries and data: every .deb in <system>/magiceyes/firmware/maemo (the launchers put
+/* Maemo libraries and data: every .deb in <system>/portux/firmware/maemo (the launchers put
    the SDK's and Extras' packages a game depends on there) is unpacked into firmware/fw/maemo
    once; a stamp per package in fw/maemo/.debs */
 static void stage_maemo_debs(const char *sysroot) {
@@ -835,15 +836,15 @@ static void stage_maemo_debs(const char *sysroot) {
         me_mkdirs(stamps);
         if (fw_stage_ipk(f, dest) == 0) {
             FILE *o = fopen(st, "w"); if (o) fclose(o);
-            core_log(RETRO_LOG_INFO, "magiceyes: installed the Maemo package %s\n", e->d_name);
-        } else core_log(RETRO_LOG_WARN, "magiceyes: cannot unpack the Maemo package %s\n", e->d_name);
+            core_log(RETRO_LOG_INFO, "portux: installed the Maemo package %s\n", e->d_name);
+        } else core_log(RETRO_LOG_WARN, "portux: cannot unpack the Maemo package %s\n", e->d_name);
     }
     closedir(d);
 }
 
 /* ---- GCW Zero and RetroFW .opk ----
    An .opk is a squashfs image with the program, its data and a default.<platform>.desktop file
-   whose Exec= names what to run. Unpacked like a .pnd, into <save>/magiceyes/cache/opk/<name>.
+   whose Exec= names what to run. Unpacked like a .pnd, into <save>/portux/cache/opk/<name>.
    The desktop file found first also picks the console: an OPK built for both runs as the
    GCW Zero's, one with only default.retrofw.desktop on RetroFW. */
 /* the first file in dir whose name ends in suffix */
@@ -920,16 +921,16 @@ static int opk_prepare(const char *opk, const char *cache_root, char *out, size_
     FILE *f = fopen(stamp, "r");
     if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
     if (strcmp(have, want)) {
-        core_log(RETRO_LOG_INFO, "magiceyes: unpacking %s\n", opk);
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", opk);
         me_mkdirs(dir);
         if (fw_stage_pnd(opk, dir) != 0) {   /* the same squashfs unpacker */
-            core_log(RETRO_LOG_ERROR, "magiceyes: cannot unpack %s (not a squashfs .opk?)\n", opk);
+            core_log(RETRO_LOG_ERROR, "portux: cannot unpack %s (not a squashfs .opk?)\n", opk);
             return 0;
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     if (!opk_desktop_exec(dir, cmd, sizeof cmd, device)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: %s has no default.gcw0.desktop, .rs90.desktop, .retrofw.desktop or .funkey-s.desktop with an Exec= line\n", opk);
+        core_log(RETRO_LOG_ERROR, "portux: %s has no default.gcw0.desktop, .rs90.desktop, .retrofw.desktop or .funkey-s.desktop with an Exec= line\n", opk);
         return 0;
     }
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
@@ -961,7 +962,7 @@ static int zip_pnd(const char *zip, const char *cache_root, char *out, size_t ca
     struct stat st;
     int ok = stat(out, &st) == 0 && (mz_uint64)st.st_size == fs.m_uncomp_size;
     if (!ok) {
-        core_log(RETRO_LOG_INFO, "magiceyes: taking %s out of %s\n", base, zip);
+        core_log(RETRO_LOG_INFO, "portux: taking %s out of %s\n", base, zip);
         ok = mz_zip_reader_extract_to_file(&z, (mz_uint)found, out, 0);
     }
     mz_zip_reader_end(&z);
@@ -988,7 +989,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!game || !game->path || !*game->path || engine_thread_valid) return false;
     enum retro_pixel_format pf = RETRO_PIXEL_FORMAT_RGB565;
     if (!environ_cb || !environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pf)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: frontend does not support RGB565\n");
+        core_log(RETRO_LOG_ERROR, "portux: frontend does not support RGB565\n");
         return false;
     }
 
@@ -999,9 +1000,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!system_dir || !*system_dir) system_dir = ".";
 
     char sysroot[PATH_MAX], saveroot[PATH_MAX], p[PATH_MAX];
-    join_path(sysroot, sizeof sysroot, system_dir, "magiceyes");
-    if (path_has_leaf(save_dir, "magiceyes")) snprintf(saveroot, sizeof saveroot, "%s", save_dir);
-    else join_path(saveroot, sizeof saveroot, save_dir, "magiceyes");
+    join_path(sysroot, sizeof sysroot, system_dir, "portux");
+    join_path(p, sizeof p, system_dir, "magiceyes");   /* the core's former name: its folder moves over once */
+    if (access(sysroot, F_OK) != 0 && access(p, F_OK) == 0) rename(p, sysroot);
+    if (path_has_leaf(save_dir, "portux") || path_has_leaf(save_dir, "magiceyes")) snprintf(saveroot, sizeof saveroot, "%s", save_dir);
+    else {
+        join_path(saveroot, sizeof saveroot, save_dir, "portux");
+        join_path(p, sizeof p, save_dir, "magiceyes");
+        if (access(saveroot, F_OK) != 0 && access(p, F_OK) == 0) rename(p, saveroot);
+    }
     me_mkdirs(sysroot); me_mkdirs(saveroot);
     stage_rootfs_from_firmware(sysroot);
     join_path(p, sizeof p, saveroot, "config");   me_paths_set_runtime(ME_PATH_SETTINGS, p);
@@ -1013,11 +1020,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     int state_n = snprintf(state_path, sizeof state_path, "%s/.libretro-state-%ld.mst",
                            p, (long)getpid());
     if (state_n < 0 || (size_t)state_n >= sizeof state_path) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: save directory path is too long\n");
+        core_log(RETRO_LOG_ERROR, "portux: save directory path is too long\n");
         state_path[0] = 0;
         return false;
     }
-    join_path(engine_argv0, sizeof engine_argv0, sysroot, "magiceyes_libretro");
+    join_path(engine_argv0, sizeof engine_argv0, sysroot, "portux_libretro");
     /* content on the frontend's storage (Android SAF): a copy in the cache, run from there */
     static char vfs_local[PATH_MAX];
     const char *gpath = game->path;
@@ -1097,7 +1104,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     engine_thread_valid = 1;
     for (int i = 0; i < 6000 && !engine_thread_done && g_engine_ready == 0; i++) me_usleep(10000);
     if (g_engine_ready != 1) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: content failed to load: %s\n", content_path);
+        core_log(RETRO_LOG_ERROR, "portux: content failed to load: %s\n", content_path);
         engine_request_shutdown();
         pthread_join(engine_thread, NULL);
         engine_thread_valid = 0;
@@ -1110,7 +1117,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (g_arch == ME_ARCH_MIPS && timing_synchronized) {   /* see update_variables */
         timing_synchronized = 0;
         dbg_set_quantum(0);
-        core_log(RETRO_LOG_INFO, "magiceyes: MIPS title, asynchronous timing\n");
+        core_log(RETRO_LOG_INFO, "portux: MIPS title, asynchronous timing\n");
     }
     if (timing_synchronized && !pause_guest(1)) {
         engine_request_shutdown();
@@ -1128,7 +1135,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         dbg_set_quantum(0);
         return false;
     }
-    core_log(RETRO_LOG_INFO, "magiceyes: loaded %s\n", content_path);
+    core_log(RETRO_LOG_INFO, "portux: loaded %s\n", content_path);
     return true;
 }
 
@@ -1201,7 +1208,7 @@ RETRO_API void retro_run(void) {
                 if (core_paused) {
                     guest_clock_set_rate(FASTFORWARD_RATE);
                     fastforward_active = 1;
-                    core_log(RETRO_LOG_INFO, "magiceyes: fast-forward enabled (%.0fx)\n",
+                    core_log(RETRO_LOG_INFO, "portux: fast-forward enabled (%.0fx)\n",
                              FASTFORWARD_RATE);
                 }
             }
@@ -1265,7 +1272,7 @@ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) 
     else if (device == RETRO_DEVICE_JOYPAD) controller_enabled = 1;
     else {
         controller_enabled = 0;
-        core_log(RETRO_LOG_WARN, "magiceyes: unsupported controller device %u on port 0\n", device);
+        core_log(RETRO_LOG_WARN, "portux: unsupported controller device %u on port 0\n", device);
     }
 }
 
@@ -1282,7 +1289,7 @@ RETRO_API bool retro_serialize(void *data, size_t size) {
     char err[192] = {0};
     if (me_state_save(state_path, err, sizeof err) != 0) {
         core_log(RETRO_LOG_ERROR,
-                 "magiceyes: serialize failed: %s (done=%d ready=%d game='%s' threads=%d uc=%p)\n",
+                 "portux: serialize failed: %s (done=%d ready=%d game='%s' threads=%d uc=%p)\n",
                  err, engine_thread_done, g_engine_ready, g_cur_game, g_nth,
                  g_nth > 0 ? (void *)g_th[0].uc : NULL);
         return false;
@@ -1293,7 +1300,7 @@ RETRO_API bool retro_serialize(void *data, size_t size) {
     long n = ftell(f);
     if (n < 0 || (size_t)n + LIBRETRO_STATE_HEADER > LIBRETRO_STATE_BYTES) {
         fclose(f); remove(state_path);
-        core_log(RETRO_LOG_ERROR, "magiceyes: state exceeds the %u MiB libretro limit\n",
+        core_log(RETRO_LOG_ERROR, "portux: state exceeds the %u MiB libretro limit\n",
                  LIBRETRO_STATE_BYTES / (1024u * 1024u));
         return false;
     }
@@ -1335,7 +1342,7 @@ RETRO_API bool retro_unserialize(const void *data, size_t size) {
     if (me_state_request_restore(state_path, err, sizeof err) != 0) {
         g_state_pause_after_restore = 0;
         remove(state_path);
-        core_log(RETRO_LOG_ERROR, "magiceyes: unserialize refused: %s\n", err);
+        core_log(RETRO_LOG_ERROR, "portux: unserialize refused: %s\n", err);
         return false;
     }
     double deadline = host_now() + 15.0;
@@ -1343,7 +1350,7 @@ RETRO_API bool retro_unserialize(const void *data, size_t size) {
            host_now() < deadline) me_usleep(1000);
     remove(state_path);
     if (g_state_epoch == epoch || !pause_guest(1)) {
-        core_log(RETRO_LOG_ERROR, "magiceyes: unserialize did not complete\n");
+        core_log(RETRO_LOG_ERROR, "portux: unserialize did not complete\n");
         return false;
     }
     /* Device restore discards queued ring PCM. Discard version 1's pending frontend batch too:

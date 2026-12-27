@@ -570,7 +570,7 @@ static uint32_t engine_restore_state_run(const char *path) {
     uint32_t entry = engine_restore_state_apply(path);
     g_reloading = 0;
     pthread_mutex_unlock(&g_present_lock);
-    if (!entry) fprintf(stderr, "magiceyes: restore of '%s' failed\n", path);
+    if (!entry) fprintf(stderr, "portux: restore of '%s' failed\n", path);
     return entry;
 }
 uint32_t engine_restore_state(const char *path) { return engine_restore_state_run(path); }
@@ -639,7 +639,7 @@ int main(int argc, char **argv) {
 #if !defined(ME_BUNDLED) || defined(ME_DEV)
         else if (!strcmp(a, "--ctl"))                            { if (++i < argc) setenv("ME_CTL", argv[i], 1); }
 #endif
-        else { fprintf(stderr, "magiceyes: unknown option '%s'\n", a); print_usage(argv[0]); return 2; }
+        else { fprintf(stderr, "portux: unknown option '%s'\n", a); print_usage(argv[0]); return 2; }
     }
     if (g_view_scale < 1) g_view_scale = 1;
     if (g_volume < 0) g_volume = 0; else if (g_volume > 100) g_volume = 100;
@@ -658,7 +658,7 @@ int main(int argc, char **argv) {
     if (fw_device) {
         char fwroot[PATH_MAX], fwmenu[PATH_MAX];
         if (!me_firmware_paths(fw_device, fwroot, fwmenu, sizeof fwroot)) {
-            fprintf(stderr, "magiceyes: no staged firmware for device '%s'.\n"
+            fprintf(stderr, "portux: no staged firmware for device '%s'.\n"
                             "  Install one first (Firmware -> Install firmware..., or stage a rootfs).\n",
                             fw_device);
             return 3;
@@ -668,7 +668,7 @@ int main(int argc, char **argv) {
         g_firmware_mode = 1;
         snprintf(g_firmware_menu, sizeof g_firmware_menu, "%s", fwmenu);
         input = g_firmware_menu;
-        fprintf(DIAG, "magiceyes: firmware boot %s -> %s\n", fw_device, fwmenu);
+        fprintf(DIAG, "portux: firmware boot %s -> %s\n", fw_device, fwmenu);
     }
 
     /* ---- resolve folder/.zip/.gpe -> a runnable binary; reject dynamic-linked titles. With no
@@ -689,22 +689,22 @@ int main(int argc, char **argv) {
             if (!me_rootfs_select(interp)) {
                 me_report(MR_MISSING_ROOTFS_LIB, 0, interp, 0);
                 if (strstr(interp, "ld-linux.so.3"))   /* EABI: rootfs-eabi ships with magiceyes */
-                    fprintf(stderr, "magiceyes: '%s' needs the EABI runtime that ships with magiceyes,\n"
+                    fprintf(stderr, "portux: '%s' needs the EABI runtime that ships with magiceyes,\n"
                                     "  but it's missing. Reinstall magiceyes (it bundles rootfs-eabi next to\n"
                                     "  the exe), or rebuild it with host/win/stage_rootfs_eabi.sh.\n", bin);
                 else                                    /* OABI: ld-linux.so.2 = Wiz or GP2X firmware */
-                    fprintf(stderr, "magiceyes: '%s' is a Wiz/GP2X title that needs the device's system\n"
+                    fprintf(stderr, "portux: '%s' is a Wiz/GP2X title that needs the device's system\n"
                                     "  libraries from official firmware. Install the matching firmware with\n"
                                     "  Firmware -> Install firmware (Wiz firmware, or GP2X F100/F200), or\n"
                                     "  the CLI: magiceyes --install-firmware <firmware.zip|.img>.\n"
                                     "  If it is a Wiz title, set MAGICEYES_DEVICE=wiz to disambiguate.\n", bin);
                 return 3;
             }
-            if (g_trace) fprintf(stderr, "magiceyes: '%s' dynamically linked (%s)\n", bin, interp);
+            if (g_trace) fprintf(stderr, "portux: '%s' dynamically linked (%s)\n", bin, interp);
         }
     } else {
 #ifndef ME_BUNDLED
-        fprintf(stderr, "magiceyes: no game specified\n"); print_usage(argv[0]); return 2;
+        fprintf(stderr, "portux: no game specified\n"); print_usage(argv[0]); return 2;
 #endif
     }
 
@@ -740,7 +740,7 @@ int main(int argc, char **argv) {
         entry = engine_load_game(bin);
         if (g_trace) fprintf(stderr, "entry=%08x brk=%08x\n", entry, g_brk);
         if (!entry) {
-            fprintf(stderr, "magiceyes: failed to load '%s'\n", bin);
+            fprintf(stderr, "portux: failed to load '%s'\n", bin);
 #if !defined(ME_BUNDLED) && !defined(ME_LIBRETRO)
             return 1;                         /* standalone: nothing to run */
 #endif
@@ -772,7 +772,7 @@ int main(int argc, char **argv) {
             uc_err e = guarded_emu_start(g_th[0].uc, entry, &flt);   /* run the main guest thread */
             entry = 0;
             if (flt.faulted) {                 /* a HOST fault (access violation) -- recover, don't die */
-                fprintf(stderr, "magiceyes: GAME CRASHED (host fault) pc=%p addr=%p in %s\n",
+                fprintf(stderr, "portux: GAME CRASHED (host fault) pc=%p addr=%p in %s\n",
                         (void *)flt.pc, (void *)flt.addr, g_cur_game[0] ? g_cur_game : "(unknown)");
                 g_fault_addr = flt.addr; g_fault_pending = 1;   /* viewer pops a MessageBox */
                 me_report(MR_HOST_FAULT, (long)flt.addr, g_cur_game[0] ? g_cur_game : NULL,
@@ -822,7 +822,7 @@ int main(int argc, char **argv) {
         if (g_reload_path[0]) {                /* GPEComp re-exec or File->Open */
             char path[PATH_MAX]; snprintf(path, sizeof path, "%s", g_reload_path); g_reload_path[0] = 0;
             entry = engine_reset_and_load(path);
-            if (!entry) fprintf(stderr, "magiceyes: reload of '%s' failed\n", path);
+            if (!entry) fprintf(stderr, "portux: reload of '%s' failed\n", path);
 #ifdef ME_LIBRETRO
             g_engine_ready = entry ? 1 : -1;
 #endif

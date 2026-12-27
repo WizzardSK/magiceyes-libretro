@@ -21,7 +21,7 @@
 .core-defs:
   variables:
     JNI_PATH: .
-    CORENAME: magiceyes
+    CORENAME: portux
 
 include:
   # Windows 64-bit

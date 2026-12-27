@@ -131,7 +131,7 @@ static int copy_folder(const char *src, const char *dst, int depth) {
 
 int me_vfs_import(const char *uri, const char *cachedir, char *out, size_t cap) {
     if (!V) {
-        fprintf(stderr, "magiceyes: %s can only be opened through the frontend, which offers no VFS\n", uri);
+        fprintf(stderr, "portux: %s can only be opened through the frontend, which offers no VFS\n", uri);
         return 0;
     }
     char dir[4096], dst[4096];
@@ -149,8 +149,8 @@ int me_vfs_import(const char *uri, const char *cachedir, char *out, size_t cap) 
     int ok;
     if (whole) ok = copy_folder(dir, dst, 0);
     else { me_mkdirs(dst); char f[4096]; snprintf(f, sizeof f, "%s/%s", dst, leaf(uri)); ok = copy_file(uri, f); }
-    if (!ok) { fprintf(stderr, "magiceyes: could not copy %s out of the frontend's storage\n", uri); return 0; }
+    if (!ok) { fprintf(stderr, "portux: could not copy %s out of the frontend's storage\n", uri); return 0; }
     snprintf(out, cap, "%s/%s", dst, leaf(uri));
-    fprintf(stderr, "magiceyes: %s -> %s%s\n", uri, out, whole ? " (with its folder)" : "");
+    fprintf(stderr, "portux: %s -> %s%s\n", uri, out, whole ? " (with its folder)" : "");
     return 1;
 }

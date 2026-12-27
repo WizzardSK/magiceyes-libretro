@@ -255,7 +255,7 @@ static int caanoo_font_overlay(const char *guest, char *out, size_t cap) {
     static int warned = 0;
     if (!warned && strstr(guest, ".ttf")) {
         warned = 1;
-        fprintf(stderr, "magiceyes: this Caanoo title is missing its system font (%s); text "
+        fprintf(stderr, "portux: this Caanoo title is missing its system font (%s); text "
                         "will be blank.\n", guest);
     }
     return 0;
@@ -1632,7 +1632,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case ME_NR_GL_PRESENT: glr_present();  return 0;
     case ME_NR_GLP:        return glp_syscall(a0, a1);
     case ME_NR_ORIENT:
-        if (g_trace || getenv("ME_ORIENTLOG")) fprintf(stderr, "magiceyes: orientation %u\n", a0 & 3);
+        if (g_trace || getenv("ME_ORIENTLOG")) fprintf(stderr, "portux: orientation %u\n", a0 & 3);
         g_me_rotation = (int)(a0 & 3);
         return 0;
     case 5: {  /* open(path, flags, mode) */
