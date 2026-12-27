@@ -815,6 +815,49 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     return 1;
 }
 
+/* What the packages' postinst scripts generate on the device and the unpacked firmware lacks:
+   Pango's module list (empty: no shaper, every glyph a box) and gdk-pixbuf's loader list (none:
+   GTK loads no PNG/JPEG). Written when missing or empty. */
+static void maemo_write_if_empty(const char *path, const char *text) {
+    struct stat s;
+    if (stat(path, &s) == 0 && s.st_size > 0) return;
+    char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s", path);
+    char *sl = strrchr(dir, '/'); if (sl) { *sl = 0; me_mkdirs(dir); }
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+}
+static void maemo_postinst(const char *dest) {
+    char p[PATH_MAX], m[PATH_MAX]; struct stat s;
+    snprintf(m, sizeof m, "%s/usr/lib/pango/1.6.0/modules/pango-basic-fc.so", dest);
+    if (stat(m, &s) == 0) {
+        snprintf(p, sizeof p, "%s/etc/pango/pango.modules", dest);
+        maemo_write_if_empty(p,
+            "\"/usr/lib/pango/1.6.0/modules/pango-basic-fc.so\" BasicScriptEngineFc PangoEngineShape PangoRenderFc "
+            "armenian:* bopomofo:* cherokee:* coptic:* cyrillic:* deseret:* ethiopic:* georgian:* gothic:* greek:* "
+            "han:* hiragana:* katakana:* latin:* ogham:* old-italic:* runic:* canadian-aboriginal:* yi:* braille:* "
+            "cypriot:* limbu:* osmanya:* shavian:* linear-b:* ugaritic:* glagolitic:* common:\n");
+    }
+    static const struct { const char *so, *name, *desc, *mime, *ext, *sig; } L[] = {
+        { "png", "png", "The PNG image format", "image/png", "png", "\"\\211PNG\\r\\n\\032\\n\" \"\" 100" },
+        { "jpeg", "jpeg", "The JPEG image format", "image/jpeg", "jpeg\" \"jpe\" \"jpg", "\"\\377\\330\" \"\" 100" },
+        { "gif", "gif", "The GIF image format", "image/gif", "gif", "\"GIF8\" \"\" 100" },
+        { "bmp", "bmp", "The BMP image format", "image/bmp", "bmp", "\"BM\" \"\" 100" },
+        { "xpm", "xpm", "The XPM image format", "image/x-xpixmap", "xpm", "\"/* XPM */\" \"\" 100" },
+        { "pnm", "pnm", "The PNM/PBM/PGM/PPM image format family", "image/x-portable-anymap\" \"image/x-portable-bitmap\" \"image/x-portable-graymap\" \"image/x-portable-pixmap", "pnm\" \"pbm\" \"pgm\" \"ppm", "\"P1\" \"\" 100\n\"P2\" \"\" 100\n\"P3\" \"\" 100\n\"P4\" \"\" 100\n\"P5\" \"\" 100\n\"P6\" \"\" 100" },
+    };
+    char text[8192]; size_t o = 0;
+    for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
+        snprintf(m, sizeof m, "%s/usr/lib/gtk-2.0/2.10.0/loaders/libpixbufloader-%s.so", dest, L[i].so);
+        if (stat(m, &s) != 0) continue;
+        int w = snprintf(text + o, sizeof text - o,
+            "\"/usr/lib/gtk-2.0/2.10.0/loaders/libpixbufloader-%s.so\"\n\"%s\" 5 \"gtk20\" \"%s\"\n\"%s\" \"\"\n\"%s\" \"\"\n%s\n\n",
+            L[i].so, L[i].name, L[i].desc, L[i].mime, L[i].ext, L[i].sig);
+        if (w < 0 || (size_t)w >= sizeof text - o) break;
+        o += (size_t)w;
+    }
+    if (o) { snprintf(p, sizeof p, "%s/etc/gtk-2.0/gdk-pixbuf.loaders", dest); maemo_write_if_empty(p, text); }
+}
+
 /* Maemo libraries and data: every .deb in <system>/portux/firmware/maemo (the launchers put
    the SDK's and Extras' packages a game depends on there) is unpacked into firmware/fw/maemo
    once; a stamp per package in fw/maemo/.debs */
@@ -824,7 +867,7 @@ static void stage_maemo_debs(const char *sysroot) {
     join_path(dest, sizeof dest, sysroot, "firmware/fw/maemo");
     snprintf(stamps, sizeof stamps, "%s/.debs", dest);
     DIR *d = opendir(src);
-    if (!d) return;
+    if (!d) { maemo_postinst(dest); return; }
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         size_t n = strlen(e->d_name);
@@ -840,6 +883,7 @@ static void stage_maemo_debs(const char *sysroot) {
         } else core_log(RETRO_LOG_WARN, "portux: cannot unpack the Maemo package %s\n", e->d_name);
     }
     closedir(d);
+    maemo_postinst(dest);
 }
 
 /* ---- GCW Zero and RetroFW .opk ----
