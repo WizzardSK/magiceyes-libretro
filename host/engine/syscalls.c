@@ -2012,7 +2012,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             if (getenv("ME_FUTEXLOG")) { static int n=0; if (n++<40) {
                 uint32_t m[5]={0}; uc_mem_read(g_uc, a0, m, 20);   /* mutex: __lock,__count,__owner,+12,+16 */
                 fprintf(stderr,"FUTEX wait op=%d addr=%08x val=%u tmo=%d | __lock=%u __count=%u __owner=%u w12=%u w16=%u | tid=%d pc=%08x\n",
-                        op,a0,a2,have,m[0],m[1],m[2],m[3],m[4],g_self?g_self->tid:-1,g_self?g_self->last_pc:0);} }
+                        op,a0,a2,have,m[0],m[1],m[2],m[3],m[4],g_self?g_self->tid:-1,g_self?g_self->last_pc:0);
+                /* the waiter's call chain: stack words that point into code (main program or libraries) */
+                uint32_t sp = 0; uc_reg_read(g_uc, UC_ARM_REG_SP, &sp); uint32_t lr = 0; uc_reg_read(g_uc, UC_ARM_REG_LR, &lr);
+                fprintf(stderr, "   lr=%08x stack:", lr);
+                for (int k = 0, shown = 0; k < 256 && shown < 24; k++) { uint32_t w = 0; uc_mem_read(g_uc, sp + k * 4, &w, 4);
+                    if ((w >= 0x8000 && w < 0x100000) || (w >= 0x40000000 && w < 0x41000000) || (w >= 0x71000000 && w < 0x71100000)) { fprintf(stderr, " %08x", w); shown++; } }
+                fprintf(stderr, "\n"); } }
             return futex_wait(a0, a2, have ? &abst : NULL);          /* FUTEX_WAIT[_BITSET] */
         }
         if (op == 1 || op == 10) { if (getenv("ME_FUTEXLOG")) { static int w=0; if(w++<40)
