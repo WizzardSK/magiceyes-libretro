@@ -98,7 +98,6 @@ static uint32_t load_interp(const char *guest_interp) {
    failure (bad path/format) so the caller can go idle instead of killing the GUI process. */
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
-static int g_qt4;      /* the program links Qt 4's GUI library */
 volatile int g_me_rotation = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
@@ -198,7 +197,6 @@ uint32_t load_elf(const char *path) {
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
     g_me_rotation = 0;
-    g_qt4 = buf_has(buf, sz, "libQtGui.so.4");
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
     if (dev == 4 && getenv("MAGICEYES_DEVICE") && eq_ci(getenv("MAGICEYES_DEVICE"), "rs90")) {
@@ -254,17 +252,6 @@ uint32_t load_elf(const char *path) {
 /* For dynamic binaries we also push a small envp (LD_LIBRARY_PATH so the rootfs libs resolve,
    FAKESDL_FPS for the shim's frame cap) — a static GP2X game ignores env, so it's harmless. */
 uint32_t setup_stack(int argc, char **argv) {
-    /* Pandora Qt 4 programs (Tubularix): Qt 4.6 takes its graphics system only from the command
-       line. Raster draws each window into an image handed to XPutImage, which our X11 shows;
-       the native one keeps pixmaps on the X server and copies them, which ours cannot */
-    char *qtargv[66];
-    if (g_qt4 && g_device == 3 && !g_webos && argc > 0 && argc < 62) {
-        for (int i = 0; i < argc; i++) qtargv[i] = argv[i];
-        qtargv[argc] = (char *)"-graphicssystem"; qtargv[argc + 1] = (char *)"raster";
-        qtargv[argc + 2] = NULL;
-        argv = qtargv; argc += 2;
-        fprintf(stderr, "magiceyes: Qt 4 program, run with -graphicssystem raster (argc %d)\n", argc);
-    }
     map_region(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_READ | UC_PROT_WRITE);
     uint32_t sp = STACK_TOP;
 
@@ -403,12 +390,6 @@ uint32_t setup_stack(int argc, char **argv) {
         const char *wm = getenv("MAGICEYES_WEBOS_MODEL");
         if (wm && g_webos && nenv < 26) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_WEBOS_MODEL=%s", wm);
                                           envs[nenv] = envbuf[nenv]; nenv++; }
-        /* OpenPandora Qt 4 games (Tubularix): the raster graphics system draws into an image it
-           hands to XPutImage, which the X11 stand-in shows; the native one draws with X calls
-           that do nothing here */
-        if (g_qt4 && g_device == 3 && !g_webos && nenv < 26) {
-            snprintf(envbuf[nenv], sizeof envbuf[0], "QT_GRAPHICSSYSTEM=raster"); envs[nenv] = envbuf[nenv]; nenv++;
-        }
         /* Forward shim debug toggles from the host env (the guest getenv reads only the envp we
            build here, not the host environment): ME_FAKESDL_FOO -> FAKESDL_FOO in the guest. */
         static const char *fwd[] = { "FAKESDL_BLIT_LOG", "FAKESDL_PRESENT_LOG", "FAKESDL_NO_COLORKEY",
