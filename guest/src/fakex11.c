@@ -1720,3 +1720,17 @@ ZERO(XmbSetWMProperties) ZERO(XmbDrawString) ZERO(XmbTextEscapement) ZERO(XmbTex
 ZERO(XwcDrawString) ZERO(XwcTextEscapement) ZERO(XwcTextExtents) ZERO(XwcFreeStringList)
 ZERO(XwcTextListToTextProperty) ZERO(XwcTextPropertyToTextList)
 ZERO(XTextExtents) ZERO(XTextExtents16) ZERO(XTextWidth) ZERO(XTextWidth16)
+
+/* libhildon and QtGui ask a window's WM_PROTOCOLS back; no window manager reads them here */
+Status XGetWMProtocols(Display *d, Window w, Atom **protocols, int *count) {
+    (void)d; (void)w; if (protocols) *protocols = NULL; if (count) *count = 0; return 0;
+}
+char *XDisplayString(Display *d) { (void)d; return ":0.0"; }
+/* the rest of what Maemo's libraries link: contexts, regions, image strings, input methods */
+ZERO(XPeekIfEvent) ZERO(XGetClassHint) ZERO(Xutf8LookupString) ZERO(XwcLookupString) ZERO(XFreeFontInfo)
+ZERO(XShmGetImage) ZERO(XGetExtensionVersion) ZERO(XSubtractRegion) ZERO(XEqualRegion) ZERO(XRectInRegion)
+ZERO(XDrawImageString) ZERO(XDrawImageString16) ZERO(XwcDrawImageString) ZERO(XSaveContext) ZERO(XFindContext)
+ZERO(XDeleteContext) ZERO(XGetICValues) ZERO(XDisplayOfIM) ZERO(XExtentsOfFontSet) ZERO(XFetchBuffer)
+ZERO(XStoreBytes) ZERO(XRotateBuffers) ZERO(XSetWindowBorderPixmap) ZERO(XChangeActivePointerGrab)
+ZERO(XReadBitmapFileData) ZERO(Xutf8TextPropertyToTextList) ZERO(XCreateGlyphCursor) ZERO(XRecolorCursor)
+ZERO(XAllocStandardColormap) ZERO(XSetRGBColormaps)
