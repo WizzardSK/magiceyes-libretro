@@ -268,6 +268,7 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
 void lf_reset(void);
 void lf_refresh(void);
 extern int g_lf_used;
+int lf_mem_is_fb(uint64_t off, uint32_t len);
 /* cramfs_mount.c: unpack the cramfs images a launcher script loop-mounts */
 void me_script_mount_cramfs(const char *script, const char *dir);
 extern int g_drm_used;

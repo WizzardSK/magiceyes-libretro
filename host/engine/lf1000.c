@@ -16,6 +16,7 @@
 #include "gp2xshm.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #define FB_PHYS   0x02000000u
 #define FB_SIZE   (14u << 20)              /* CONFIG_LF1000_MLC_RESERVE_MEMORY = 14 MB */
@@ -33,7 +34,8 @@ static struct layer g_l[NLAYER];
 static uint32_t g_lfb_guest;                /* guest address of FB_PHYS, 0 until the first mmap */
 static uint32_t g_bg, g_priority, g_dpc[16];
 static uint32_t g_scr_w = 320, g_scr_h = 240;
-int g_lf_used = 0;                         /* a layer presented: the fbdev present path stays out */
+int g_lf_used = 0;
+int g_lf_open = 0;                         /* an LF1000 node was opened: /dev/mem at FB_PHYS is the frame buffer */                         /* a layer presented: the fbdev present path stays out */
 
 static void rd(uint32_t a, void *p, size_t n) { if (uc_mem_read(g_uc, a, p, n) != UC_ERR_OK) memset(p, 0, n); }
 static void wr(uint32_t a, const void *p, size_t n) { uc_mem_write(g_uc, a, p, n); }
@@ -119,6 +121,7 @@ void lf_refresh(void) { lf_present(); }
 int lf_classify(const char *path, int *layer) {
     static int inited;
     if (!inited) { inited = 1; layer_defaults(); }
+    if (!strcmp(path, "/dev/dpc") || !strcmp(path, "/dev/mlc") || !strncmp(path, "/dev/layer", 10) || !strcmp(path, "/dev/ga3d")) g_lf_open = 1;
     if (!strcmp(path, "/dev/dpc")) return DEV_LF_DPC;
     if (!strcmp(path, "/dev/mlc")) return DEV_LF_MLC;
     if (!strcmp(path, "/dev/ga3d")) return DEV_LF_GA3D;   /* the 3D engine's registers (mmap only) */
@@ -130,6 +133,7 @@ int lf_classify(const char *path, int *layer) {
 
 long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     uint32_t nr = cmd & 0xff;
+    if (g_trace) fprintf(stderr, "  [lf1000] %s%d ioctl nr=%u arg=%08x\n", type == DEV_LF_DPC ? "dpc" : type == DEV_LF_MLC ? "mlc" : type == DEV_LF_GA3D ? "ga3d" : "layer", layer, nr, arg);
     if (type == DEV_LF_GA3D) return 0;
     if (type == DEV_LF_DPC) {             /* everything is stored; queries read it back */
         if (nr < 16) {
@@ -187,9 +191,15 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     return -25;
 }
 
+/* /dev/mem at an address in the frame buffer memory (libDisplay maps it there for its handles) */
+int lf_mem_is_fb(uint64_t off, uint32_t len) {
+    return g_lf_open && off >= FB_PHYS && off + len <= (uint64_t)FB_PHYS + FB_SIZE;
+}
+
 /* mmap of a layer fd: offset = the physical address wanted, inside the frame buffer memory */
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
     (void)addr; (void)flags;
+    if (g_trace) fprintf(stderr, "  [lf1000] mmap off=%08llx len=%x\n", (unsigned long long)off, len);
     if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE)   /* /dev/ga3d: plain memory for its registers */
         return do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
     if (off < FB_PHYS || off + len > (uint64_t)FB_PHYS + FB_SIZE) return -22L;
@@ -204,5 +214,5 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
 void lf_reset(void) {
     layer_defaults();
     g_lfb_guest = 0; g_bg = 0; g_priority = 0; memset(g_dpc, 0, sizeof g_dpc);
-    g_scr_w = 320; g_scr_h = 240; g_lf_used = 0;
+    g_scr_w = 320; g_scr_h = 240; g_lf_used = 0; g_lf_open = 0;
 }

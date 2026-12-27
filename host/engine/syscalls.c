@@ -1343,7 +1343,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_SHMFB) return shmfb_mmap(m[1]);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t == DEV_DRM) return drm_mmap(m[0], m[1], m[3], m[5]);
-        if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D) return lf_mmap(m[0], m[1], m[3], m[5]);
+        if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D || (t == DEV_MEM && lf_mem_is_fb(m[5], m[1])))
+            return lf_mmap(m[0], m[1], m[3], m[5]);
         if (t) return dev_mmap(t, m[0], m[1], m[3], m[5], dev_fbno(fd));
         long r = do_mmap(m[0], m[1], m[3], fd, m[5]);
         /* glibc 2.3.6's ld.so (the Wiz/GP2X rootfs) loads shared objects through old_mmap, NOT
@@ -1357,7 +1358,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_SHMFB) return shmfb_mmap(a1);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t == DEV_DRM) return drm_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
-        if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D) return lf_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
+        if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D || (t == DEV_MEM && lf_mem_is_fb((uint64_t)a5 * 4096, a1)))
+            return lf_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
         if (t) return dev_mmap(t, a0, a1, a3, (uint32_t)(a5 * 4096), dev_fbno(fd));
         /* MAP_GROWSDOWN|MAP_FIXED anonymous (old LinuxThreads, uClibc on Dingux): the thread's
            stack is the top 16 KB of a 2 MB segment, and the kernel grows the vma down on demand
