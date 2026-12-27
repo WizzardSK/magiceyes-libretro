@@ -1510,6 +1510,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (a2) uc_mem_write(g_uc, a2, &z, 4);
         return 0;
     }
+    case 274: case 275: case 276: case 277: case 278: case 279:   /* mq_*: mqueue.c (Didj's Brio) */
+        return me_mq_syscall((int)nr, a0, a1, a2, a3, a4);
     case 75:   return 0;        /* setrlimit */
     /* Credential setters: GP2X firmware runs everything as root, so a game that drops/restores
        privileges succeeds trivially. Without this, angband/kq/rogue abort at start with
@@ -1744,6 +1746,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 6:    /* close */
         if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W || (int)a0 == FAKESOCK_FD) return 0;
         if (dirfd_get((int)a0)) { dirfd_close((int)a0); return 0; }
+        if (me_mq_close((int)a0)) return 0;
         { struct memfile *mf = memfd_get((int)a0);
           if (mf) { free(mf->data); mf->used = 0; mf->data = NULL; return 0; } }
         if (dev_type((int)a0)) { dev_close((int)a0); return 0; }  /* free the device slot */
