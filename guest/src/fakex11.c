@@ -481,6 +481,34 @@ static int map_window(Display *d, Window w) {
     qunlock();
     return 1;
 }
+/* a new size: kept, and told in a ConfigureNotify, as a server without a window manager does
+   (Qt sizes its windows so and waits for the event: Tubularix's stayed 0x0) */
+static int resize_window(Window w, int width, int height) {
+    if (width <= 0 || height <= 0) return 1;
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) { g_win[i].w = (unsigned)width; g_win[i].h = (unsigned)height; }
+    if (xlog()) fprintf(stderr, "fakex11: resize %lx %dx%d\n", w, width, height);
+    XEvent e;
+    qlock();
+    ev_head(&e, ConfigureNotify, w);
+    { XConfigureEvent *c = (XConfigureEvent *)&e; c->window = w; c->width = width; c->height = height; }
+    q_push_locked(&e, 0);
+    ev_head(&e, Expose, w);
+    { XExposeEvent *x = (XExposeEvent *)&e; x->width = width; x->height = height; }
+    q_push_locked(&e, 0);
+    qunlock();
+    return 1;
+}
+int XResizeWindow(Display *d, Window w, unsigned width, unsigned height) { (void)d; return resize_window(w, (int)width, (int)height); }
+int XMoveResizeWindow(Display *d, Window w, int x, int y, unsigned width, unsigned height) {
+    (void)d; (void)x; (void)y; return resize_window(w, (int)width, (int)height);
+}
+typedef struct { int x, y, width, height, border_width; Window sibling; int stack_mode; } FakeXWindowChanges;
+int XConfigureWindow(Display *d, Window w, unsigned mask, FakeXWindowChanges *c) {
+    (void)d;
+    if (!c || !(mask & 0xc)) return 1;   /* CWWidth 4, CWHeight 8 */
+    unsigned cw, ch; win_size(w, &cw, &ch);
+    return resize_window(w, (mask & 4) ? c->width : (int)cw, (mask & 8) ? c->height : (int)ch);
+}
 int XMapWindow(Display *d, Window w) { if (xlog()) fprintf(stderr, "fakex11: XMapWindow %lx\n", w); return map_window(d, w); }
 int XMapRaised(Display *d, Window w) { return map_window(d, w); }
 /* Allegro's set_gfx_mode destroys its window before making the next one and waits for the
@@ -769,7 +797,7 @@ Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsign
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
 NOP(XMapSubwindows) NOP(XRaiseWindow)
-NOP(XLowerWindow) NOP(XMoveWindow) NOP(XResizeWindow) NOP(XMoveResizeWindow) NOP(XConfigureWindow)
+NOP(XLowerWindow) NOP(XMoveWindow)
 NOP(XReparentWindow) NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
 NOP(XChangeWindowAttributes) NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
 NOP(XSetWMProperties) NOP(XSetWMHints) NOP(XSetWMNormalHints) NOP(XSetNormalHints) NOP(XSetSizeHints)
