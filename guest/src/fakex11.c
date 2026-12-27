@@ -185,11 +185,14 @@ Window XCreateSimpleWindow(Display *d, Window parent, int x, int y, unsigned w, 
     return win_new(w, h);
 }
 Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; (void)w; (void)v; (void)alloc; return g_next_id++; }
+/* pixmaps carry a tag bit, so an image put into one does not land on the screen (Qt 4 fills its
+   icons that way: they showed at the top left, Tubularix) */
+#define PIXMAP_TAG 0x10000000ul
 Pixmap XCreatePixmap(Display *d, Drawable w, unsigned wd, unsigned h, unsigned depth) {
-    (void)d; (void)w; (void)wd; (void)h; (void)depth; return g_next_id++;
+    (void)d; (void)w; (void)wd; (void)h; (void)depth; return g_next_id++ | PIXMAP_TAG;
 }
 Pixmap XCreateBitmapFromData(Display *d, Drawable w, const char *data, unsigned wd, unsigned h) {
-    (void)d; (void)w; (void)data; (void)wd; (void)h; return g_next_id++;
+    (void)d; (void)w; (void)data; (void)wd; (void)h; return g_next_id++ | PIXMAP_TAG;
 }
 Cursor XCreatePixmapCursor(Display *d, Pixmap s, Pixmap m, void *fg, void *bg, unsigned x, unsigned y) {
     (void)d; (void)s; (void)m; (void)fg; (void)bg; (void)x; (void)y; return g_next_id++;
@@ -923,6 +926,7 @@ static long now_ms(void) {
 int XPutImage(Display *d, Drawable w, void *gc, XImage *im, int sx, int sy, int dx, int dy, unsigned wd, unsigned ht) {
     (void)d; (void)gc;
     if (xlog()) fprintf(stderr, "fakex11: XPutImage win=%lx %ux%u at %d,%d from %d,%d bpp=%d\n", w, wd, ht, dx, dy, sx, sy, im ? im->bits_per_pixel : 0);
+    if (w & PIXMAP_TAG) return 1;
     if (!g_shm) shm_attach();
     if (!g_shm || !im || !im->data) return 0;
     if (dx < 0) { sx -= dx; wd += (unsigned)dx; dx = 0; }

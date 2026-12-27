@@ -393,7 +393,7 @@ uint32_t setup_stack(int argc, char **argv) {
         /* OpenPandora Qt 4 games (Tubularix): the raster graphics system draws into an image it
            hands to XPutImage, which the X11 stand-in shows; the native one draws with X calls
            that do nothing here */
-        if (dev && !strcasecmp(dev, "pandora") && nenv < 26) {
+        if (g_device == 3 && !g_webos && nenv < 26) {
             snprintf(envbuf[nenv], sizeof envbuf[0], "QT_GRAPHICSSYSTEM=raster"); envs[nenv] = envbuf[nenv]; nenv++;
         }
         /* Forward shim debug toggles from the host env (the guest getenv reads only the envp we
