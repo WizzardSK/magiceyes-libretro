@@ -427,6 +427,21 @@ static int me_mount_resolve(const char *guest, char *out, size_t cap) {
 static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     if (g_firmware_mode || !g_game_root[0]) return guest;
     const char *rest = NULL;
+    if (!strncmp(guest, "/Didj/Data", 10) && (guest[10] == 0 || guest[10] == '/')) {
+        /* LeapFrog Didj: the user data partition (profiles 0-3: profile.dsc, profile.log, saves)
+           is writable on the device; here it lives in the game's folder, its writes in the save
+           overlay. The firmware expects the profile folders to exist. */
+        static char made[PATH_MAX];
+        if (strcmp(made, g_game_root)) {
+            char d[PATH_MAX];
+            snprintf(d, sizeof d, "%s/Didj", g_game_root); ME_MKDIR(d);
+            snprintf(d, sizeof d, "%s/Didj/Data", g_game_root); ME_MKDIR(d);
+            for (int i = 0; i < 4; i++) { snprintf(d, sizeof d, "%s/Didj/Data/%d", g_game_root, i); ME_MKDIR(d); }
+            snprintf(made, sizeof made, "%s", g_game_root);
+        }
+        snprintf(buf, cap, "%s%s", g_game_root, guest);
+        return buf;
+    }
     if (!strncmp(guest, "/mnt/sd", 7) && (guest[7] == 0 || guest[7] == '/')) rest = guest + 7;
     else if (!strncmp(guest, "/mnt/nand", 9) && (guest[9] == 0 || guest[9] == '/')) rest = guest + 9;
     else if (g_webos) {
