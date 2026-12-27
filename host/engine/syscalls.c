@@ -441,7 +441,25 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
            /home/user (MyDocs, the game's dot dirs) too, its writes in the save overlay */
         const char *root = g_launcher_dir[0] ? g_launcher_dir : g_game_root;
         int pkg = 0;
-        if (!strncmp(guest, "/home/user", 10) && (guest[10] == 0 || guest[10] == '/')) pkg = 1;
+        if (!strncmp(guest, "/home/user", 10) && (guest[10] == 0 || guest[10] == '/')) {
+            pkg = 1;
+            /* the N900's MyDocs and its media folders exist on every device: games list or write
+               them (Images: "Can't open user's Images folder") */
+            static char made[PATH_MAX];   /* once per game (its unpack dir) */
+            if (strcmp(made, root)) {
+                static const char *const dirs[] = { "/home/user", "/home/user/MyDocs", "/home/user/MyDocs/.images",
+                    "/home/user/MyDocs/.sounds", "/home/user/MyDocs/.videos", "/home/user/MyDocs/.documents",
+                    "/home/user/MyDocs/.games", NULL };
+                char d[PATH_MAX];
+                for (int i = 0; dirs[i]; i++) { snprintf(d, sizeof d, "%s%s", root, dirs[i]); ME_MKDIR(d); }
+                snprintf(made, sizeof made, "%s", root);
+            }
+        }
+        /* root's home from /etc/passwd (getpwuid(0)->pw_dir): the same home */
+        else if (!strncmp(guest, "/root", 5) && (guest[5] == 0 || guest[5] == '/')) {
+            snprintf(buf, cap, "%s/home/user%s", root, guest + 5);
+            return buf;
+        }
         else if (guest[0] == '/' && guest[1] && strncmp(guest, "/dev/", 5) && strncmp(guest, "/proc/", 6) &&
                  strncmp(guest, root, strlen(root))) {
             static const char *const shared[] = { "/usr", "/usr/share", "/usr/lib", "/usr/bin", "/usr/games",
@@ -1485,6 +1503,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 24: case 47: case 49: case 50:       /* getuid/getgid/geteuid/getegid */
     case 199: case 200: case 201: case 202:   /* ...32 variants */
         return 0;
+    case 165: case 171: case 209: case 211: { /* getres[ug]id(+32): real/effective/saved id, all root */
+        uint32_t z = 0;
+        if (a0) uc_mem_write(g_uc, a0, &z, 4);
+        if (a1) uc_mem_write(g_uc, a1, &z, 4);
+        if (a2) uc_mem_write(g_uc, a2, &z, 4);
+        return 0;
+    }
     case 75:   return 0;        /* setrlimit */
     /* Credential setters: GP2X firmware runs everything as root, so a game that drops/restores
        privileges succeeds trivially. Without this, angband/kq/rogue abort at start with

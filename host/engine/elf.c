@@ -269,12 +269,12 @@ uint32_t setup_stack(int argc, char **argv) {
         for (const char *p = g_script_env; *p && nenv < 20; p += strlen(p) + 1) {
             envs[nenv++] = p; if (!strncmp(p, "HOME=", 5)) home = 1;
         }
-        if (!home) envs[nenv++] = "HOME=/tmp";
+        if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : "HOME=/tmp";   /* N900: the user's home */
     }
     envs[nenv++] = "PWD=.";
     envs[nenv++] = "TERM=linux";
-    envs[nenv++] = "USER=root";
-    envs[nenv++] = "LOGNAME=root";
+    envs[nenv++] = g_maemo ? "USER=user" : "USER=root";
+    envs[nenv++] = g_maemo ? "LOGNAME=user" : "LOGNAME=root";
     envs[nenv++] = "LANG=C";
     envs[nenv++] = "TMPDIR=/tmp";
     /* Dingux: SDL's fbcon takes the one LCD mode as its mode list instead of probing modes */
