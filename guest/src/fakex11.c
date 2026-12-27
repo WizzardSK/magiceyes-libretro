@@ -172,14 +172,14 @@ int XFree(void *p) { free(p); return 1; }
 
 /* windows: ids and sizes, for the events that mapping one sends */
 #define MAXWIN 256
-static struct { Window id, parent; int x, y; unsigned w, h; int mapped; } g_win[MAXWIN];
+static struct { Window id, parent; int x, y; unsigned w, h; int mapped; long bg; } g_win[MAXWIN];   /* bg: pixel, -1 none */
 static int g_nwin;
 static Window win_new(Window parent, int x, int y, unsigned w, unsigned h) {
     Window id = g_next_id++;
     int i = -1;
     for (int k = 0; k < g_nwin; k++) if (!g_win[k].id) { i = k; break; }   /* a destroyed window's slot */
     if (i < 0) i = g_nwin < MAXWIN ? g_nwin++ : MAXWIN - 1;
-    g_win[i].mapped = 0; g_win[i].parent = parent; g_win[i].x = x; g_win[i].y = y;
+    g_win[i].mapped = 0; g_win[i].parent = parent; g_win[i].x = x; g_win[i].y = y; g_win[i].bg = -1;
     g_win[i].id = id; g_win[i].w = w ? w : SCR_W; g_win[i].h = h ? h : SCR_H;
     return id;
 }
@@ -207,13 +207,16 @@ static void win_move(Window id, int x, int y) { int i = win_find(id); if (i >= 0
 Window XCreateWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw, int depth,
                      unsigned cls, Visual *vis, unsigned long mask, void *attrs) {
     (void)d; (void)bw; (void)depth; (void)cls; (void)vis;
-    (void)mask; (void)attrs;
-    return win_new(parent, x, y, w, h);
+    Window id = win_new(parent, x, y, w, h);
+    if ((mask & 2) && attrs) { int i = win_find(id); if (i >= 0) g_win[i].bg = (long)((const unsigned long *)attrs)[1]; }
+    return id;
 }
 Window XCreateSimpleWindow(Display *d, Window parent, int x, int y, unsigned w, unsigned h, unsigned bw,
                            unsigned long border, unsigned long bg) {
-    (void)d; (void)bw; (void)border; (void)bg;
-    return win_new(parent, x, y, w, h);
+    (void)d; (void)bw; (void)border;
+    Window id = win_new(parent, x, y, w, h);
+    { int i = win_find(id); if (i >= 0) g_win[i].bg = (long)bg; }
+    return id;
 }
 Colormap XCreateColormap(Display *d, Window w, Visual *v, int alloc) { (void)d; (void)w; (void)v; (void)alloc; return g_next_id++; }
 /* pixmaps carry a tag bit, so an image put into one does not land on the screen (Qt 4 fills its
@@ -962,11 +965,51 @@ Status XSendEvent(Display *d, Window w, Bool prop, long mask, XEvent *e) {
 }
 int XPutBackEvent(Display *d, XEvent *e) { (void)d; qlock(); q_push_locked(e, 1); qunlock(); return 0; }
 
+/* window backgrounds: the server clears an exposed or cleared area to them (GTK leaves the
+   parts of a window no widget covers to this: gboggle's dialog stayed on its main window) */
+static void win_clear(Window w, int x, int y, int width, int height) {
+    int i = win_find(w);
+    if (i < 0 || g_win[i].bg < 0) return;
+    Target t;
+    if (!target_of(w, &t) || !t.px) return;
+    if (width <= 0) width = t.w - x;
+    if (height <= 0) height = t.h - y;
+    uint16_t c = (uint16_t)g_win[i].bg;
+    for (int yy = y < 0 ? 0 : y; yy < y + height && yy < t.h; yy++)
+        for (int xx = x < 0 ? 0 : x; xx < x + width && xx < t.w; xx++) t.px[(size_t)yy * t.stride + xx] = c;
+    target_done(&t);
+}
+int XSetWindowBackground(Display *d, Window w, unsigned long pixel) {
+    (void)d; int i = win_find(w); if (i >= 0) g_win[i].bg = (long)(pixel & 0xffff); return 1;
+}
+int XSetWindowBackgroundPixmap(Display *d, Window w, Pixmap p) {
+    (void)d; (void)p; int i = win_find(w); if (i >= 0) g_win[i].bg = -1; return 1;   /* a pixmap or ParentRelative: not drawn */
+}
+int XChangeWindowAttributes(Display *d, Window w, unsigned long mask, void *attrs) {
+    (void)d;
+    int i = win_find(w);
+    if (i >= 0 && attrs) {
+        if (mask & 2) g_win[i].bg = (long)(((const unsigned long *)attrs)[1] & 0xffff);   /* CWBackPixel */
+        else if (mask & 1) g_win[i].bg = -1;                                              /* CWBackPixmap */
+    }
+    return 1;
+}
+int XClearArea(Display *d, Window w, int x, int y, unsigned width, unsigned height, Bool exposures) {
+    (void)d; win_clear(w, x, y, (int)width, (int)height);
+    if (exposures) {
+        XEvent e; ev_head(&e, Expose, w);
+        { XExposeEvent *x2 = (XExposeEvent *)&e; x2->x = x; x2->y = y; x2->width = (int)width; x2->height = (int)height; }
+        qlock(); q_push_locked(&e, 0); qunlock();
+    }
+    return 1;
+}
+int XClearWindow(Display *d, Window w) { (void)d; win_clear(w, 0, 0, 0, 0); return 1; }
 /* mapping a window: what a window manager and the server would send */
 static int map_window(Display *d, Window w) {
     (void)d;
     unsigned ww, wh; win_size(w, &ww, &wh);
     XEvent e;
+    win_clear(w, 0, 0, 0, 0);   /* a mapped window shows its background until it draws */
     qlock();
     ev_head(&e, MapNotify, w); ((XMapEvent *)&e)->window = w; q_push_locked(&e, 0);
     ev_head(&e, ConfigureNotify, w);
@@ -1041,6 +1084,7 @@ static void uncover(Window w, int destroy) {
     for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) { was = g_win[i].mapped; g_win[i].mapped = 0; if (destroy) g_win[i].id = 0; }
     if (was)
         for (int i = 0; i < g_nwin; i++) if (g_win[i].id && g_win[i].id != w && g_win[i].mapped) {
+            qunlock(); win_clear(g_win[i].id, 0, 0, 0, 0); qlock();
             ev_head(&e, Expose, g_win[i].id);
             { XExposeEvent *x = (XExposeEvent *)&e; x->width = (int)g_win[i].w; x->height = (int)g_win[i].h; }
             q_push_locked(&e, 0);
@@ -1384,8 +1428,8 @@ NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NO
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
 NOP(XMapSubwindows) NOP(XRaiseWindow)
 NOP(XLowerWindow)
-NOP(XSetWindowBackground) NOP(XSetWindowBorder) NOP(XClearWindow) NOP(XClearArea)
-NOP(XChangeWindowAttributes) NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
+NOP(XSetWindowBorder)
+NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
 NOP(XSetWMProperties) NOP(XSetWMHints) NOP(XSetWMNormalHints) NOP(XSetNormalHints) NOP(XSetSizeHints)
 NOP(XSetWMName) NOP(XSetWMIconName) NOP(XSetTextProperty) NOP(XSetCommand) NOP(XSetWMSizeHints) NOP(XSetWMColormapWindows)   /* Tubularix */
 NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangeProperty) NOP(XDeleteProperty)
@@ -1506,7 +1550,7 @@ void *XShapeGetRectangles(Display *d, Window w, int k, int *n, int *o) { (void)d
 NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabKey) NOP(XAddToSaveSet)
 NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetDashes)
 NOP(XSetFont) NOP(XSetSubwindowMode)
-NOP(XSetWindowBackgroundPixmap) NOP(XShapeCombineMask) NOP(XShapeCombineRegion)
+NOP(XShapeCombineMask) NOP(XShapeCombineRegion)
 NOP(XDrawString16) NOP(XDrawString)
 NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
 NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont)
