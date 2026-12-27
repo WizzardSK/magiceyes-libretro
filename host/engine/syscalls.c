@@ -328,6 +328,18 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (g_rootfs_ok != 1 && guest && !strncmp(guest, "/lib/ld-", 8)) me_rootfs_select(guest);
     if (g_rootfs_ok != 1 || !guest || guest[0] != '/') return 0;
     if (caanoo_font_overlay(guest, out, cap)) return 1;   /* firmware font data, before g_rootfs */
+    {   /* LeapFrog Didj: its GLES library (the 3D engine's driver) is glpass, from rootfs-eabi/didj */
+        const char *b = strrchr(guest, '/');
+        if (b && !strcmp(b, "/libopengles_lite.so")) {
+            rootfs_build_cands();
+            for (int i = 0; i < g_ncand; i++) {
+                if (!strstr(g_cands[i], "rootfs-eabi")) continue;
+                char pp[PATH_MAX]; struct stat s0;
+                snprintf(pp, sizeof pp, "%s/didj/libopengles_lite.so", g_cands[i]);
+                if (stat(pp, &s0) == 0 && S_ISREG(s0.st_mode)) { snprintf(out, cap, "%s", pp); return 1; }
+            }
+        }
+    }
     if (shared_asset_overlay(guest, out, cap)) return 1;  /* one copy for both rootfs trees */
     /* Skip the loader cache/preload so ld.so falls back to the LD_LIBRARY_PATH (/lib:/usr/lib)
        search -- the cache could pin a host-unreadable symlink name; the default search finds

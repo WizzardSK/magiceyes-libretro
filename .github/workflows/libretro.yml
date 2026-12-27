@@ -124,6 +124,8 @@ jobs:
           mkdir -p eabi/rootfs-eabi/pandora && cp pandora-libSDL-1.2.so.0 eabi/rootfs-eabi/pandora/libSDL-1.2.so.0
           # ... and EGL/GLES on the host GPU plus an X11 stand-in (engine: host/engine/glpass.c)
           cp pandora-gl/lib* eabi/rootfs-eabi/pandora/
+          # LeapFrog Didj: its GLES library as glpass (engine: rootfs-eabi/didj)
+          mkdir -p eabi/rootfs-eabi/didj && cp pandora-gl/didj/* eabi/rootfs-eabi/didj/
           (cd eabi && zip -qr9 ../dist/portux_rootfs-eabi.zip rootfs-eabi)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \

@@ -27,6 +27,12 @@ cc(){ $CC -shared -fPIC -O2 -std=gnu99 -D_GNU_SOURCE \
    -isystem "$SYS/usr/include" "$@"; }
 python3 "$REPO/tools/glpass/gen_glpass.py"
 cc -Wl,-soname,libglpass.so -o "$OUT/libglpass.so" "$REPO/guest/src/glpass.c"
+# LeapFrog Didj (uClibc): libopengles_lite.so, the firmware's GLES 1.1 + EGL library, as glpass.
+# Not linked to any libc (no NEEDED, no glibc symbol versions): its few libc calls bind to the
+# Didj's uClibc at load. The engine serves it from rootfs-eabi/didj.
+mkdir -p "$OUT/didj"
+cc -nostdlib -Wl,-soname,libopengles_lite.so -o "$OUT/didj/libopengles_lite.so" "$REPO/guest/src/glpass.c" -lgcc
+readelf -d "$OUT/didj/libopengles_lite.so" | grep -q NEEDED && { echo "libopengles_lite.so has NEEDED"; exit 1; }
 echo > "$W/empty.c"
 for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 \
           libGLESv2.so libGLESv2.so.2; do
