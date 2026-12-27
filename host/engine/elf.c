@@ -263,6 +263,7 @@ uint32_t setup_stack(int argc, char **argv) {
         qtargv[argc] = (char *)"-graphicssystem"; qtargv[argc + 1] = (char *)"raster";
         qtargv[argc + 2] = NULL;
         argv = qtargv; argc += 2;
+        fprintf(stderr, "magiceyes: Qt 4 program, run with -graphicssystem raster (argc %d)\n", argc);
     }
     map_region(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_READ | UC_PROT_WRITE);
     uint32_t sp = STACK_TOP;
