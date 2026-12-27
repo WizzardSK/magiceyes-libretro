@@ -1,0 +1,245 @@
+/* A D-Bus bus daemon of our own, for the guest's AF_UNIX stream sockets that connect to a bus
+ * (a path with "dbus" in it: the Maemo session and system buses, /var/run/dbus/system_bus_socket).
+ *
+ * Maemo programs (libosso, Hildon, GConf) connect to both buses at start and wait for replies.
+ * With no daemon the connect "succeeded" on the fake socket, which swallowed the AUTH line and
+ * never answered, and the program polled for the reply forever. Here the socket talks the wire
+ * protocol: the SASL handshake (any AUTH is OK), then binary messages. The bus's own methods
+ * get the answers a bus with no other client gives (Hello, RequestName: primary owner,
+ * AddMatch, NameHasOwner: no, GetNameOwner: no owner); a call to any other service gets
+ * org.freedesktop.DBus.Error.ServiceUnknown, as when that service is not running, so the
+ * caller fails it at once instead of waiting.
+ *
+ * Other stream sockets keep the fake socket's behaviour (writes swallowed, reads at EOF). */
+#include "engine.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+#define DBUSFD_N 16
+struct conn {
+    int used, bus;              /* bus: connected to a bus path */
+    int binary;                 /* past BEGIN */
+    int nonblock;
+    uint8_t *in; size_t in_len, in_cap;     /* what the client sent, not yet handled */
+    uint8_t *out; size_t out_len, out_cap, out_pos;   /* what it can read */
+    uint32_t serial;
+    char name[16];              /* its unique name */
+};
+static struct conn g_c[DBUSFD_N];
+static int g_next_unique = 1;
+
+static struct conn *conn_of(int fd) {
+    int i = fd - DBUSFD_BASE;
+    return (i >= 0 && i < DBUSFD_N && g_c[i].used) ? &g_c[i] : NULL;
+}
+int dbus_is_fd(int fd) { return conn_of(fd) != NULL; }
+
+int dbus_socket(void) {
+    for (int i = 0; i < DBUSFD_N; i++)
+        if (!g_c[i].used) {
+            memset(&g_c[i], 0, sizeof g_c[i]);
+            g_c[i].used = 1;
+            return DBUSFD_BASE + i;
+        }
+    return FAKESOCK_FD;
+}
+
+/* connect(fd, sockaddr_un): a bus path makes it a bus connection; another path is refused */
+long dbus_connect(int fd, const uint8_t *sa, uint32_t len) {
+    struct conn *c = conn_of(fd);
+    if (!c) return 0;
+    char path[110] = { 0 };
+    if (len > 2) {
+        size_t n = len - 2 < sizeof path - 1 ? len - 2 : sizeof path - 1;
+        memcpy(path, sa + 2, n);
+        if (!path[0]) path[0] = '@';            /* abstract socket */
+        for (size_t i = 1; i < n; i++) if (!path[i]) { path[i] = 0; break; }
+    }
+    if (strstr(path, "dbus") || strstr(path, "bus_socket")) {
+        c->bus = 1;
+        if (g_trace) fprintf(stderr, "  [dbus] fd %d connects to %s\n", fd, path);
+        return 0;
+    }
+    return LERR(ECONNREFUSED);
+}
+
+static void out_put(struct conn *c, const void *p, size_t n) {
+    if (c->out_len + n > c->out_cap) {
+        size_t cap = (c->out_len + n) * 2 + 256;
+        uint8_t *b = realloc(c->out, cap); if (!b) return;
+        c->out = b; c->out_cap = cap;
+    }
+    memcpy(c->out + c->out_len, p, n); c->out_len += n;
+}
+
+/* ---- message building (little endian) ---- */
+struct mb { uint8_t b[1024]; size_t n; };
+static void mb_pad(struct mb *m, size_t a) { while (m->n % a && m->n < sizeof m->b) m->b[m->n++] = 0; }
+static void mb_u8(struct mb *m, uint8_t v) { if (m->n < sizeof m->b) m->b[m->n++] = v; }
+static void mb_u32(struct mb *m, uint32_t v) { mb_pad(m, 4); if (m->n + 4 <= sizeof m->b) { memcpy(m->b + m->n, &v, 4); m->n += 4; } }
+static void mb_str(struct mb *m, const char *s) {
+    size_t l = strlen(s); mb_u32(m, (uint32_t)l);
+    if (m->n + l + 1 <= sizeof m->b) { memcpy(m->b + m->n, s, l + 1); m->n += l + 1; }
+}
+static void mb_sig(struct mb *m, const char *s) {
+    size_t l = strlen(s); mb_u8(m, (uint8_t)l);
+    if (m->n + l + 1 <= sizeof m->b) { memcpy(m->b + m->n, s, l + 1); m->n += l + 1; }
+}
+static void mb_field(struct mb *m, uint8_t code, const char *sig, const char *s, uint32_t u) {
+    mb_pad(m, 8); mb_u8(m, code); mb_sig(m, sig);
+    if (sig[0] == 'u') mb_u32(m, u);
+    else if (sig[0] == 'g') mb_sig(m, s);
+    else mb_str(m, s);
+}
+
+/* a reply (type 2) or error (type 3) to the call with reply_serial; body as signature + bytes */
+static void reply(struct conn *c, int type, uint32_t reply_serial, const char *dest, const char *err,
+                  const char *sig, const struct mb *body) {
+    struct mb h; h.n = 0;
+    mb_u8(&h, 'l'); mb_u8(&h, (uint8_t)type); mb_u8(&h, 1 /* no reply expected */); mb_u8(&h, 1);
+    mb_u32(&h, body ? (uint32_t)body->n : 0);
+    mb_u32(&h, ++c->serial);
+    size_t fl_at = h.n; mb_u32(&h, 0);
+    size_t fl_start = h.n;
+    if (err) mb_field(&h, 4, "s", err, 0);
+    mb_field(&h, 5, "u", NULL, reply_serial);
+    if (dest && dest[0]) mb_field(&h, 6, "s", dest, 0);
+    mb_field(&h, 7, "s", "org.freedesktop.DBus", 0);
+    if (sig && sig[0]) mb_field(&h, 8, "g", sig, 0);
+    uint32_t fl = (uint32_t)(h.n - fl_start); memcpy(h.b + fl_at, &fl, 4);
+    mb_pad(&h, 8);
+    out_put(c, h.b, h.n);
+    if (body && body->n) out_put(c, body->b, body->n);
+}
+
+/* ---- message parsing ---- */
+static uint32_t rd32(const uint8_t *p, int be) {
+    uint32_t v; memcpy(&v, p, 4);
+    return be ? __builtin_bswap32(v) : v;
+}
+static size_t al(size_t x, size_t a) { return (x + a - 1) / a * a; }
+
+static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, int be) {
+    int type = m[1], flags = m[2];
+    uint32_t serial = rd32(m + 8, be), flen = rd32(m + 12, be);
+    char member[128] = "", dest[128] = "", iface[128] = "";
+    size_t p = 16, end = 16 + flen;
+    while (p < end) {
+        p = al(p, 8); if (p >= end) break;
+        uint8_t code = m[p++];
+        uint8_t sl = m[p]; const char *sig = (const char *)m + p + 1; p += 1u + sl + 1u;
+        if (sig[0] == 's' || sig[0] == 'o') {
+            p = al(p, 4); uint32_t l = rd32(m + p, be); p += 4;
+            char *dst = code == 3 ? member : code == 6 ? dest : code == 2 ? iface : NULL;
+            if (dst) { size_t n = l < 127 ? l : 127; memcpy(dst, m + p, n); dst[n] = 0; }
+            p += l + 1;
+        } else if (sig[0] == 'u') { p = al(p, 4); p += 4; }
+        else if (sig[0] == 'g') { uint8_t gl = m[p]; p += 1u + gl + 1u; }
+        else break;
+    }
+    (void)hdr_end;
+    if (g_trace) fprintf(stderr, "  [dbus] type %d %s.%s -> %s\n", type, iface, member, dest);
+    if (type != 1 || (flags & 1)) return;   /* only method calls that want a reply */
+    struct mb b; b.n = 0;
+    if (!strcmp(dest, "org.freedesktop.DBus") || !dest[0]) {
+        if (!strcmp(member, "Hello")) {
+            snprintf(c->name, sizeof c->name, ":1.%d", g_next_unique++);
+            mb_str(&b, c->name); reply(c, 2, serial, c->name, NULL, "s", &b);
+        } else if (!strcmp(member, "RequestName") || !strcmp(member, "ReleaseName") ||
+                   !strcmp(member, "StartServiceByName")) {
+            if (!strcmp(member, "StartServiceByName")) {
+                mb_str(&b, "The name is not provided by any .service files");
+                reply(c, 3, serial, c->name, "org.freedesktop.DBus.Error.ServiceUnknown", "s", &b);
+            } else { mb_u32(&b, 1); reply(c, 2, serial, c->name, NULL, "u", &b); }
+        } else if (!strcmp(member, "NameHasOwner")) {
+            mb_u32(&b, 0); reply(c, 2, serial, c->name, NULL, "b", &b);
+        } else if (!strcmp(member, "GetNameOwner")) {
+            mb_str(&b, "The name does not have an owner");
+            reply(c, 3, serial, c->name, "org.freedesktop.DBus.Error.NameHasNoOwner", "s", &b);
+        } else if (!strcmp(member, "ListNames") || !strcmp(member, "ListActivatableNames")) {
+            struct mb arr; arr.n = 0; mb_str(&arr, "org.freedesktop.DBus");
+            mb_u32(&b, (uint32_t)arr.n); memcpy(b.b + b.n, arr.b, arr.n); b.n += arr.n;
+            reply(c, 2, serial, c->name, NULL, "as", &b);
+        } else if (!strcmp(member, "GetId")) {
+            mb_str(&b, "0123456789abcdef0123456789abcdef"); reply(c, 2, serial, c->name, NULL, "s", &b);
+        } else reply(c, 2, serial, c->name, NULL, NULL, NULL);   /* AddMatch, RemoveMatch, ... */
+        return;
+    }
+    char msg[200]; snprintf(msg, sizeof msg, "The name %s was not provided by any .service files", dest);
+    mb_str(&b, msg);
+    reply(c, 3, serial, c->name, "org.freedesktop.DBus.Error.ServiceUnknown", "s", &b);
+}
+
+static void process(struct conn *c) {
+    size_t p = 0;
+    while (p < c->in_len) {
+        if (!c->binary) {
+            if (c->in[p] == 0) { p++; continue; }   /* the credentials byte */
+            uint8_t *nl = memchr(c->in + p, '\n', c->in_len - p);
+            if (!nl) break;
+            size_t l = (size_t)(nl - (c->in + p)) + 1;
+            char line[256]; size_t n = l < sizeof line - 1 ? l : sizeof line - 1;
+            memcpy(line, c->in + p, n); line[n] = 0;
+            p += l;
+            if (!strncmp(line, "AUTH", 4)) {
+                if (strlen(line) <= 6) { const char *r = "REJECTED EXTERNAL ANONYMOUS\r\n"; out_put(c, r, strlen(r)); }
+                else { const char *r = "OK 0123456789abcdef0123456789abcdef\r\n"; out_put(c, r, strlen(r)); }
+            } else if (!strncmp(line, "NEGOTIATE_UNIX_FD", 17)) { out_put(c, "ERROR\r\n", 7); }
+            else if (!strncmp(line, "BEGIN", 5)) c->binary = 1;
+            else if (!strncmp(line, "DATA", 4)) { const char *r = "OK 0123456789abcdef0123456789abcdef\r\n"; out_put(c, r, strlen(r)); }
+            else out_put(c, "ERROR\r\n", 7);
+            continue;
+        }
+        if (c->in_len - p < 16) break;
+        const uint8_t *m = c->in + p;
+        int be = m[0] == 'B';
+        uint32_t body = rd32(m + 4, be), flen = rd32(m + 12, be);
+        size_t hdr_end = al(16 + flen, 8), total = hdr_end + body;
+        if (flen > (1u << 20) || body > (1u << 26)) { c->in_len = 0; return; }   /* garbage: drop */
+        if (c->in_len - p < total) break;
+        handle_msg(c, m, hdr_end, be);
+        p += total;
+    }
+    if (p) { memmove(c->in, c->in + p, c->in_len - p); c->in_len -= p; }
+}
+
+long dbus_write(int fd, const uint8_t *buf, size_t len) {
+    struct conn *c = conn_of(fd);
+    if (!c) return LERR(EBADF);
+    if (!c->bus) return (long)len;
+    if (c->in_len + len > c->in_cap) {
+        size_t cap = (c->in_len + len) * 2 + 256;
+        uint8_t *b = realloc(c->in, cap); if (!b) return LERR(ENOMEM);
+        c->in = b; c->in_cap = cap;
+    }
+    memcpy(c->in + c->in_len, buf, len); c->in_len += len;
+    process(c);
+    return (long)len;
+}
+
+int dbus_readable(int fd) { struct conn *c = conn_of(fd); return c && c->out_pos < c->out_len; }
+
+long dbus_read(int fd, uint8_t *buf, size_t len) {
+    struct conn *c = conn_of(fd);
+    if (!c) return LERR(EBADF);
+    if (!c->bus) return 0;
+    size_t avail = c->out_len - c->out_pos;
+    if (!avail) return LERR(EAGAIN);
+    size_t n = len < avail ? len : avail;
+    memcpy(buf, c->out + c->out_pos, n); c->out_pos += n;
+    if (c->out_pos == c->out_len) c->out_pos = c->out_len = 0;
+    return (long)n;
+}
+
+void dbus_close(int fd) {
+    struct conn *c = conn_of(fd);
+    if (!c) return;
+    free(c->in); free(c->out);
+    memset(c, 0, sizeof *c);
+}
+
+void dbus_reset(void) {
+    for (int i = 0; i < DBUSFD_N; i++) if (g_c[i].used) dbus_close(DBUSFD_BASE + i);
+    g_next_unique = 1;
+}

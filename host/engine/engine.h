@@ -268,6 +268,14 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
 void lf_reset(void);
 void lf_refresh(void);
 extern int g_lf_used;
+int dbus_is_fd(int fd);
+int dbus_socket(void);
+long dbus_connect(int fd, const uint8_t *sa, uint32_t len);
+long dbus_write(int fd, const uint8_t *buf, size_t len);
+long dbus_read(int fd, uint8_t *buf, size_t len);
+int dbus_readable(int fd);
+void dbus_close(int fd);
+void dbus_reset(void);
 int lf_mem_is_fb(uint64_t off, uint32_t len);
 /* cramfs_mount.c: unpack the cramfs images a launcher script loop-mounts */
 void me_script_mount_cramfs(const char *script, const char *dir);
@@ -314,6 +322,7 @@ enum { BLK_NONE = 0, BLK_FUTEX, BLK_SIG };
 #define SIG_TRAMP 0xffff0f00u   /* restorer trampoline in the kuser page */
 #define PIPEFD_R 964
 #define PIPEFD_W 965
+#define DBUSFD_BASE 1040         /* dbus.c: AF_UNIX stream sockets, 1040..1055 (past mqueue.c's 1001..1032) */
 #define FAKESOCK_FD 1000         /* glibc syslog's AF_UNIX socket (datagrams discarded).
                                     (Also un-aliases it from the dirfd range: it used to be
                                     0x30000001 = DIRFD_BASE+1.) */

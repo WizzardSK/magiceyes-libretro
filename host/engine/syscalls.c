@@ -1252,6 +1252,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 4: {  /* write(fd, buf, count) */
         if ((int)a0 == FAKESOCK_FD) return a2;   /* syslog write to its socket: discard */
         uint8_t *tmp = malloc(a2 ? a2 : 1);
+        if (dbus_is_fd((int)a0)) { uc_mem_read(g_uc, a1, tmp, a2); long r = dbus_write((int)a0, tmp, a2); free(tmp); return r; }
         uc_mem_read(g_uc, a1, tmp, a2);
         if ((int)a0 == PIPEFD_W) { pipe_put(tmp, a2); free(tmp); return a2; }
         /* O_NONBLOCK /dev/dsp with a full buffer: -EAGAIN, as OSS does. PortAudio's OSS backend
@@ -1302,6 +1303,11 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return r < 0 ? -errno : r;
     }
     case 3: {  /* read(fd, buf, count) */
+        if (dbus_is_fd((int)a0)) {
+            uint8_t *t = malloc(a2 ? a2 : 1); long r = dbus_read((int)a0, t, a2);
+            if (r > 0) uc_mem_write(g_uc, a1, t, (size_t)r);
+            free(t); return r;
+        }
         if ((int)a0 == PIPEFD_R) {  /* drain the forked child's pipe output */
             uint32_t avail = g_pipe_w - g_pipe_r, n = a2 < avail ? a2 : avail;
             if (n) uc_mem_write(g_uc, a1, g_pipebuf + g_pipe_r, n);
@@ -1788,6 +1794,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return (a0 == 1 || a0 == 8 || a0 == 16) ? 0 : LERR(EINVAL);
     case 6:    /* close */
         if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W || (int)a0 == FAKESOCK_FD) return 0;
+        if (dbus_is_fd((int)a0)) { dbus_close((int)a0); return 0; }
         if (dirfd_get((int)a0)) { dirfd_close((int)a0); return 0; }
         if (me_mq_close((int)a0)) return 0;
         { struct memfile *mf = memfd_get((int)a0);
@@ -1998,6 +2005,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uc_mem_read(g_uc, a0 + i * 8 + 4, &ev, 2);
             int dt = dev_type((int)fd);
             if ((int)fd == PIPEFD_R) { if (g_pipe_w > g_pipe_r) rev |= 1; }  /* POLLIN */
+            else if (dbus_is_fd((int)fd)) { if ((ev & 1) && dbus_readable((int)fd)) rev |= 1; }
             else if (dt == DEV_GPIO) { if (ev & 1) rev |= 1; }               /* button device: state always ready */
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
@@ -2263,6 +2271,18 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return tot;
     }
     case 146: { /* writev(fd, iov, cnt) */
+        if (dbus_is_fd((int)a0)) {
+            long tot = 0;
+            for (uint32_t i = 0; i < a2; i++) {
+                uint32_t io[2]; uc_mem_read(g_uc, a1 + i * 8, io, 8);
+                if (!io[1]) continue;
+                uint8_t *t = malloc(io[1]); uc_mem_read(g_uc, io[0], t, io[1]);
+                long r = dbus_write((int)a0, t, io[1]); free(t);
+                if (r < 0) return tot ? tot : r;
+                tot += r;
+            }
+            return tot;
+        }
         if (!hostfd_guest_owned((int)a0)) {
             /* Device vfds: glibc's fatal-message path writev()s to /dev/tty; EBADF here swallowed
                the message AND make glibc fall back to syslog. Mirror the write() semantics: tty
@@ -2331,9 +2351,35 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     /* EABI direct socket syscalls (281..294) -- same fake-socket policy as socketcall(102)
        above: hand out FAKESOCK_FD, accept config, swallow sends, starve reads. EABI Caanoo
        titles (Abbaye) open a socket at init and abort if it fails. */
-    case 281: return FAKESOCK_FD;                    /* socket */
-    case 282: case 283: case 284: case 294: return 0; /* bind/connect/listen/setsockopt */
-    case 289: case 290: case 296: {                  /* send/sendto/sendmsg: claim sent */
+    case 281: /* socket: AF_UNIX stream ones may be D-Bus connections (dbus.c) */
+        if (a0 == 1 && (a1 & 0xf) == 1) return dbus_socket();
+        return FAKESOCK_FD;
+    case 283:                                        /* connect */
+        if (dbus_is_fd((int)a0)) {
+            uint8_t sa[112] = { 0 }; uint32_t n = a2 < sizeof sa ? a2 : sizeof sa;
+            uc_mem_read(g_uc, a1, sa, n);
+            return dbus_connect((int)a0, sa, n);
+        }
+        return 0;
+    case 282: case 284: case 294: return 0;          /* bind/listen/setsockopt */
+    case 289: case 290: case 296:                    /* send/sendto/sendmsg on a D-Bus socket */
+        if (dbus_is_fd((int)a0)) {
+            if (nr != 296) { uint8_t *t = malloc(a2 ? a2 : 1); uc_mem_read(g_uc, a1, t, a2);
+                             long r = dbus_write((int)a0, t, a2); free(t); return r; }
+            uint32_t mh[7]; uc_mem_read(g_uc, a1, mh, sizeof mh);   /* name, namelen, iov, iovlen, control, controllen, flags */
+            long tot = 0;
+            for (uint32_t i = 0; i < mh[3]; i++) {
+                uint32_t io[2]; uc_mem_read(g_uc, mh[2] + i * 8, io, 8);
+                if (!io[1]) continue;
+                uint8_t *t = malloc(io[1]); uc_mem_read(g_uc, io[0], t, io[1]);
+                long r = dbus_write((int)a0, t, io[1]); free(t);
+                if (r < 0) return tot ? tot : r;
+                tot += r;
+            }
+            return tot;
+        }
+        /* fall through: other sockets */
+    {                                                /* send/sendto/sendmsg: claim sent */
         if (getenv("ME_SYSLOG") && nr != 296 && a1 && a2) {   /* glibc abort()/syslog messages */
             uint32_t len = a2 > 512 ? 512 : a2; char m[513];
             uc_mem_read(g_uc, a1, m, len); m[len] = 0;
@@ -2341,7 +2387,26 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         }
         return (long)a2;
     }
-    case 291: case 292: case 297: return 0;          /* recv/recvfrom/recvmsg: nothing */
+    case 291: case 292: case 297:                    /* recv/recvfrom/recvmsg */
+        if (dbus_is_fd((int)a0)) {
+            if (nr != 297) { uint8_t *t = malloc(a2 ? a2 : 1); long r = dbus_read((int)a0, t, a2);
+                             if (r > 0) uc_mem_write(g_uc, a1, t, (size_t)r); free(t); return r; }
+            uint32_t mh[7]; uc_mem_read(g_uc, a1, mh, sizeof mh);
+            long tot = 0;
+            for (uint32_t i = 0; i < mh[3]; i++) {
+                uint32_t io[2]; uc_mem_read(g_uc, mh[2] + i * 8, io, 8);
+                if (!io[1]) continue;
+                uint8_t *t = malloc(io[1]); long r = dbus_read((int)a0, t, io[1]);
+                if (r > 0) uc_mem_write(g_uc, io[0], t, (size_t)r);
+                free(t);
+                if (r < 0) { if (!tot) return r; break; }
+                tot += r;
+                if ((uint32_t)r < io[1]) break;
+            }
+            uint32_t z = 0; uc_mem_write(g_uc, a1 + 20, &z, 4); uc_mem_write(g_uc, a1 + 24, &z, 4);   /* no control data, no flags */
+            return tot;
+        }
+        return 0;                                    /* nothing */
     case 285: return LERR(EAGAIN);                   /* accept: never a peer */
     case 286: case 287: case 288: case 295: return 0; /* getsockname/getpeername/socketpair/getsockopt */
     case 293: return 0;                              /* shutdown */
