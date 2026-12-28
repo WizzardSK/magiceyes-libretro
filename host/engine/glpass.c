@@ -181,6 +181,9 @@ static int host_init(void) {
     pthread_mutex_lock(&g_lock);
     if (g_init) { pthread_mutex_unlock(&g_lock); return g_init > 0; }
     g_init = -1;
+    /* Mesa's glthread reads client vertex arrays after the call has returned, when the game (whose
+       memory they are) may already have written the next ones: whole triangles went missing */
+    setenv("mesa_glthread", "false", 0);
     void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib) lib = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "portux: no libEGL on the host, OpenGL ES games cannot run\n");
