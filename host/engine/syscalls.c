@@ -444,6 +444,17 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         const char *cart = getenv("MAGICEYES_DIDJ_CART");
         if (cart && cart[0]) { snprintf(buf, cap, "%s%s", cart, guest + 5); return buf; }
     }
+    if (!strcmp(guest, "/Didj/Base/settings.cfg") ||
+        (!strncmp(guest, "/Didj/ProgramFiles", 18) && (guest[18] == 0 || guest[18] == '/'))) {
+        /* LeapFrog Didj: the system settings (country, setup done) and the installed games are
+           written on the device; here they go with the profiles into the game's folder */
+        char d[PATH_MAX];
+        snprintf(d, sizeof d, "%s/Didj", g_game_root); ME_MKDIR(d);
+        snprintf(d, sizeof d, "%s/Didj/Base", g_game_root); ME_MKDIR(d);
+        snprintf(d, sizeof d, "%s/Didj/ProgramFiles", g_game_root); ME_MKDIR(d);
+        snprintf(buf, cap, "%s%s", g_game_root, guest);
+        return buf;
+    }
     if (!strncmp(guest, "/Didj/Data", 10) && (guest[10] == 0 || guest[10] == '/')) {
         /* LeapFrog Didj: the user data partition (profiles 0-3: profile.dsc, profile.log, saves)
            is writable on the device; here it lives in the game's folder, its writes in the save
