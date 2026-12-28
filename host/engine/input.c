@@ -112,7 +112,7 @@ static void cal_raw(int sx, int sy, int *rx, int *ry) {
     *rx = (int)(((int64_t)g_cal[4] * u - (int64_t)g_cal[1] * v) / det);
     *ry = (int)(((int64_t)g_cal[0] * v - (int64_t)g_cal[3] * u) / det);
 }
-static int lex_dev(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && !strcasecmp(d, "lexplorer"); }
+static int lex_dev(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && (!strcasecmp(d, "lexplorer") || !strcasecmp(d, "lpad")); }
 /* the touchscreen node: the Wiz's only evdev node; the Leapster Explorer's event1 */
 static int touch_slot(int s) {
     if (s < 0 || g_inp[s].type != DEV_INPUT_EV) return 0;

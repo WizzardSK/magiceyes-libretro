@@ -1274,23 +1274,54 @@ int fw_is_lexplorer(const char *file) {
     mz_zip_reader_end(&z);
     return yes;
 }
-int fw_stage_lexplorer(const char *file, const char *destdir) {
+/* LeapPad Explorer: "FW Base.lfp" of its 2.4.10 update, a zip holding firmware/sd/2ext4/3/rfs,
+   the root filesystem as a tar (the device's ext4 partition). The rest is the Explorer's. */
+static int lpad_find(mz_zip_archive *z) {
+    int n = (int)mz_zip_reader_get_num_files(z);
+    for (int i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(z, (mz_uint)i, &st) || st.m_is_directory) continue;
+        if (!strcmp(st.m_filename, "firmware/sd/2ext4/3/rfs")) return i;
+    }
+    return -1;
+}
+int fw_is_lpad(const char *file) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
+    int yes = lpad_find(&z) >= 0;
+    mz_zip_reader_end(&z);
+    return yes;
+}
+static int lf_finish(const char *file, const char *destdir, const char *platform, const char *family, int w, int h);
+/* the root filesystem of a LeapFrog update (UBIFS image or tar) into destdir */
+static int lf_stage_root(const char *file, const char *destdir, int tar) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
-    int i = lex_find(&z);
+    int i = tar ? lpad_find(&z) : lex_find(&z);
     size_t n = 0; unsigned char *img = i >= 0 ? mz_zip_reader_extract_to_heap(&z, (mz_uint)i, &n, 0) : NULL;
     mz_zip_reader_end(&z);
     if (!img) return -1;
     struct collect c; memset(&c, 0, sizeof c);
     c.symlinks = 1;
     int rc = -1;
-    if (ubifs_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-uClibc.so.0") >= 0) {
+    if ((tar ? untar_mem(img, n, collect_cb, &c) : ubifs_mem(img, n, collect_cb, &c)) == 0 &&
+        find_ent(&c, "lib/ld-uClibc.so.0") >= 0) {
         mkdirs(destdir);
         rc = stage_collect(&c, destdir, NULL, NULL);
     }
     collect_free(&c);
     mz_free(img);
-    if (rc) return rc;
+    return rc;
+}
+int fw_stage_lexplorer(const char *file, const char *destdir) {
+    int rc = lf_stage_root(file, destdir, 0);
+    return rc ? rc : lf_finish(file, destdir, "Emerald", "LEX", 320, 240);
+}
+int fw_stage_lpad(const char *file, const char *destdir) {
+    int rc = lf_stage_root(file, destdir, 1);
+    return rc ? rc : lf_finish(file, destdir, "Madrid", "LPAD", 480, 272);
+}
+static int lf_finish(const char *file, const char *destdir, const char *platform, const char *family, int w, int h) {
     char a[PATH_MAX], lib[PATH_MAX];
     snprintf(lib, sizeof lib, "%s/usr/lib", destdir);
     snprintf(a, sizeof a, "%s/LF/Base/Flash/lib", destdir); didj_copy_libs(a, lib, 1);
@@ -1302,14 +1333,17 @@ int fw_stage_lexplorer(const char *file, const char *destdir) {
                                    "\t\tformat S16_LE\n\t\tchannels 2\n\t\trate 32000\n\t}\n}\n";
         snprintf(a, sizeof a, "%s/etc/asound.conf", destdir);
         write_file(a, (const unsigned char *)conf, sizeof conf - 1); }
-    /* the board (Emerald = Leapster Explorer, board_id A) and the sysfs files the firmware reads */
-    static const char *const sysfs[][2] = {
-        { "sys/devices/system/board/platform", "Emerald\n" },
-        { "sys/devices/system/board/platform_family", "LEX\n" },
+    /* the board (Emerald = Leapster Explorer, Madrid = LeapPad Explorer) and the sysfs files the firmware reads */
+    char plat[32], fam[32], xres[16], yres[16];
+    snprintf(plat, sizeof plat, "%s\n", platform); snprintf(fam, sizeof fam, "%s\n", family);
+    snprintf(xres, sizeof xres, "%d\n", w); snprintf(yres, sizeof yres, "%d\n", h);
+    const char *const sysfs[][2] = {
+        { "sys/devices/system/board/platform", plat },
+        { "sys/devices/system/board/platform_family", fam },
         { "sys/devices/system/board/system_rev", "0\n" },
         { "sys/devices/platform/lf1000-gpio/board_id", "A\n" },
-        { "sys/devices/platform/lf1000-dpc/xres", "320\n" },
-        { "sys/devices/platform/lf1000-dpc/yres", "240\n" },
+        { "sys/devices/platform/lf1000-dpc/xres", xres },
+        { "sys/devices/platform/lf1000-dpc/yres", yres },
         { "sys/devices/platform/lf1000-power/status", "2\n" },
         { "sys/devices/platform/lf1000-nand/cartridge", "none\n" },
         { "sys/devices/platform/lf1000-usbgadget/vbus", "0\n" },

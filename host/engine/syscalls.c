@@ -57,7 +57,7 @@ static void guest_tmp_base(char *out, size_t cap) {
         inited = 1;
         {   /* Leapster Explorer: its mount script signals the user partition is mounted */
             const char *dv = getenv("MAGICEYES_DEVICE");
-            if (dv && !strcasecmp(dv, "lexplorer")) {
+            if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lpad"))) {
                 char p[PATH_MAX]; snprintf(p, sizeof p, "%s/bulk_ready", base);
                 FILE *f = fopen(p, "wb"); if (f) fclose(f);
             }
@@ -155,8 +155,8 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer" };
-        for (int d = 0; d < 11; d++)
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad" };
+        for (int d = 0; d < 12; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -195,16 +195,17 @@ static int cand_device_mismatch(int i) {
             snprintf(fw, sizeof fw, "/fw/%s", mips[k]);
             if (strstr(p, fw)) return 1;
         }
-        return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL;
+        return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL ||
+               strstr(p, "/fw/lpad") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */
         const char *d = getenv("MAGICEYES_DEVICE"), *want = "miyoo";
-        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer"))) want = d;
-        static const char *const uc[] = { "miyoo", "didj", "lexplorer" };
+        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer") || !strcasecmp(d, "lpad"))) want = d;
+        static const char *const uc[] = { "miyoo", "didj", "lexplorer", "lpad" };
         char fw[32];
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 4; k++) {
             if (!strcasecmp(uc[k], want)) continue;
             snprintf(fw, sizeof fw, "/fw/%s", uc[k]);
             if (strstr(p, fw)) return 1;
@@ -369,7 +370,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         /* LeapFrog (Didj, Leapster Explorer): only the firmware dir's sysfs stubs; the host's
            /sys/class/graphics made the Explorer's Brio take its fbdev display path */
         const char *dv = getenv("MAGICEYES_DEVICE");
-        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer"))) { snprintf(out, cap, "%s", hp); return 1; }
+        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
     }
     if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {

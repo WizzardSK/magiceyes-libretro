@@ -394,6 +394,20 @@ static void stage_device_firmware(const char *sysroot) {
         snprintf(s, sizeof s, "%s/fw/rs90/run/udev/data/c13:64", fwdir);
         g_have_rs90 = stat(s, &st) == 0;   /* again below once staged */
     }
+    {   /* LeapPad Explorer: FW Base.lfp and its language packs in firmware/lpad (the language
+           packs have the Leapster Explorer's names), or FW Base.lfp in firmware itself */
+        char f[PATH_MAX], dest[PATH_MAX];
+        snprintf(dest, sizeof dest, "%s/fw/lpad/LF/Bulk/LanguagePack_en/meta.inf", fwdir);
+        snprintf(f, sizeof f, "%s/lpad/FW Base.lfp", fwdir);
+        if (stat(dest, &st) != 0 && stat(f, &st) == 0 && fw_is_lpad(f)) {
+            snprintf(dest, sizeof dest, "%s/fw/lpad", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the LeapPad Explorer firmware from %s\n", f);
+            int r = fw_stage_lpad(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: lpad firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the LeapPad Explorer firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        }
+    }
     DIR *d = opendir(fwdir);
     if (!d) return;
     struct dirent *e;
@@ -456,6 +470,17 @@ static void stage_device_firmware(const char *sysroot) {
             int r = fw_stage_didj(f, dest);
             if (r == 0) core_log(RETRO_LOG_INFO, "portux: didj firmware ready\n");
             else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the Didj firmware needs DIDJ-0x000E0004 to 000C .lfp beside %s\n", f);
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+            continue;
+        }
+        if (fw_is_lpad(f)) {                             /* LeapPad Explorer: FW Base.lfp */
+            snprintf(dest, sizeof dest, "%s/fw/lpad/LF/Bulk/LanguagePack_en/meta.inf", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/lpad", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the LeapPad Explorer firmware from %s\n", f);
+            int r = fw_stage_lpad(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: lpad firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the LeapPad Explorer firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
@@ -1165,16 +1190,18 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     me_unsetenv("MAGICEYES_LEX_APPS");
     me_unsetenv("MAGICEYES_LEX_LAUNCH");
-    if (has_ext(gpath, "tar") && lex_is_package(gpath)) {
+    int lex_kind = has_ext(gpath, "tar") ? lex_is_package(gpath) : 0;   /* 1 Leapster Explorer, 2 LeapPad Explorer */
+    if (lex_kind) {
         /* a Leapster Explorer game: the firmware's AppManager runs it straight away (its menu when the
            package names no program) */
         char cache[PATH_MAX], apps[PATH_MAX], launch[512];
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!lex_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch)) return false;
-        join_path(content_path, sizeof content_path, sysroot, "firmware/fw/lexplorer/LF/Base/bin/AppManager");
+        join_path(content_path, sizeof content_path, sysroot,
+                  lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" : "firmware/fw/lexplorer/LF/Base/bin/AppManager");
         me_setenv("MAGICEYES_LEX_APPS", apps);
         if (launch[0]) me_setenv("MAGICEYES_LEX_LAUNCH", launch);
-        me_setenv("MAGICEYES_DEVICE", "lexplorer");
+        me_setenv("MAGICEYES_DEVICE", lex_kind == 2 ? "lpad" : "lexplorer");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

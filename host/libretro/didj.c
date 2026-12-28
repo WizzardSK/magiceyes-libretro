@@ -345,7 +345,8 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         while (p[n] && p[n] != '"' && n + 1 < sizeof m->appso) n++;
         memcpy(m->appso, p, n); m->appso[n] = 0;
     }
-    if (strstr(t, "Device=\"LeapsterExplorer\"") || strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 1;
+    if (strstr(t, "Device=\"LeapsterExplorer\"")) m->device = 1;
+    else if (strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 2;
     free(t);
     return 0;
 }
@@ -361,7 +362,7 @@ int lex_is_package(const char *path) {
     size_t n = strlen(path);
     if (n < 4 || strcasecmp(path + n - 4, ".tar")) return 0;
     struct lex_meta m;
-    return lex_scan(path, &m) && m.device;
+    return lex_scan(path, &m) ? m.device : 0;
 }
 struct lex_x { const char *dir; int bad, files; };
 static int lex_want_all(void *ud, const char *path) { (void)ud; (void)path; return 1; }

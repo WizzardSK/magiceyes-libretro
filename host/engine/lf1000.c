@@ -15,6 +15,7 @@
 #include "engine.h"
 #include "gp2xshm.h"
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -294,6 +295,11 @@ void lf_reset(void) {
     g_ga3d_regs = 0;
     layer_defaults();
     g_lfb_guest = 0; g_bg = 0; g_priority = 0; memset(g_dpc, 0, sizeof g_dpc);
-    g_scr_w = 320; g_scr_h = 240; g_lf_used = 0; g_lf_open = 0;
+    {   /* the LeapPad Explorer's screen is 480x272, the Didj's and the Leapster Explorer's 320x240 */
+        const char *d = getenv("MAGICEYES_DEVICE");
+        int lpad = d && !strcasecmp(d, "lpad");
+        g_scr_w = lpad ? 480 : 320; g_scr_h = lpad ? 272 : 240;
+    }
+    g_lf_used = 0; g_lf_open = 0;
     free(g_glf); g_glf = NULL; g_glw = g_glh = 0;
 }
