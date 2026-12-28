@@ -160,7 +160,7 @@ uint32_t load_elf(const char *path) {
     const char *envdev = dev < 0 ? getenv("MAGICEYES_DEVICE") : NULL;
     if (envdev) {
         if (eq_ci(envdev, "funkey")) dev = 6;
-        else if (eq_ci(envdev, "miyoo")) dev = 5;
+        else if (eq_ci(envdev, "miyoo") || eq_ci(envdev, "didj")) dev = 5;   /* the Didj: Miyoo's model, its own fw dir */
         else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;

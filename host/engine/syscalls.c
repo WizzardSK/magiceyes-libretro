@@ -148,8 +148,8 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90" };
-        for (int d = 0; d < 9; d++)
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj" };
+        for (int d = 0; d < 10; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -188,10 +188,15 @@ static int cand_device_mismatch(int i) {
             snprintf(fw, sizeof fw, "/fw/%s", mips[k]);
             if (strstr(p, fw)) return 1;
         }
-        return strstr(p, "/fw/miyoo") != NULL;
+        return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
+    {   /* the Didj's and Miyoo's root filesystems: both ARM uClibc, so the device decides */
+        const char *d = getenv("MAGICEYES_DEVICE");
+        int didj = d && !strcasecmp(d, "didj");
+        if (strstr(p, didj ? "/fw/miyoo" : "/fw/didj")) return 1;
+    }
     if (g_device != 1) return 0;                /* only a confident Wiz title is picky */
     return strstr(p, "/fw/f100") || strstr(p, "/fw/f200");
 }

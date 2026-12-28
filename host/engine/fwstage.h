@@ -53,6 +53,10 @@ int fw_stage_odbeta(const char *file, const char *destdir);
    fw_is_miyoo is the xz magic only; staging fails unless lib/ld-uClibc.so.0 is an ARM ELF. */
 int fw_is_miyoo(const char *file);
 int fw_stage_miyoo(const char *file, const char *destdir);
+/* LeapFrog Didj: DIDJ-0x000E0003-*.lfp (the root filesystem) of the 1.32 update, with the
+   system packages DIDJ-0x000E0004..000C beside it. -3 while a package is missing. */
+int fw_is_didj(const char *file);
+int fw_stage_didj(const char *file, const char *destdir);
 
 /* FunKey S: FunKey-OS's SDK tarball (FunKey-sdk-<ver>.tar.gz); its sysroot's lib and usr/lib
    shared libraries are staged. fw_is_funkey is the gzip magic only (no other device's firmware

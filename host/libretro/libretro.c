@@ -448,6 +448,17 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "portux: %s is not a RetroFW rootfs, or installing it failed\n", f);
             continue;
         }
+        if (fw_is_didj(f)) {                             /* LeapFrog Didj: its 1.32 system packages */
+            snprintf(dest, sizeof dest, "%s/fw/didj/Didj/Base/bin/RealAppManager", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/didj", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the Didj firmware from %s and its packages\n", f);
+            int r = fw_stage_didj(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: didj firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the Didj firmware needs DIDJ-0x000E0004 to 000C .lfp beside %s\n", f);
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+            continue;
+        }
         if (fw_is_miyoo(f)) {                            /* Miyoo: MiyooCFW's rootfs.tar.xz */
             snprintf(dest, sizeof dest, "%s/fw/miyoo/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
@@ -1136,9 +1147,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         if (!(didj_is_cart(gpath) ? didj_cart_unpack(gpath, cache, cart, sizeof cart)
               : didj_is_ubi(gpath) ? didj_ubi_unpack(gpath, cache, cart, sizeof cart)
                                    : didj_lfp_unpack(gpath, cache, cart, sizeof cart))) return false;
-        join_path(content_path, sizeof content_path, sysroot, "firmware/fw/miyoo/Didj/Base/bin/RealAppManager");
+        join_path(content_path, sizeof content_path, sysroot, "firmware/fw/didj/Didj/Base/bin/RealAppManager");
         me_setenv("MAGICEYES_DIDJ_CART", cart);
-        me_setenv("MAGICEYES_DEVICE", "miyoo");
+        me_setenv("MAGICEYES_DEVICE", "didj");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

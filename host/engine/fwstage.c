@@ -11,6 +11,7 @@
 #include "extract/squashfs.h"
 #include "extract/romfs.h"
 #include "extract/iso9660.h"
+#include "extract/jffs2.h"
 #define XZ_USE_CRC64   /* as in extract/xz_config.h: xz_crc64_init is declared only then */
 #include "extract/xz.h"
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #ifdef _WIN32
 #include <direct.h>
 #define ME_MKDIR(p) _mkdir(p)
@@ -1106,4 +1108,107 @@ int fw_stage_webos(const char *file, const char *destdir) {
     if (zi.it) mz_zip_reader_extract_iter_free(zi.it);
     mz_zip_reader_end(&z);
     return rc;
+}
+
+/* LeapFrog Didj: the system packages of its 1.32 update (archive.org didjfirmware132), each a
+   stored zip (.lfp). DIDJ-0x000E0003 holds the root filesystem, firmware-LF_LF1000/erootfs.jffs2,
+   whose lib and usr/lib are kept; the others (Brio, bin, lib, BLT, fonts, art, audio) are each a
+   folder of /Didj/Base and are looked for beside it. The firmware finds Brio's libraries on the
+   loader's path, so they are copied to usr/lib, as the device's update script links them. */
+#define DIDJ_ROOTFS "firmware-LF_LF1000/erootfs.jffs2"
+int fw_is_didj(const char *file) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
+    int yes = mz_zip_reader_locate_file(&z, DIDJ_ROOTFS, NULL, 0) >= 0;
+    mz_zip_reader_end(&z);
+    return yes;
+}
+static int didj_unzip(const char *file, const char *destdir) {   /* every file of a package */
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
+    int n = (int)mz_zip_reader_get_num_files(&z), bad = 0;
+    char path[PATH_MAX], np[2048];
+    for (int i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&z, (mz_uint)i, &st) || st.m_is_directory) continue;
+        if (norm_path(np, sizeof np, st.m_filename) != 0 || !np[0]) continue;
+        size_t len = 0; void *d = mz_zip_reader_extract_to_heap(&z, (mz_uint)i, &len, 0);
+        snprintf(path, sizeof path, "%s/%s", destdir, np);
+        if (!d || write_file(path, d, len) != 0) bad++;
+        mz_free(d);
+    }
+    mz_zip_reader_end(&z);
+    return bad ? -1 : 0;
+}
+static void didj_copy_libs(const char *srcdir, const char *dstdir, int any_so) {
+    DIR *d = opendir(srcdir); if (!d) return;
+    struct dirent *e; char a[PATH_MAX], b[PATH_MAX];
+    while ((e = readdir(d)) != NULL) {
+        const char *so = strstr(e->d_name, ".so");
+        if (!so || (!any_so && strcmp(so, ".so"))) continue;
+        snprintf(a, sizeof a, "%s/%s", srcdir, e->d_name);
+        snprintf(b, sizeof b, "%s/%s", dstdir, e->d_name);
+        size_t n = 0; unsigned char *data = slurp(a, &n);
+        if (data) { write_file(b, data, n); free(data); }
+    }
+    closedir(d);
+}
+int fw_stage_didj(const char *file, const char *destdir) {
+    static const char *const keep[] = { "lib", "usr/lib", NULL };
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
+    size_t n = 0; unsigned char *img = mz_zip_reader_extract_file_to_heap(&z, DIDJ_ROOTFS, &n, 0);
+    mz_zip_reader_end(&z);
+    if (!img) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.only = keep; c.symlinks = 1;
+    int rc = -1;
+    if (jffs2_detect(img, n) && jffs2_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-uClibc.so.0") >= 0) {
+        mkdirs(destdir);
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    }
+    collect_free(&c);
+    mz_free(img);
+    if (rc) return rc;
+    /* the packages beside it: DIDJ-0x000E00xx-*.lfp, the ones that are /Didj/Base folders */
+    char dir[PATH_MAX], base[PATH_MAX], f[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", file);
+    char *sl = strrchr(dir, '/'); if (sl) *sl = 0; else snprintf(dir, sizeof dir, ".");
+    snprintf(base, sizeof base, "%s/Didj/Base", destdir);
+    mkdirs(base);
+    static const char *const pkgs[] = { "0004", "0005", "0006", "0007", "0008", "0009", "000A", "000B", "000C", NULL };
+    int found = 0;
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (strncasecmp(e->d_name, "DIDJ-0x000E", 11) || !strstr(e->d_name, ".lfp")) continue;
+            for (int k = 0; pkgs[k]; k++)
+                if (!strncasecmp(e->d_name + 11, pkgs[k], 4)) {
+                    snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
+                    if (didj_unzip(f, base) == 0) found |= 1 << k;
+                }
+        }
+        closedir(d);
+    }
+    if ((found & 0x1ff) != 0x1ff) return -3;   /* a package is missing: install again once it is there */
+    char a[PATH_MAX], lib[PATH_MAX];
+    snprintf(lib, sizeof lib, "%s/usr/lib", destdir);
+    snprintf(a, sizeof a, "%s/Brio/lib", base);    didj_copy_libs(a, lib, 1);
+    snprintf(a, sizeof a, "%s/Brio/Module", base); didj_copy_libs(a, lib, 0);
+    snprintf(a, sizeof a, "%s/lib", base);         didj_copy_libs(a, lib, 0);
+    /* the device's sysfs files the firmware reads (the cartridge's are answered by the engine) */
+    static const char *const sysfs[][2] = {
+        { "sys/devices/platform/lf1000-nand/cartridge", "none\n" },
+        { "sys/devices/platform/lf1000-power/status", "2\n" },
+        { "sys/devices/platform/lf1000-usbgadget/vbus", "0\n" },
+        { "sys/devices/platform/lf1000-usbgadget/gadget/gadget-lun0/enabled", "0\n" },
+    };
+    for (size_t k = 0; k < sizeof sysfs / sizeof sysfs[0]; k++) {
+        snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
+        write_file(a, (const unsigned char *)sysfs[k][1], strlen(sysfs[k][1]));
+    }
+    snprintf(a, sizeof a, "%s/Didj/Base/bin/RealAppManager", destdir);
+    struct stat st;
+    return stat(a, &st) == 0 && st.st_size > 0 ? 0 : -1;
 }
