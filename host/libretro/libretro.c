@@ -268,8 +268,15 @@ static void drain_audio(void) {
                                          g_shm->audio_format, g_shm->audio_channels);
     if (!pending) return;
     const int16_t *out = me_lr_audio_output(&audio_state);
+    {   /* ME_LIBRETRO_PCMDUMP=file: what the core hands the frontend, and how much it took */
+        static FILE *dump; static int init;
+        if (!init) { init = 1; const char *f = getenv("ME_LIBRETRO_PCMDUMP"); if (f) dump = fopen(f, "wb"); }
+        if (dump) fwrite(out, 4, pending, dump);
+    }
     if (audio_batch_cb != null_audio_batch) {
         size_t used = audio_batch_cb(out, pending);
+        if (getenv("ME_LIBRETRO_PCMDUMP") && used != pending)
+            fprintf(stderr, "audio: frontend took %zu of %zu frames\n", used, pending);
         me_lr_audio_consume(&audio_state, used);
     } else {
         for (size_t i = 0; i < pending; i++) audio_cb(out[i*2], out[i*2+1]);
