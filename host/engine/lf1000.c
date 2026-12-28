@@ -35,6 +35,11 @@ static struct layer g_l[NLAYER];
 static uint32_t g_lfb_guest;                /* guest address of FB_PHYS, 0 until the first mmap */
 static uint32_t g_bg, g_priority, g_dpc[16];
 static uint32_t g_scr_w = 320, g_scr_h = 240;
+/* LeapPad Explorer: AppManager draws a 480x272 frame (A8R8G8B8, a transparent window for the
+   game) and the 320x240 game goes under its window. Its LF1000 display driver shows one RGB
+   layer only, so here the game is placed at the window and the frame drawn over it. */
+static int g_lpad;
+static uint32_t g_ovl_addr;
 int g_lf_used = 0;
 int g_lf_open = 0;                         /* an LF1000 node was opened: /dev/mem at FB_PHYS is the frame buffer */                         /* a layer presented: the fbdev present path stays out */
 
@@ -169,9 +174,32 @@ static void lf_present(void) {
             uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
             for (uint32_t x = 0; x < g_scr_w; x++) d[x] = srow[x * (uint32_t)g_glw / g_scr_w];
         }
+    int framed = 0; struct layer game, frame;
+    if (g_lpad && g_ovl_addr && g_l[0].en && g_l[0].addr != g_ovl_addr &&
+        g_l[0].right - g_l[0].left + 1 < (int32_t)g_scr_w && g_lfb_guest &&
+        g_ovl_addr >= FB_PHYS && g_ovl_addr + g_scr_w * g_scr_h * 4 <= FB_PHYS + FB_SIZE) {
+        /* the frame's transparent window: where the game goes */
+        static uint32_t wx, wy, seen; static unsigned age;
+        if (seen != g_ovl_addr || age++ % 60 == 0) {
+            const uint8_t *q = guest_to_host(g_lfb_guest + (g_ovl_addr - FB_PHYS));
+            uint32_t x0 = g_scr_w, y0 = g_scr_h;
+            for (uint32_t y = 0; q && y < g_scr_h; y++)
+                for (uint32_t x = 0; x < g_scr_w; x++)
+                    if (q[((size_t)y * g_scr_w + x) * 4 + 3] == 0) { if (y < y0) y0 = y; if (x < x0) x0 = x; }
+            wx = x0 < g_scr_w ? x0 : 0; wy = y0 < g_scr_h ? y0 : 0; seen = g_ovl_addr;
+        }
+        game = g_l[0];
+        game.left += (int32_t)wx; game.right += (int32_t)wx; game.top += (int32_t)wy; game.bottom += (int32_t)wy;
+        frame = g_l[0];
+        frame.addr = g_ovl_addr; frame.hstride = 4; frame.vstride = g_scr_w * 4; frame.format = 0x0653;
+        frame.left = 0; frame.top = 0; frame.right = (int32_t)g_scr_w - 1; frame.bottom = (int32_t)g_scr_h - 1;
+        frame.blend = 0; frame.transp = 0;
+        framed = 1;
+    }
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
         if (!(i == 1 && g_glf) && (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))))
-            draw_layer(dst, &g_l[i]);
+            draw_layer(dst, i == 0 && framed ? &game : &g_l[i]);
+    if (framed) draw_layer(dst, &frame);
     if (dst != screen)
         for (uint32_t y = 0; y < g_scr_h; y++)
             memcpy(screen + (size_t)y * GP2XSHM_MAXW, dst + (size_t)y * GP2XSHM_MAXW, (size_t)g_scr_w * 2);
@@ -202,6 +230,7 @@ int lf_classify(const char *path, int *layer) {
             int lpad = d && !strcasecmp(d, "lpad");
             layer_defaults();
             g_scr_w = lpad ? 480 : 320; g_scr_h = lpad ? 272 : 240;
+            g_lpad = lpad; g_ovl_addr = 0;
         }
         g_lf_open = 1;
     }
@@ -252,7 +281,10 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     switch (nr) {
     case 8:  l->en = arg; l->set_en = 1; lf_present(); return 0;
     case 40: return (long)l->en;
-    case 9:  l->addr = arg; return 0;
+    case 9:  l->addr = arg;
+             if (layer == 0 && g_lpad && l->right - l->left + 1 >= (int32_t)g_scr_w && l->bottom - l->top + 1 >= (int32_t)g_scr_h)
+                 g_ovl_addr = arg;   /* LeapPad Explorer: a full-screen picture, the frame when a game follows */
+             return 0;
     case 25: return (long)l->addr;
     case 10: l->hstride = arg; return 0;
     case 26: return (long)l->hstride;
