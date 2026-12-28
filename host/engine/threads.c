@@ -208,6 +208,7 @@ static int cur_cpu(void) { return 0; }
 /* Called on the main guest thread's host thread at every load: on = pin it (and every thread it
    spawns) to the CPU it runs on now; off = undo a previous title's pin. */
 void me_one_cpu(int on) {
+    if (on && getenv("ME_NO_ONECPU")) on = 0;     /* test: the threads free on every core */
     if (on) { g_one_cpu = cur_cpu(); pin_self(g_one_cpu); }
     else if (g_one_cpu >= 0) { g_one_cpu = -1; pin_self(-1); }
 }
