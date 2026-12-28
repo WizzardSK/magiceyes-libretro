@@ -365,6 +365,12 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
+    if (g_device == 5 && !strncmp(guest, "/sys/", 5) && stat(hp, &s) != 0) {
+        /* LeapFrog (Didj, Leapster Explorer): only the firmware dir's sysfs stubs; the host's
+           /sys/class/graphics made the Explorer's Brio take its fbdev display path */
+        const char *dv = getenv("MAGICEYES_DEVICE");
+        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer"))) { snprintf(out, cap, "%s", hp); return 1; }
+    }
     if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* OpenPandora: our libraries in rootfs-eabi/pandora (from the core's release) win over
