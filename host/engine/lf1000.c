@@ -114,7 +114,29 @@ static int layer_has_picture(const struct layer *l) {
     for (uint32_t i = 0; i < 320u * 240u * 2u; i += 64) if (p[i]) return 1;
     return 0;
 }
+/* The 3D layer's picture when the program draws through GLES on the host (glpass): its
+   eglSwapBuffers frame, RGB565, top row first. On the device that is layer 1's memory, which
+   the GA3D writes; here it is a host buffer the compositor draws in layer 1's place. Writing it
+   straight to the screen instead fought the compositor's own refresh (the copyright screen left
+   in the 2D layer's memory) and the menu blinked. */
+static uint16_t *g_glf; static int g_glw, g_glh;
 static void ga3d_idle(void);
+static void lf_present(void);
+void lf_gl_frame(const uint32_t *rgba, int w, int h) {   /* bottom row first, as glReadPixels */
+    int sw = w, sh = h;
+    if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
+    if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
+    if (!g_glf) g_glf = malloc((size_t)GP2XSHM_MAXW * GP2XSHM_MAXH * 2);
+    if (!g_glf) return;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *p = (const uint8_t *)(rgba + (size_t)(sh - 1 - y) * sw);
+        uint16_t *d = g_glf + (size_t)y * w;
+        for (int x = 0; x < w; x++, p += 4)
+            d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
+    }
+    g_glw = w; g_glh = h; g_lf_used = 1;
+    lf_present();
+}
 static void lf_present(void) {
     ga3d_idle();
     if (!g_shm) return;
@@ -122,8 +144,13 @@ static void lf_present(void) {
     uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
     for (uint32_t y = 0; y < g_scr_h; y++)
         for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
+    if (g_glf)                            /* layer 1 drawn by the host GPU (glpass) */
+        for (int y = 0; y < g_glh && y < (int)g_scr_h; y++)
+            memcpy(dst + (size_t)y * GP2XSHM_MAXW, g_glf + (size_t)y * g_glw,
+                   (size_t)(g_glw < (int)g_scr_w ? g_glw : (int)g_scr_w) * 2);
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
-        if (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))) draw_layer(dst, &g_l[i]);
+        if (!(i == 1 && g_glf) && (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))))
+            draw_layer(dst, &g_l[i]);
     g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
     g_lf_used = 1;
     if (g_trace) { static unsigned n; if (n++ % 300 == 0)
@@ -249,4 +276,5 @@ void lf_reset(void) {
     layer_defaults();
     g_lfb_guest = 0; g_bg = 0; g_priority = 0; memset(g_dpc, 0, sizeof g_dpc);
     g_scr_w = 320; g_scr_h = 240; g_lf_used = 0; g_lf_open = 0;
+    free(g_glf); g_glf = NULL; g_glw = g_glh = 0;
 }

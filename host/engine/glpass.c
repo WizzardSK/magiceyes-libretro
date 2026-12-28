@@ -314,6 +314,12 @@ static void present(struct gsurf *s) {
     if (!s->rb) s->rb = malloc((size_t)s->w * s->h * 4);
     if (s->rb) {
         ReadPixels(0, 0, s->w, s->h, 0x1908, 0x1401, s->rb);   /* GL_RGBA, GL_UNSIGNED_BYTE */
+        if (g_lf_open) {   /* LF1000 (Didj): the frame is the 3D layer, composited with the others */
+            lf_gl_frame((const uint32_t *)s->rb, s->w, s->h);
+            if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, (unsigned)fbo);
+            PixelStorei(0x0D05, pack);
+            return;
+        }
         uint16_t *dst = (uint16_t *)g_shm->pixels;
         for (int y = 0; y < h; y++) {
             const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - y) * s->w);
