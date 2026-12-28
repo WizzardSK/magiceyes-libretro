@@ -177,6 +177,14 @@ static void lf_present(void) {
             memcpy(screen + (size_t)y * GP2XSHM_MAXW, dst + (size_t)y * GP2XSHM_MAXW, (size_t)g_scr_w * 2);
     g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
     g_lf_used = 1;
+    {   /* ME_LFDUMP=<file>: the whole layer memory (14 MB) at the 600th present, to find pictures in it */
+        static unsigned np; const char *df = getenv("ME_LFDUMP");
+        if (df && g_lfb_guest && ++np == 600) {
+            FILE *f = fopen(df, "wb");
+            if (f) { for (uint32_t o = 0; o < FB_SIZE; o += 4096) { const uint8_t *q = guest_to_host(g_lfb_guest + o);
+                         static const uint8_t z[4096]; fwrite(q ? q : z, 1, 4096, f); } fclose(f); }
+        }
+    }
     if (g_trace) { static unsigned n; if (n++ % 300 == 0)
         for (int i = 0; i < NLAYER; i++)
             fprintf(stderr, "  [lf1000] present %u layer%d en=%d set=%d addr=%08x fmt=%x hs=%u vs=%u win=%d,%d-%d,%d pic=%d\n", n, i,
@@ -251,7 +259,9 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     case 11: l->vstride = arg; return 0;
     case 27: return (long)l->vstride;
     case 12: return 0;                                                /* LOCKSIZE */
-    case 13: { int32_t p[4]; rd(arg, p, 16); l->top = p[0]; l->left = p[1]; l->right = p[2]; l->bottom = p[3]; return 0; }
+    case 13: { int32_t p[4]; rd(arg, p, 16); l->top = p[0]; l->left = p[1]; l->right = p[2]; l->bottom = p[3];
+               if (getenv("ME_LFLOG")) fprintf(stderr, "LF layer%d position %d %d %d %d\n", layer, p[0], p[1], p[2], p[3]);
+               return 0; }
     case 14: { int32_t p[4] = { l->top, l->left, l->right, l->bottom }; wr(arg, p, 16); return 0; }
     case 15: l->format = arg; return 0;
     case 16: return (long)l->format;
