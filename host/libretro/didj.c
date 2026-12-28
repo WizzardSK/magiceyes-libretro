@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include "miniz.h"
 #ifdef _WIN32
 #include <direct.h>
 #define DJ_MKDIR(p) _mkdir(p)
@@ -156,4 +157,56 @@ int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t 
     fclose(v.f);
     if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
     return ok;
+}
+
+/* mkdir -p for the folders of an extracted file's path (not the file itself) */
+static void mkdirs_for(char *path) {
+    for (char *c = path + 1; *c; c++)
+        if (*c == '/') { *c = 0; DJ_MKDIR(path); *c = '/'; }
+}
+
+/* A LeapFrog package (.lfp): a zip of the game's folder as it lies on a cartridge or in
+   /Didj/ProgramFiles (App.so, meta.inf, data). Unpacked once into <cache>/didj/<name>,
+   which the engine shows at /Cart as a cartridge's volume. */
+int didj_lfp_unpack(const char *lfp, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(lfp, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(lfp, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : lfp;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot && dot != name) *dot = 0;
+    char dir[4096], stamp[4096];
+    snprintf(dir, sizeof dir, "%s/didj", cache_root); DJ_MKDIR(cache_root); DJ_MKDIR(dir);
+    snprintf(dir, sizeof dir, "%s/didj/%s", cache_root, name); DJ_MKDIR(dir);
+#ifdef _WIN32
+    { char abs[4096]; if (_fullpath(abs, dir, sizeof abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#else
+    { char abs[4096]; if (realpath(dir, abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#endif
+    snprintf(out, cap, "%s", dir);
+    snprintf(stamp, sizeof stamp, "%s/.portux-cart", dir);
+    struct stat ss;
+    if (stat(stamp, &ss) == 0) return 1;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, lfp, 0)) return 0;
+    int ok = 1, files = 0, top_meta = 0;
+    mz_zip_archive_file_stat fs;
+    for (mz_uint i = 0; ok && i < mz_zip_reader_get_num_files(&z); i++) {
+        if (!mz_zip_reader_file_stat(&z, i, &fs)) { ok = 0; break; }
+        const char *fn = fs.m_filename;
+        if (strstr(fn, "..") || fn[0] == '/' || fn[0] == '\\') continue;
+        if (!strcmp(fn, "meta.inf")) top_meta = 1;
+        char path[4096];
+        snprintf(path, sizeof path, "%s/%s", dir, fn);
+        for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+        mkdirs_for(path);
+        if (fs.m_is_directory) { DJ_MKDIR(path); continue; }
+        ok = mz_zip_reader_extract_to_file(&z, i, path, 0);
+        files++;
+    }
+    mz_zip_reader_end(&z);
+    (void)top_meta;
+    if (ok && files) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok && files;
 }
