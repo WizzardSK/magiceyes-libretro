@@ -1164,13 +1164,16 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         pnd_device_set = 1;
     }
     me_unsetenv("MAGICEYES_LEX_APPS");
+    me_unsetenv("MAGICEYES_LEX_LAUNCH");
     if (has_ext(gpath, "tar") && lex_is_package(gpath)) {
-        /* a Leapster Explorer game: the firmware's AppManager runs, the game in its menu */
-        char cache[PATH_MAX], apps[PATH_MAX];
+        /* a Leapster Explorer game: the firmware's AppManager runs it straight away (its menu when the
+           package names no program) */
+        char cache[PATH_MAX], apps[PATH_MAX], launch[512];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!lex_unpack(gpath, cache, apps, sizeof apps)) return false;
+        if (!lex_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch)) return false;
         join_path(content_path, sizeof content_path, sysroot, "firmware/fw/lexplorer/LF/Base/bin/AppManager");
         me_setenv("MAGICEYES_LEX_APPS", apps);
+        if (launch[0]) me_setenv("MAGICEYES_LEX_LAUNCH", launch);
         me_setenv("MAGICEYES_DEVICE", "lexplorer");
         pnd_device_set = 1;
     }

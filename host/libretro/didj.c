@@ -325,7 +325,7 @@ struct lex_rd { FILE *f; };
 static int lex_read(void *rud, void *buf, size_t n) {
     return fread(buf, 1, n, ((struct lex_rd *)rud)->f) == n ? 0 : -1;
 }
-struct lex_meta { char pkg[128]; int device; };
+struct lex_meta { char pkg[128], appso[128]; int device; };
 static int lex_want_meta(void *ud, const char *path) { (void)ud; return !strcmp(path, "meta.inf") || !strcmp(path, "./meta.inf"); }
 static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
                        const unsigned char *data, size_t size, unsigned mode) {
@@ -338,6 +338,12 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         p += 11; size_t n = 0;
         while (p[n] && p[n] != '"' && n + 1 < sizeof m->pkg) n++;
         memcpy(m->pkg, p, n); m->pkg[n] = 0;
+    }
+    p = strstr(t, "AppSo=\"");
+    if (p) {
+        p += 7; size_t n = 0;
+        while (p[n] && p[n] != '"' && n + 1 < sizeof m->appso) n++;
+        memcpy(m->appso, p, n); m->appso[n] = 0;
     }
     if (strstr(t, "Device=\"LeapsterExplorer\"") || strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 1;
     free(t);
@@ -375,9 +381,15 @@ static int lex_x_cb(void *ud, const char *path, int type, const char *link,
     x->files++;
     return 0;
 }
-int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap) {
+int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap, char *launch, size_t lcap) {
     struct lex_meta m;
+    memset(&m, 0, sizeof m);
     if (!lex_scan(tar, &m)) return 0;
+    /* the game's program as the firmware sees it, which AppManager starts when given it on its command line */
+    if (launch && lcap) {
+        if (m.pkg[0] && m.appso[0] && !strchr(m.appso, '/')) snprintf(launch, lcap, "/LF/Bulk/ProgramFiles/%s/%s", m.pkg, m.appso);
+        else launch[0] = 0;
+    }
     const char *base = strrchr(tar, '/');
 #ifdef _WIN32
     const char *b2 = strrchr(tar, '\\'); if (b2 > base) base = b2;

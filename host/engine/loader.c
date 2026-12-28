@@ -797,6 +797,14 @@ static int extract_zip(const char *zip, char *destbuf, size_t cap) {
 
 const char *resolve_input(const char *in, char *out, size_t cap) {
     g_launch_nargs = 0;   /* fresh per load; populated if we follow a launcher script with args */
+    {   /* Leapster Explorer: AppManager <program> <log level> starts the game without the firmware's menu */
+        const char *lx = getenv("MAGICEYES_LEX_LAUNCH"), *b = strrchr(in, '/'), *b2 = strrchr(in, '\\');
+        if (b2 > b) b = b2;
+        if (lx && *lx && b && !strcmp(b + 1, "AppManager")) {
+            snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", lx);
+            snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "0");
+        }
+    }
     g_940_firmware[0] = 0;   /* fresh per load; set if the launcher runs load940 */
     g_launcher_dir[0] = 0;   /* fresh per load; set if we follow a launcher script */
     g_launch_cwd[0] = 0;     /* fresh per load; the followed script's effective run dir */
