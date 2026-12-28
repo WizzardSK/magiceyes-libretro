@@ -54,8 +54,18 @@ static const struct btn BTN_KBD[] = {
     { GP2X_A, 29 }, { GP2X_B, 56 }, { GP2X_X, 42 }, { GP2X_Y, 57 },
     { GP2X_L, 15 }, { GP2X_R, 14 }, { GP2X_START, 28 }, { GP2X_SELECT, 1 },
 };
-#define BTN  (g_od_kms ? BTN_KBD : BTN_PAD)
-#define NBTN (g_od_kms ? (int)(sizeof BTN_KBD / sizeof BTN_KBD[0]) : (int)(sizeof BTN_PAD / sizeof BTN_PAD[0]))
+/* LeapFrog Didj: the "LF1000 Keyboard" (drivers/input/keyboard/lf1000-keypad.c): d-pad = cursor
+   keys, A/B = A/B, L/R = L/R, Home = Return, Hint = H, Pause = P. Brio's button module takes the
+   node of that name; with none it found no buttons and the console powered down after 10 s. */
+extern int g_lf_open;
+static const struct btn BTN_LF[] = {
+    { GP2X_UP, 103 }, { GP2X_DOWN, 108 }, { GP2X_LEFT, 105 }, { GP2X_RIGHT, 106 },
+    { GP2X_A, 30 }, { GP2X_B, 48 }, { GP2X_L, 38 }, { GP2X_R, 19 },
+    { GP2X_START, 28 }, { GP2X_SELECT, 35 }, { GP2X_X, 25 },
+};
+#define KEYS_ONLY (g_od_kms || g_lf_open)
+#define BTN  (g_lf_open ? BTN_LF : g_od_kms ? BTN_KBD : BTN_PAD)
+#define NBTN (g_lf_open ? (int)(sizeof BTN_LF / sizeof BTN_LF[0]) : g_od_kms ? (int)(sizeof BTN_KBD / sizeof BTN_KBD[0]) : (int)(sizeof BTN_PAD / sizeof BTN_PAD[0]))
 
 /* per-open state: the last input snapshot we reported, so a read emits only what changed.
    tq[]: pending touch events for the Wiz touchscreen node -- tslib's input-raw plugin reads
@@ -127,7 +137,7 @@ static void snapshot(uint32_t *btns, int *ax, int *ay) {
        stick-down = +Y, so the highlight moves up for up and down for down. */
     *ax = rt ? AXIS_MAX : lf ? -AXIS_MAX : 0;
     *ay = dn ? AXIS_MAX : up ? -AXIS_MAX : 0;
-    if (g_od_kms) {   /* keys: the four directions, no axes */
+    if (KEYS_ONLY) {   /* keys: the four directions, no axes */
         b &= ~((1u << GP2X_UP) | (1u << GP2X_DOWN) | (1u << GP2X_LEFT) | (1u << GP2X_RIGHT));
         *btns = b | ((uint32_t)up << GP2X_UP) | ((uint32_t)dn << GP2X_DOWN) |
                 ((uint32_t)lf << GP2X_LEFT) | ((uint32_t)rt << GP2X_RIGHT);
@@ -142,7 +152,9 @@ static const char *const pandora_ev[] = { "gpio-keys", "keypad", "ADS784x Touchs
 #define PANDORA_NEV 5
 static int g_classify_num;   /* the event number dev_open is opening, for input_open */
 int input_absent(const char *path) {
-    if (g_device != 3 || g_webos || strncmp(path, "/dev/input/event", 16)) return 0;
+    if (strncmp(path, "/dev/input/event", 16)) return 0;
+    if (g_lf_open) return atoi(path + 16) >= 1;   /* the Didj: its keyboard only */
+    if (g_device != 3 || g_webos) return 0;
     return atoi(path + 16) >= PANDORA_NEV;
 }
 int input_classify(const char *path) {
@@ -307,7 +319,7 @@ long input_ioctl(int fd, uint32_t cmd, uint32_t arg) {
                    latches its fd-check as failed on any other value (0x010001 = every
                    ts_read returned 0 forever: the SimOniZ family's deaf touch menus). */
     case 0x02: { uint16_t id[4] = { 0x0003, 0x1f00, 0x0001, 0x0100 }; wr(arg, id, 8); return 0; } /* EVIOCGID */
-    case 0x06: { const char *nm = "pollux-analog";                        /* EVIOCGNAME(len) */
+    case 0x06: { const char *nm = g_lf_open ? "LF1000 Keyboard" : "pollux-analog";   /* EVIOCGNAME(len) */
                  if (g_device == 3 && !g_webos && s >= 0 && g_inp[s].num >= 0 && g_inp[s].num < PANDORA_NEV)
                      nm = pandora_ev[g_inp[s].num];
                  uint32_t l = (uint32_t)strlen(nm) + 1; if (l > size) l = size; wr(arg, nm, l); return (long)l; }
