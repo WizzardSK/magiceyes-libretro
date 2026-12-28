@@ -11,6 +11,7 @@
  */
 #include "engine.h"
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <limits.h>
@@ -111,7 +112,12 @@ static void cal_raw(int sx, int sy, int *rx, int *ry) {
     *rx = (int)(((int64_t)g_cal[4] * u - (int64_t)g_cal[1] * v) / det);
     *ry = (int)(((int64_t)g_cal[0] * v - (int64_t)g_cal[3] * u) / det);
 }
-static int wiz_touch_node(int type) { return g_device == 1 && type == DEV_INPUT_EV; }
+static int lex_dev(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && !strcasecmp(d, "lexplorer"); }
+/* the touchscreen node: the Wiz's only evdev node; the Leapster Explorer's event1 */
+static int touch_slot(int s) {
+    if (s < 0 || g_inp[s].type != DEV_INPUT_EV) return 0;
+    return g_device == 1 || (lex_dev() && g_inp[s].num == 1);
+}
 static uint64_t inp_now_us(void) {
     struct timeval tv; gettimeofday(&tv, NULL);
     return (uint64_t)tv.tv_sec * 1000000 + tv.tv_usec;
@@ -153,7 +159,7 @@ static const char *const pandora_ev[] = { "gpio-keys", "keypad", "ADS784x Touchs
 static int g_classify_num;   /* the event number dev_open is opening, for input_open */
 int input_absent(const char *path) {
     if (strncmp(path, "/dev/input/event", 16)) return 0;
-    if (g_lf_open) return atoi(path + 16) >= 1;   /* the Didj: its keyboard only */
+    if (g_lf_open) return atoi(path + 16) >= (lex_dev() ? 2 : 1);   /* the Didj: its keyboard only; the Explorer: and its touchscreen */
     if (g_device != 3 || g_webos) return 0;
     return atoi(path + 16) >= PANDORA_NEV;
 }
@@ -174,11 +180,12 @@ int input_classify(const char *path) {
    Returns 1 (and fills a char-device stat) for those nodes, else 0. */
 int input_fake_node(const char *path, struct stat *s) {
     int js = (!strcmp(path, "/dev/input/js0") || !strcmp(path, "/dev/js0"));
-    if (!js && strcmp(path, "/dev/input/event0")) return 0;
+    int ev1 = lex_dev() && !strcmp(path, "/dev/input/event1");   /* the Explorer's touchscreen */
+    if (!js && !ev1 && strcmp(path, "/dev/input/event0")) return 0;
     memset(s, 0, sizeof *s);
     s->st_mode = S_IFCHR | 0660;
-    s->st_rdev = js ? ((13 << 8) | 0) : ((13 << 8) | 64);  /* input major 13, js minor 0 / evdev 64 */
-    s->st_ino  = js ? 0xE0E1 : 0xE0E0;
+    s->st_rdev = js ? ((13 << 8) | 0) : ((13 << 8) | (64 + ev1));  /* input major 13, js minor 0 / evdev 64 */
+    s->st_ino  = js ? 0xE0E1 : 0xE0E0 + 2 * ev1;
     s->st_nlink = 1;
     return 1;
 }
@@ -186,7 +193,7 @@ int input_fake_node(const char *path, struct stat *s) {
 /* is there an unreported input change on this fd? (poll()/select() POLLIN) */
 int input_pending(int fd) {
     int s = slot(fd); if (s < 0 || !g_inp[s].used) return 0;
-    if (wiz_touch_node(g_inp[s].type)) {
+    if (touch_slot(s)) {
         if (g_inp[s].tq_off < g_inp[s].tq_len) return 1;   /* queued events not yet drained */
         uint32_t d; int x, y; return touch_pending(s, &d, &x, &y);
     }
@@ -219,7 +226,7 @@ static int js_pack(uint8_t *p, int type, int number, int val) {
 
 long input_read(int fd, uint32_t gbuf, uint32_t n) {
     int s = slot(fd); if (s < 0 || !g_inp[s].used) return 0;
-    if (wiz_touch_node(g_inp[s].type)) {          /* Wiz: this evdev node is the touchscreen */
+    if (touch_slot(s)) {          /* Wiz: this evdev node is the touchscreen */
         if (g_inp[s].tq_off >= g_inp[s].tq_len) {              /* queue empty: build a report */
             uint32_t down; int sx, sy;
             if (!touch_pending(s, &down, &sx, &sy)) return -11;   /* EAGAIN */
@@ -320,6 +327,7 @@ long input_ioctl(int fd, uint32_t cmd, uint32_t arg) {
                    ts_read returned 0 forever: the SimOniZ family's deaf touch menus). */
     case 0x02: { uint16_t id[4] = { 0x0003, 0x1f00, 0x0001, 0x0100 }; wr(arg, id, 8); return 0; } /* EVIOCGID */
     case 0x06: { const char *nm = g_lf_open ? "LF1000 Keyboard" : "pollux-analog";   /* EVIOCGNAME(len) */
+                 if (touch_slot(s) && g_device != 1) nm = "LF1000 touchscreen interface";
                  if (g_device == 3 && !g_webos && s >= 0 && g_inp[s].num >= 0 && g_inp[s].num < PANDORA_NEV)
                      nm = pandora_ev[g_inp[s].num];
                  uint32_t l = (uint32_t)strlen(nm) + 1; if (l > size) l = size; wr(arg, nm, l); return (long)l; }
@@ -336,15 +344,15 @@ long input_ioctl(int fd, uint32_t cmd, uint32_t arg) {
                  set_bit(arg, l, EV_SYN); set_bit(arg, l, EV_KEY); set_bit(arg, l, EV_ABS); return (long)l; }
     case 0x21: { uint8_t z[96]; memset(z, 0, sizeof z); uint32_t l = size < sizeof z ? size : sizeof z;  /* EVIOCGBIT(EV_KEY) */
                  wr(arg, z, l);
-                 if (wiz_touch_node(s >= 0 ? g_inp[s].type : 0)) set_bit(arg, l, BTN_TOUCH);
+                 if (touch_slot(s)) set_bit(arg, l, BTN_TOUCH);
                  else for (int i = 0; i < NBTN; i++) set_bit(arg, l, BTN[i].code);
                  return (long)l; }
     case 0x23: { uint8_t z[8] = {0}; uint32_t l = size < 8 ? size : 8; wr(arg, z, l);   /* EVIOCGBIT(EV_ABS) */
                  set_bit(arg, l, ABS_X); set_bit(arg, l, ABS_Y);
-                 if (wiz_touch_node(s >= 0 ? g_inp[s].type : 0)) set_bit(arg, l, ABS_PRESSURE);
+                 if (touch_slot(s)) set_bit(arg, l, ABS_PRESSURE);
                  return (long)l; }
     case 0x40: case 0x41: case 0x58: {  /* EVIOCGABS(ABS_X/ABS_Y/ABS_PRESSURE): input_absinfo */
-        if (wiz_touch_node(s >= 0 ? g_inp[s].type : 0)) {
+        if (touch_slot(s)) {
             uint32_t d; int sx, sy, rx, ry;
             d = g_shm ? g_shm->touch_down : 0;
             sx = g_shm ? g_shm->touch_x : 0; sy = g_shm ? g_shm->touch_y : 0;
