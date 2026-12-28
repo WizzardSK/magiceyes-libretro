@@ -339,6 +339,7 @@ void engine_stop_all_threads(void) {
     BIGLOCK_UNLOCK();
     if (g_threads_initialized) futex_wake_all();
     pthread_mutex_lock(&g_sigm); pthread_cond_broadcast(&g_sigc); pthread_mutex_unlock(&g_sigm);
+    me_mq_wake_all();
     /* TWO passes, deliberately: (1) JOIN every worker, THEN (2) close every uc. uc_close mutates
        process-global qemu state (address-space teardown, etc.); doing it interleaved -- close
        worker i while workers i+1.. are STILL EXECUTING TCG (not yet joined) -- raced that global
@@ -398,6 +399,7 @@ void engine_request_shutdown(void) {
     if (g_shm) g_shm->quit = 1;
     if (g_threads_initialized) futex_wake_all();
     pthread_mutex_lock(&g_sigm); pthread_cond_broadcast(&g_sigc); pthread_mutex_unlock(&g_sigm);
+    me_mq_wake_all();
 }
 
 /* Like engine_request_reload, but called from WITHIN a guest syscall (g_biglock already held, so

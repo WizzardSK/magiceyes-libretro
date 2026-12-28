@@ -241,6 +241,7 @@ double guest_now(void);
 /* mqueue.c: POSIX message queues (the Didj's Brio events) */
 int  me_mq_is_fd(int fd);
 int  me_mq_close(int fd);
+void me_mq_wake_all(void);   /* teardown: release every mq_timedsend/receive waiter */
 long me_mq_syscall(int nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4);
 void   guest_timeofday(struct timeval *tv);
 double guest_clock_rate(void);

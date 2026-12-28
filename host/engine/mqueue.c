@@ -28,6 +28,15 @@ static pthread_mutex_t g_mq_lock = PTHREAD_MUTEX_INITIALIZER;
 #define MQ_ERR(e) (-(long)linux_errno(e))
 #define GO_NONBLOCK 04000   /* guest O_NONBLOCK (ARM) */
 
+/* Teardown: wake every thread waiting in mq_timedsend/receive, which then sees g_exit and
+   returns. A Didj thread waiting for a Brio event otherwise kept retro_unload_game waiting. */
+void me_mq_wake_all(void) {
+    pthread_mutex_lock(&g_mq_lock);
+    for (int i = 0; i < MQ_NAMES; i++) if (g_q[i]) pthread_cond_broadcast(&g_q[i]->cv);
+    for (int i = 0; i < MQFD_N; i++) if (g_fd[i].q) pthread_cond_broadcast(&g_fd[i].q->cv);
+    pthread_mutex_unlock(&g_mq_lock);
+}
+
 int me_mq_is_fd(int fd) {
     int i = fd - MQFD_BASE;
     return i >= 0 && i < MQFD_N && g_fd[i].q;
@@ -124,6 +133,7 @@ long me_mq_syscall(int nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, u
             int ready = nr == 276 ? q->count < q->maxmsg : q->count > 0;
             if (ready) break;
             if (g_fd[fi].flags & GO_NONBLOCK) { r = MQ_ERR(EAGAIN); goto rel; }
+            if (g_exit || g_shutdown) { r = MQ_ERR(EINTR); goto rel; }
             int e = have ? pthread_cond_timedwait(&q->cv, &g_mq_lock, &dl) : pthread_cond_wait(&q->cv, &g_mq_lock);
             if (e == ETIMEDOUT) { r = MQ_ERR(ETIMEDOUT); goto rel; }
             if (g_fd[fi].q != q) { r = MQ_ERR(EBADF); goto rel; }
