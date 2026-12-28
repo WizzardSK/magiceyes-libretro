@@ -13,6 +13,8 @@ static unsigned long long g_audio_frames;
 static unsigned g_audio_calls;
 static size_t g_max_audio_batch;
 static unsigned g_geometry_updates;
+static int g_async;          /* the timing model GET_VARIABLE reports */
+static bool g_var_update;     /* GET_VARIABLE_UPDATE's answer, once */
 static bool g_fastforward;
 
 static bool RETRO_CALLCONV environment(unsigned cmd, void *data) {
@@ -33,19 +35,21 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         struct retro_variable *v = data;
         if (!strcmp(v->key, "portux_timing"))
-            v->value = getenv("ME_LIBRETRO_ASYNC") ? "Asynchronous" : "Synchronized";
+            v->value = g_async ? "Asynchronous" : "Synchronized";
         else if (!strcmp(v->key, "portux_pointer")) v->value = "Enabled";
         else v->value = NULL;
         return v->value != NULL;
     }
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-        *(bool *)data = false; return true;
+        *(bool *)data = g_var_update; g_var_update = false; return true;
     case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
         *(bool *)data = g_fastforward; return true;
     default:
         return false;
     }
 }
+/* ME_LIBRETRO_TIMING_TOGGLE: at callback 180 the menu stays open 1.5 s, then the timing model
+   flips (as a player switching it in RetroArch's Quick Menu during a game) */
 /* ME_LIBRETRO_DUMP=<prefix>: every 300th frame as <prefix>-<n>.ppm, and a hash of every 120th
    on stdout, to see where a title stops without a frontend. */
 static void dump_frame(const unsigned char *p, unsigned w, unsigned h, size_t pitch) {
@@ -160,7 +164,13 @@ int main(int argc, char **argv) {
         int runs = getenv("ME_LIBRETRO_RESET_TEST") ? 600 : 360;
         if (getenv("ME_LIBRETRO_RUNS")) runs = atoi(getenv("ME_LIBRETRO_RUNS"));
         void *state = NULL; size_t state_size = 0;
+        g_async = getenv("ME_LIBRETRO_ASYNC") != NULL;
         for (int i = 0; i < runs; i++) {
+            if (i == 180 && getenv("ME_LIBRETRO_TIMING_TOGGLE")) {
+                usleep(1500000);
+                g_async = !g_async; g_var_update = true;
+                fprintf(stderr, "timing toggled to %s\n", g_async ? "Asynchronous" : "Synchronized");
+            }
             g_fastforward = getenv("ME_LIBRETRO_FASTFORWARD") != NULL ||
                 (getenv("ME_LIBRETRO_FASTFORWARD_TOGGLE") && i >= 120 && i < 240);
             retro_run();
@@ -191,7 +201,7 @@ int main(int argc, char **argv) {
                 free(state); state = NULL;
             }
             if (i == 180 && getenv("ME_LIBRETRO_PAUSE_TEST")) usleep(500000);
-            else if (getenv("ME_LIBRETRO_ASYNC")) usleep(16667);
+            else if (g_async) usleep(16667);
         }
         g_fastforward = false;
         free(state);

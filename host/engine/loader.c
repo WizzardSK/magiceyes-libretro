@@ -644,6 +644,30 @@ static long score_gpe(const char *path, const char *base) {
     for (int i = 0; deny[i]; i++) if (!strcasecmp(stem, deny[i])) { s -= 1000; break; }
     if (strstr(ns, "pollux")) s -= 200;                  /* Caanoo build; prefer GP2X for default */
     if (strstr(ns, "eng")) s += 50;                      /* durak_eng.dge over durak_rus.dge */
+    /* A copy in the zip's source folder: LBreakout ships "source code/lbreakout/lbreakout.gpe",
+       a launcher script with no program beside it, and which copy came first depended on the
+       host's directory order */
+    for (const char *p = path; *p; ) {
+        const char *e = strpbrk(p, "/\\"); size_t n = e ? (size_t)(e - p) : strlen(p);
+        if ((n >= 6 && !strncasecmp(p, "source", 6)) || (n == 3 && !strncasecmp(p, "src", 3))) {
+            s -= 2000; break;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    /* a program to run: the .gpe itself, or an ELF beside it (what its launcher script starts) */
+    if (file_is_runnable_elf(path)) s += 300;
+    else {
+        char d[PATH_MAX]; snprintf(d, sizeof d, "%s", path);
+        char *sl = strrchr(d, '/'); if (sl) *sl = 0; else snprintf(d, sizeof d, ".");
+        DIR *dh = opendir(d); struct dirent *de;
+        while (dh && (de = readdir(dh))) {
+            if (de->d_name[0] == '.') continue;
+            char f[PATH_MAX]; snprintf(f, sizeof f, "%s/%s", d, de->d_name);
+            if (strcmp(f, path) && file_is_runnable_elf(f)) { s += 300; break; }
+        }
+        if (dh) closedir(dh);
+    }
     struct stat st; if (!stat(path, &st)) s += (long)(st.st_size / 4096);   /* tie-break: bigger */
     return s;
 }

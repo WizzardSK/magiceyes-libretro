@@ -66,7 +66,7 @@ webOS games are played through the pointer (the touch screen), as on the device.
 
 | Option | Values | Notes |
 |---|---|---|
-| Timing model | Synchronized / Asynchronous | Synchronized (default): one 60 Hz slice of the guest per frame, stopped between frames, so pause and frame advance hold the game; Asynchronous: the guest runs free, as in standalone magiceyes. MIPS games always run asynchronously (synchronized, they corrupted their memory at random) |
+| Timing model | Asynchronous / Synchronized | Asynchronous (default, 28.12.2026): the guest runs free, as in standalone magiceyes, with all of the host CPU (busy scenes slowed down synchronized, LBreakout on an aarch64 Chromebook); RetroArch's pause still holds it. Synchronized: one 60 Hz slice of the guest per frame (75 % of the frame's time), stopped between frames, so frame advance and run-ahead step it exactly. MIPS games always run asynchronously (synchronized, they corrupted their memory at random) |
 | Pointer/touch input | Enabled / Disabled | the frontend's pointer as the F200, Wiz and Caanoo touch screen |
 | webOS device | HP TouchPad / Palm Pre | the device a webOS app runs on (restart): TouchPad (1024x768, webOS 3.0.5) by default; Palm Pre (a Pre 2: 320x480, webOS 2.2.4) for the phone apps, which drew on a portrait screen and often rotate for themselves |
 | webOS screen rotation | Automatic / Off / Turn left / Turn right / Upside down | turns the picture (and the touch input with it) of a webOS game that draws for a turned device. Automatic follows PDL_SetOrientation on a portrait picture, which is right for most phone games; TouchPad games say nothing reliable, so a game drawing sideways there needs its own setting |

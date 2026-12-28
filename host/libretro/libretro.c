@@ -57,7 +57,7 @@ static char engine_argv0[PATH_MAX];
 static char state_path[PATH_MAX];
 static me_lr_audio_t audio_state;
 static double paused_at;
-static int timing_synchronized = 1;
+static int timing_synchronized = 0;
 static volatile int fastforward_active;
 static int pointer_enabled = 1;
 static int webos_pre;   /* run webOS apps as a Palm Pre (320x480) instead of a TouchPad */
@@ -67,7 +67,7 @@ static unsigned video_width, video_height;
 static int video_rotation;   /* rotation last passed to the frontend (0..3 x 90 deg CCW) */
 
 static const struct retro_variable core_variables[] = {
-    {"portux_timing", "Timing model; Synchronized|Asynchronous"},
+    {"portux_timing", "Timing model; Asynchronous|Synchronized"},
     {"portux_pointer", "Pointer/touch input; Enabled|Disabled"},
     {"portux_webos_device", "webOS device (restart); HP TouchPad|Palm Pre"},
     {"portux_webos_rotation", "webOS screen rotation; Automatic|Off|Turn left|Turn right|Upside down"},
@@ -120,7 +120,7 @@ static void update_variables(void) {
     if (!environ_cb) return;
     struct retro_variable v = {"portux_timing", NULL};
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value)
-        timing_synchronized = strcmp(v.value, "Asynchronous") != 0;
+        timing_synchronized = !strcmp(v.value, "Synchronized");
     /* Dingux (MIPS) titles corrupt their own memory under the frame-stepped model (broken PNG
        inflates, jumps to 0; never seen asynchronous), so they always run asynchronously. */
     if (engine_thread_valid && g_arch == ME_ARCH_MIPS) timing_synchronized = 0;
