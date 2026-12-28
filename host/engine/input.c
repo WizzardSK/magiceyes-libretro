@@ -327,6 +327,11 @@ long input_ioctl(int fd, uint32_t cmd, uint32_t arg) {
         uint8_t z[96]; memset(z, 0, sizeof z); uint32_t l = size < sizeof z ? size : sizeof z;
         wr(arg, z, l); for (int i = 0; i < NBTN; i++) if (btns >> BTN[i].shmbit & 1) set_bit(arg, l, BTN[i].code);
         return (long)l; }
+    case 0x1b: {  /* EVIOCGSW(len): the Didj keypad's cartridge switch (SW_TABLET_MODE) */
+        uint8_t z[8] = {0}; uint32_t l = size < 8 ? size : 8;
+        const char *cart = getenv("MAGICEYES_DIDJ_CART");
+        if (g_lf_open && cart && cart[0]) z[0] = 1 << 1;
+        wr(arg, z, l); return (long)l; }
     case 0x20: { uint8_t z[4] = {0}; uint32_t l = size < 4 ? size : 4; wr(arg, z, l);   /* EVIOCGBIT(0): ev types */
                  set_bit(arg, l, EV_SYN); set_bit(arg, l, EV_KEY); set_bit(arg, l, EV_ABS); return (long)l; }
     case 0x21: { uint8_t z[96]; memset(z, 0, sizeof z); uint32_t l = size < sizeof z ? size : sizeof z;  /* EVIOCGBIT(EV_KEY) */

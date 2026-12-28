@@ -439,6 +439,11 @@ static int me_mount_resolve(const char *guest, char *out, size_t cap) {
 static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     if (g_firmware_mode || !g_game_root[0]) return guest;
     const char *rest = NULL;
+    if (!strncmp(guest, "/Cart", 5) && (guest[5] == 0 || guest[5] == '/')) {
+        /* LeapFrog Didj: the cartridge's volume, unpacked by the core */
+        const char *cart = getenv("MAGICEYES_DIDJ_CART");
+        if (cart && cart[0]) { snprintf(buf, cap, "%s%s", cart, guest + 5); return buf; }
+    }
     if (!strncmp(guest, "/Didj/Data", 10) && (guest[10] == 0 || guest[10] == '/')) {
         /* LeapFrog Didj: the user data partition (profiles 0-3: profile.dsc, profile.log, saves)
            is writable on the device; here it lives in the game's folder, its writes in the save
@@ -1156,7 +1161,18 @@ static int sysfile_open(const char *p) {
                  "none /tmp tmpfs rw 0 0\nnone /dev/shm tmpfs rw 0 0\n"
                  "%s /mnt/sd vfat rw 0 0\n",
                  g_device == 2 ? "/dev/mmcblk0p1" : "/dev/mmcsd/disc0/part1");
+        const char *cart = getenv("MAGICEYES_DIDJ_CART");
+        if (cart && cart[0])                 /* a Didj cartridge, as rcS mounts it */
+            snprintf(mb + strlen(mb), sizeof mb - strlen(mb), "/dev/mtdblock9 /Cart vfat ro 0 0\n");
         return memfd_make(mb);
+    }
+    {   /* a Didj cartridge in the slot: the kernel reports a production cartridge */
+        const char *cart = getenv("MAGICEYES_DIDJ_CART");
+        if (cart && cart[0] && !strncmp(p, "/sys/devices/platform/", 22)) {
+            const char *q = p + 22;
+            if (!strcmp(q, "lf1000-nand/cartridge")) return memfd_make("production\n");
+            if (!strcmp(q, "lf1000-gpio/cart_id")) return memfd_make("7\n");
+        }
     }
     if (!strcmp(p, "/etc/localtime"))
         return memfd_make_bin(TZ_UTC, sizeof TZ_UTC);

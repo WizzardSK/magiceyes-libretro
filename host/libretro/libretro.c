@@ -10,6 +10,7 @@
 #include "paths.h"
 #include "fwstage.h"
 #include "vfs.h"
+#include "didj.h"
 #include "extract/miniz.h"
 #include <dirent.h>
 #include <unistd.h>
@@ -314,7 +315,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "Portux";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb";
+    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -1116,6 +1117,17 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!deb_prepare(gpath, cache, content_path, sizeof content_path)) return false;
         me_setenv("MAGICEYES_DEVICE", "maemo");
+        pnd_device_set = 1;
+    }
+    me_unsetenv("MAGICEYES_DIDJ_CART");
+    if (didj_is_cart(gpath)) {
+        /* a LeapFrog Didj cartridge: the firmware's app manager runs, the cartridge at /Cart */
+        char cache[PATH_MAX], cart[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!didj_cart_unpack(gpath, cache, cart, sizeof cart)) return false;
+        join_path(content_path, sizeof content_path, sysroot, "firmware/fw/miyoo/Didj/Base/bin/RealAppManager");
+        me_setenv("MAGICEYES_DIDJ_CART", cart);
+        me_setenv("MAGICEYES_DEVICE", "miyoo");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

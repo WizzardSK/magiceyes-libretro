@@ -1,0 +1,149 @@
+/* LeapFrog Didj cartridges. A dump of a cartridge's volume is a FAT32 image labelled
+ * "Cartridge" (about 62 MB): the game's folder (App.so, meta.inf, its data). The Didj mounts it
+ * at /Cart; here it is unpacked once into <cache>/didj/<name> and the engine shows that folder
+ * at /Cart (MAGICEYES_DIDJ_CART). Raw chip dumps (the NAND with its spare areas) are not read. */
+#include "didj.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define DJ_MKDIR(p) _mkdir(p)
+#else
+#define DJ_MKDIR(p) mkdir(p, 0755)
+#endif
+
+static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+struct fat {
+    FILE *f;
+    uint32_t bps, spc, clus, root, nclus;
+    uint64_t data;
+    uint32_t *tab;
+    long files;
+};
+
+/* the boot sector of a FAT32 volume labelled "Cartridge" */
+int didj_is_cart(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t bs[512];
+    int ok = fread(bs, 1, sizeof bs, f) == sizeof bs;
+    fclose(f);
+    if (!ok || bs[510] != 0x55 || bs[511] != 0xAA) return 0;
+    if (memcmp(bs + 82, "FAT32", 5)) return 0;
+    return !memcmp(bs + 71, "Cartridge", 9);
+}
+
+static uint32_t next(struct fat *v, uint32_t c) { return c < v->nclus ? v->tab[c] & 0x0fffffff : 0x0fffffff; }
+
+static int read_clus(struct fat *v, uint32_t c, uint8_t *buf) {
+    if (fseek(v->f, (long)(v->data + (uint64_t)(c - 2) * v->clus), SEEK_SET)) return 0;
+    return fread(buf, 1, v->clus, v->f) == v->clus;
+}
+
+static int extract_file(struct fat *v, uint32_t c, uint32_t size, const char *out, uint8_t *buf) {
+    FILE *o = fopen(out, "wb");
+    if (!o) return 0;
+    uint32_t left = size, guard = 0;
+    while (left && c >= 2 && c < 0x0ffffff8 && guard++ < v->nclus) {
+        if (!read_clus(v, c, buf)) break;
+        uint32_t n = left < v->clus ? left : v->clus;
+        fwrite(buf, 1, n, o);
+        left -= n;
+        c = next(v, c);
+    }
+    fclose(o);
+    v->files++;
+    return left == 0;
+}
+
+/* a directory's entries, long names included; subdirectories recursively */
+static int extract_dir(struct fat *v, uint32_t c, const char *out, int depth) {
+    if (depth > 16) return 0;
+    uint8_t *dirbuf = malloc(v->clus), *buf = malloc(v->clus);
+    if (!dirbuf || !buf) { free(dirbuf); free(buf); return 0; }
+    char lfn[260] = "";
+    int ok = 1, end = 0;
+    for (uint32_t guard = 0; !end && c >= 2 && c < 0x0ffffff8 && guard < v->nclus; c = next(v, c), guard++) {
+        if (!read_clus(v, c, dirbuf)) { ok = 0; break; }
+        for (uint32_t o = 0; o + 32 <= v->clus; o += 32) {
+            const uint8_t *e = dirbuf + o;
+            if (e[0] == 0) { end = 1; break; }
+            if (e[0] == 0xE5) { lfn[0] = 0; continue; }
+            if (e[11] == 0x0F) {                      /* a long-name piece: 13 UCS-2 chars */
+                int seq = (e[0] & 0x1f) - 1;
+                if (seq < 0 || seq >= 20) continue;
+                if (e[0] & 0x40) memset(lfn, 0, sizeof lfn);
+                static const int at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+                for (int k = 0; k < 13; k++) {
+                    uint16_t ch = u16(e + at[k]);
+                    if (ch == 0 || ch == 0xffff) break;
+                    lfn[seq * 13 + k] = ch < 0x80 ? (char)ch : '_';
+                }
+                continue;
+            }
+            if (e[11] & 0x08) { lfn[0] = 0; continue; }   /* the volume label */
+            char name[260];
+            if (lfn[0]) snprintf(name, sizeof name, "%s", lfn);
+            else {                                    /* 8.3 */
+                int n = 0;
+                for (int k = 0; k < 8 && e[k] != ' '; k++) name[n++] = (char)e[k];
+                if (e[8] != ' ') { name[n++] = '.'; for (int k = 8; k < 11 && e[k] != ' '; k++) name[n++] = (char)e[k]; }
+                name[n] = 0;
+            }
+            lfn[0] = 0;
+            if (!strcmp(name, ".") || !strcmp(name, "..") || strchr(name, '/') || strchr(name, '\\')) continue;
+            uint32_t first = (uint32_t)u16(e + 20) << 16 | u16(e + 26);
+            char path[4096];
+            snprintf(path, sizeof path, "%s/%s", out, name);
+            if (e[11] & 0x10) { DJ_MKDIR(path); if (first >= 2) ok &= extract_dir(v, first, path, depth + 1); }
+            else ok &= extract_file(v, first, u32(e + 28), path, buf);
+        }
+    }
+    free(dirbuf); free(buf);
+    return ok;
+}
+
+int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(img, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(img, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : img;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot && dot != name) *dot = 0;
+    char dir[4096], stamp[4096];
+    snprintf(dir, sizeof dir, "%s/didj", cache_root); DJ_MKDIR(cache_root); DJ_MKDIR(dir);
+    snprintf(dir, sizeof dir, "%s/didj/%s", cache_root, name);
+    snprintf(stamp, sizeof stamp, "%s/.portux-cart", dir);
+    snprintf(out, cap, "%s", dir);
+    struct stat st, ss;
+    if (stat(img, &st) != 0) return 0;
+    if (stat(stamp, &ss) == 0) return 1;             /* unpacked before */
+    DJ_MKDIR(dir);
+    struct fat v = {0};
+    v.f = fopen(img, "rb");
+    if (!v.f) return 0;
+    uint8_t bs[512];
+    int ok = fread(bs, 1, sizeof bs, v.f) == sizeof bs;
+    if (ok) {
+        v.bps = u16(bs + 11); v.spc = bs[13];
+        uint32_t resv = u16(bs + 14), nfat = bs[16], fatsz = u32(bs + 36);
+        v.root = u32(bs + 44); v.clus = v.bps * v.spc;
+        v.data = ((uint64_t)resv + (uint64_t)nfat * fatsz) * v.bps;
+        v.nclus = fatsz * v.bps / 4;
+        ok = v.bps >= 512 && v.spc && v.clus <= (1u << 20) && v.nclus && v.nclus < (1u << 24);
+        if (ok) v.tab = malloc((size_t)v.nclus * 4);
+        ok = ok && v.tab && !fseek(v.f, (long)((uint64_t)resv * v.bps), SEEK_SET)
+                && fread(v.tab, 4, v.nclus, v.f) == v.nclus;
+    }
+    if (ok) ok = extract_dir(&v, v.root, dir, 0) && v.files > 0;
+    free(v.tab);
+    fclose(v.f);
+    if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok;
+}
