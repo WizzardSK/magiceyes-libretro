@@ -1121,6 +1121,8 @@ void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, 
 /* OSS dsp ioctl (type 'P' == 0x50); arg usually points to an int (in/out). */
 long dsp_ioctl(uint32_t cmd, uint32_t arg) {
     uint32_t v = 0; if (arg) uc_mem_read(g_uc, arg, &v, 4);
+    static int dsplog = -1; if (dsplog < 0) dsplog = getenv("ME_DSPLOG") != NULL;
+    if (dsplog) fprintf(stderr, "DSP ioctl %08x arg=%u\n", cmd, v);
     switch (cmd & 0xff) {
     case 0x02: /* SPEED   */ if (v) g_aud_freq = v; break;
     case 0x03: /* STEREO  */ g_aud_ch = v ? 2 : 1; break;
