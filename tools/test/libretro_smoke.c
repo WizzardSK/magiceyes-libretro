@@ -55,14 +55,17 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data) {
 static void dump_frame(const unsigned char *p, unsigned w, unsigned h, size_t pitch) {
     const char *pre = getenv("ME_LIBRETRO_DUMP");
     if (!pre) return;
-    if (g_frames % 120 == 0) {
+    static unsigned every; if (!every) { const char *e = getenv("ME_LIBRETRO_HASH_EVERY"); every = e && atoi(e) > 0 ? (unsigned)atoi(e) : 120; }
+    if (g_frames % every == 0) {
         unsigned long hsh = 5381;
         for (unsigned y = 0; y < h; y++)
             for (unsigned x = 0; x < w * 2; x++) hsh = hsh * 33 + p[(size_t)y * pitch + x];
         printf("frame %u %ux%u hash %08lx\n", g_frames, w, h, hsh & 0xffffffffUL);
         fflush(stdout);
     }
-    if (g_frames % 300) return;
+    { static unsigned from = 1; static int init; if (!init) { init = 1; const char *e = getenv("ME_LIBRETRO_DUMP_FROM"); if (e) from = (unsigned)atoi(e); }
+      /* ME_LIBRETRO_DUMP_FROM=N: every frame from N on (with the hashes, to look at odd ones) */
+      if (from > 1 ? g_frames < from : g_frames % 300) return; }
     char path[512]; snprintf(path, sizeof path, "%s-%05u.ppm", pre, g_frames);
     FILE *f = fopen(path, "wb"); if (!f) return;
     fprintf(f, "P6\n%u %u\n255\n", w, h);

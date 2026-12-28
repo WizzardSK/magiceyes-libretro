@@ -141,9 +141,6 @@ static void lf_present(void) {
     ga3d_idle();
     if (!g_shm) return;
     uint16_t *dst = (uint16_t *)g_shm->pixels;
-    uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
-    for (uint32_t y = 0; y < g_scr_h; y++)
-        for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
     int show0 = g_l[0].en || (!g_l[0].set_en && layer_has_picture(&g_l[0]));
     if (g_glf && !show0) {                /* only the 3D layer: the host GPU's frame at its own size */
         for (int y = 0; y < g_glh; y++)
@@ -152,6 +149,15 @@ static void lf_present(void) {
         g_lf_used = 1;
         return;
     }
+    /* composed off-screen, then copied: the frontend may copy the screen at any moment, and the
+       background fill under the picture showed as black bars across it */
+    static uint16_t *comp;
+    if (!comp) comp = malloc((size_t)GP2XSHM_MAXW * GP2XSHM_MAXH * 2);
+    uint16_t *screen = dst;
+    if (comp) dst = comp;
+    uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
+    for (uint32_t y = 0; y < g_scr_h; y++)
+        for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
     if (g_glf)                            /* the 3D layer under the 2D one: scaled to the screen */
         for (uint32_t y = 0; y < g_scr_h; y++) {
             const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / g_scr_h) * g_glw;
@@ -161,6 +167,9 @@ static void lf_present(void) {
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
         if (!(i == 1 && g_glf) && (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))))
             draw_layer(dst, &g_l[i]);
+    if (dst != screen)
+        for (uint32_t y = 0; y < g_scr_h; y++)
+            memcpy(screen + (size_t)y * GP2XSHM_MAXW, dst + (size_t)y * GP2XSHM_MAXW, (size_t)g_scr_w * 2);
     g_shm->width = (int)g_scr_w; g_shm->height = (int)g_scr_h; g_shm->frame_seq++;
     g_lf_used = 1;
     if (g_trace) { static unsigned n; if (n++ % 300 == 0)
