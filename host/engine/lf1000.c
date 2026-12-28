@@ -144,10 +144,20 @@ static void lf_present(void) {
     uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
     for (uint32_t y = 0; y < g_scr_h; y++)
         for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
-    if (g_glf)                            /* layer 1 drawn by the host GPU (glpass) */
-        for (int y = 0; y < g_glh && y < (int)g_scr_h; y++)
-            memcpy(dst + (size_t)y * GP2XSHM_MAXW, g_glf + (size_t)y * g_glw,
-                   (size_t)(g_glw < (int)g_scr_w ? g_glw : (int)g_scr_w) * 2);
+    int show0 = g_l[0].en || (!g_l[0].set_en && layer_has_picture(&g_l[0]));
+    if (g_glf && !show0) {                /* only the 3D layer: the host GPU's frame at its own size */
+        for (int y = 0; y < g_glh; y++)
+            memcpy(dst + (size_t)y * GP2XSHM_MAXW, g_glf + (size_t)y * g_glw, (size_t)g_glw * 2);
+        g_shm->width = g_glw; g_shm->height = g_glh; g_shm->frame_seq++;
+        g_lf_used = 1;
+        return;
+    }
+    if (g_glf)                            /* the 3D layer under the 2D one: scaled to the screen */
+        for (uint32_t y = 0; y < g_scr_h; y++) {
+            const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / g_scr_h) * g_glw;
+            uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
+            for (uint32_t x = 0; x < g_scr_w; x++) d[x] = srow[x * (uint32_t)g_glw / g_scr_w];
+        }
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
         if (!(i == 1 && g_glf) && (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))))
             draw_layer(dst, &g_l[i]);
