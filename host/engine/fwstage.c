@@ -1211,3 +1211,70 @@ int fw_stage_didj(const char *file, const char *destdir) {
     struct stat st;
     return stat(a, &st) == 0 && st.st_size > 0 ? 0 : -1;
 }
+
+/* Leapster Explorer: "Firmware Base.lfp" of its 1.4.11 update, a stored zip holding
+   Firmware-Base/3,<size>,erootfs.ubi (UBI + UBIFS), unpacked whole. The firmware's boot scripts
+   pick the ALSA configuration by board (asound.emerald.conf) and set its library path to
+   /LF/Base/{Flash,,Brio}/lib: the configuration is copied into place, the libraries to usr/lib. */
+static int lex_find(mz_zip_archive *z) {
+    int n = (int)mz_zip_reader_get_num_files(z);
+    for (int i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(z, (mz_uint)i, &st) || st.m_is_directory) continue;
+        const char *b = strrchr(st.m_filename, '/'); b = b ? b + 1 : st.m_filename;
+        if (!strncmp(st.m_filename, "Firmware-Base/", 14) && strstr(b, ",erootfs.ubi")) return i;
+    }
+    return -1;
+}
+int fw_is_lexplorer(const char *file) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
+    int yes = lex_find(&z) >= 0;
+    mz_zip_reader_end(&z);
+    return yes;
+}
+int fw_stage_lexplorer(const char *file, const char *destdir) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
+    int i = lex_find(&z);
+    size_t n = 0; unsigned char *img = i >= 0 ? mz_zip_reader_extract_to_heap(&z, (mz_uint)i, &n, 0) : NULL;
+    mz_zip_reader_end(&z);
+    if (!img) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.symlinks = 1;
+    int rc = -1;
+    if (ubifs_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-uClibc.so.0") >= 0) {
+        mkdirs(destdir);
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    }
+    collect_free(&c);
+    mz_free(img);
+    if (rc) return rc;
+    char a[PATH_MAX], lib[PATH_MAX];
+    snprintf(lib, sizeof lib, "%s/usr/lib", destdir);
+    snprintf(a, sizeof a, "%s/LF/Base/Flash/lib", destdir); didj_copy_libs(a, lib, 1);
+    snprintf(a, sizeof a, "%s/LF/Base/lib", destdir);       didj_copy_libs(a, lib, 1);
+    snprintf(a, sizeof a, "%s/LF/Base/Brio/lib", destdir);  didj_copy_libs(a, lib, 1);
+    {   size_t m = 0; snprintf(a, sizeof a, "%s/etc/asound.emerald.conf", destdir);
+        unsigned char *conf = slurp(a, &m);
+        if (conf) { snprintf(a, sizeof a, "%s/etc/asound.conf", destdir); write_file(a, conf, m); free(conf); } }
+    /* the board (Emerald = Leapster Explorer, board_id A) and the sysfs files the firmware reads */
+    static const char *const sysfs[][2] = {
+        { "sys/devices/system/board/platform", "Emerald\n" },
+        { "sys/devices/system/board/platform_family", "LEX\n" },
+        { "sys/devices/system/board/system_rev", "0\n" },
+        { "sys/devices/platform/lf1000-gpio/board_id", "A\n" },
+        { "sys/devices/platform/lf1000-dpc/xres", "320\n" },
+        { "sys/devices/platform/lf1000-dpc/yres", "240\n" },
+        { "sys/devices/platform/lf1000-power/status", "2\n" },
+        { "sys/devices/platform/lf1000-nand/cartridge", "none\n" },
+        { "sys/devices/platform/lf1000-usbgadget/vbus", "0\n" },
+    };
+    for (size_t k = 0; k < sizeof sysfs / sizeof sysfs[0]; k++) {
+        snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
+        write_file(a, (const unsigned char *)sysfs[k][1], strlen(sysfs[k][1]));
+    }
+    snprintf(a, sizeof a, "%s/LF/Base/bin/AppManager", destdir);
+    struct stat st;
+    return stat(a, &st) == 0 && st.st_size > 0 ? 0 : -1;
+}

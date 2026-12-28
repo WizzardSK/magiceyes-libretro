@@ -57,6 +57,8 @@ int fw_stage_miyoo(const char *file, const char *destdir);
    system packages DIDJ-0x000E0004..000C beside it. -3 while a package is missing. */
 int fw_is_didj(const char *file);
 int fw_stage_didj(const char *file, const char *destdir);
+int fw_is_lexplorer(const char *file);
+int fw_stage_lexplorer(const char *file, const char *destdir);
 
 /* FunKey S: FunKey-OS's SDK tarball (FunKey-sdk-<ver>.tar.gz); its sysroot's lib and usr/lib
    shared libraries are staged. fw_is_funkey is the gzip magic only (no other device's firmware

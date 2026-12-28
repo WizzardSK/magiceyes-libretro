@@ -459,6 +459,15 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
+        if (fw_is_lexplorer(f)) {                        /* Leapster Explorer: Firmware Base.lfp */
+            snprintf(dest, sizeof dest, "%s/fw/lexplorer/LF/Base/bin/AppManager", fwdir);
+            if (stat(dest, &st) == 0) continue;
+            snprintf(dest, sizeof dest, "%s/fw/lexplorer", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the Leapster Explorer firmware from %s\n", f);
+            if (fw_stage_lexplorer(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: lexplorer firmware ready\n");
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+            continue;
+        }
         if (fw_is_miyoo(f)) {                            /* Miyoo: MiyooCFW's rootfs.tar.xz */
             snprintf(dest, sizeof dest, "%s/fw/miyoo/lib/ld-uClibc.so.0", fwdir);
             if (stat(dest, &st) == 0) continue;
