@@ -90,7 +90,10 @@ static void RETRO_CALLCONV video(const void *data, unsigned w, unsigned h, size_
 }
 static void RETRO_CALLCONV audio(int16_t l, int16_t r) { (void)l; (void)r; g_audio_frames++; }
 static size_t RETRO_CALLCONV audio_batch(const int16_t *p, size_t n) {
-    (void)p;
+    /* ME_LIBRETRO_PCM=file: append the core's output (s16 stereo) for listening/analysis */
+    static FILE *pcm; static int pinit;
+    if (!pinit) { pinit = 1; const char *f = getenv("ME_LIBRETRO_PCM"); if (f) pcm = fopen(f, "wb"); }
+    if (pcm && p) fwrite(p, 4, n, pcm);
     g_audio_calls++;
     if (n > g_max_audio_batch) g_max_audio_batch = n;
     size_t used = getenv("ME_LIBRETRO_PARTIAL_AUDIO") && n > 17 ? 17 : n;
