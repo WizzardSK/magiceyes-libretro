@@ -255,6 +255,7 @@ long dsp_write(uint32_t gbuf, uint32_t n);
 uint32_t dsp_pace_us(void);
 long dsp_ioctl(uint32_t cmd, uint32_t arg);
 uint32_t dsp_queued_bytes(void);
+uint32_t dsp_write_wait_us(void);   /* 0 = a fragment is free (select/poll writable) */
 void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, uint32_t frags);
 /* ---- alsa.c: the ALSA card the GCW Zero's alsa-lib plays through ---- */
 int  alsa_pcm_open(void);

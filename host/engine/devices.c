@@ -1094,6 +1094,17 @@ uint32_t dsp_pace_us(void) {
     return (uint32_t)((double)(q - vb) / bps * 1e6);
 }
 uint32_t dsp_queued_bytes(void) { return dsp_vqueued(); }
+/* select/poll on /dev/dsp: writable once a whole fragment is free, as the OSS driver says
+   (PortAudio's OSS thread on the Didj selects, then reads GETOSPACE and wants a period: told
+   "writable" with less free it spun, starving the other threads). Returns 0 when writable,
+   else the microseconds until a fragment frees. */
+uint32_t dsp_write_wait_us(void) {
+    uint32_t bps = g_aud_freq * g_aud_ch * (g_aud_bits / 8);
+    if (!bps) return 0;
+    uint32_t vb = dsp_vbuf(), q = dsp_vqueued(), freeb = q < vb ? vb - q : 0;
+    if (freeb >= g_dsp_fragsz || g_dsp_fragsz >= vb) return 0;
+    return (uint32_t)((double)(g_dsp_fragsz - freeb) / bps * 1e6) + 1;
+}
 /* the format an ALSA client configured (alsa.c), published like dsp_ioctl's */
 void dsp_set_format(uint32_t freq, uint32_t ch, uint32_t bits, uint32_t fragsz, uint32_t frags) {
     g_aud_freq = freq; g_aud_ch = ch; g_aud_bits = bits;

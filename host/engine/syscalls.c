@@ -1999,9 +1999,20 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         uint32_t nfds = a0, rd = a1, wr = a2, ex = a3, tmo = a4;
         int words = (int)((nfds + 31) / 32); if (words > 32) words = 32; if (words < 0) words = 0;
         int ready = 0;
+        uint32_t dsp_wait = 0;      /* /dev/dsp not writable yet: when a fragment frees (ARM) */
+        int dsp_fd = -1;
         if (wr) for (int i = 0; i < words; i++) {
             uint32_t w = 0; uc_mem_read(g_uc, wr + i * 4, &w, 4);
-            ready += __builtin_popcount(w);
+            uint32_t out = w;
+            for (uint32_t m = w; m; m &= m - 1) {
+                int b = __builtin_ctz(m), fd = i * 32 + b;
+                if (g_arch != ME_ARCH_MIPS && dev_type(fd) == DEV_DSP) {
+                    uint32_t us = dsp_write_wait_us();
+                    if (us) { out &= ~(1u << b); dsp_fd = fd; if (!dsp_wait || us < dsp_wait) dsp_wait = us; }
+                }
+            }
+            if (out != w) uc_mem_write(g_uc, wr + i * 4, &out, 4);
+            ready += __builtin_popcount(out);
         }
         if (rd) for (int i = 0; i < words; i++) {
             uint32_t w = 0, out = 0; uc_mem_read(g_uc, rd + i * 4, &w, 4);
@@ -2027,6 +2038,14 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                    dur = (double)tv[0] + (double)tv[1] * 1e-6; }
         if (dur > 0.1) dur = 0.1;
         if (dur <= 0) dur = 0.001;          /* zero-timeout poll: a 1ms yield avoids pinning a core */
+        if (dsp_wait && dsp_wait * 1e-6 < dur) {   /* a fragment frees before the timeout */
+            BIGLOCK_UNLOCK(); me_guest_usleep(dsp_wait); BIGLOCK_LOCK();
+            if (dsp_write_wait_us()) return 0;
+            uint32_t w = 0, at = wr + (uint32_t)(dsp_fd / 32) * 4;
+            uc_mem_read(g_uc, at, &w, 4); w |= 1u << (dsp_fd & 31); uc_mem_write(g_uc, at, &w, 4);
+            return 1;
+            return 0;
+        }
         BIGLOCK_UNLOCK(); me_guest_usleep((unsigned)(dur * 1e6)); BIGLOCK_LOCK();
         return 0;
     }
@@ -2043,7 +2062,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
             else if (dt == DEV_TTY && (g_device >= 4) && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
-            if (ev & 4) rev |= 4;                                            /* devices/files always writable */
+            if ((ev & 4) && !(dt == DEV_DSP && g_arch != ME_ARCH_MIPS && dsp_write_wait_us()))
+                rev |= 4;                       /* devices/files always writable; the dsp once a fragment is free */
             uc_mem_write(g_uc, a0 + i * 8 + 6, &rev, 2);
             if (rev) ready++;
         }
