@@ -1335,8 +1335,17 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   mf->pos += n; return n; }
         if (dev_type((int)a0) == DEV_I2C)  return i2c_read(a1, a2);  /* handset serial */
         if (dev_type((int)a0) == DEV_GPIO) return gpio_read(a1, a2); /* joystick buttons */
-        if (dev_type((int)a0) == DEV_INPUT_EV || dev_type((int)a0) == DEV_INPUT_JS)
-            return input_read((int)a0, a1, a2);                     /* evdev/js stick + buttons */
+        if (dev_type((int)a0) == DEV_INPUT_EV || dev_type((int)a0) == DEV_INPUT_JS) {
+            long r = input_read((int)a0, a1, a2);                   /* evdev/js stick + buttons */
+            /* The Didj's button task reads its keyboard blocking and powers down on EAGAIN:
+               wait for a change there, as the kernel does on a blocking fd */
+            extern int g_lf_open;
+            while (r == -11 && g_lf_open && !g_exit && !g_shutdown && !dbg_stop_pending()) {
+                BIGLOCK_UNLOCK(); me_usleep(10000); BIGLOCK_LOCK();
+                r = input_read((int)a0, a1, a2);
+            }
+            return r;
+        }
         if (dev_type((int)a0) == DEV_TOUCH) return ts_read(a1, a2); /* F200 touchscreen samples */
         if (dev_type((int)a0) == DEV_TTY && (g_device >= 4)) return tty_kbd_read(a1, a2);  /* Dingux keys */
         if (dev_type((int)a0)) return 0;   /* other stub devices: EOF (never host-read a fake fd) */
