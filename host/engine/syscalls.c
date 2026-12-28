@@ -500,8 +500,9 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         snprintf(buf, cap, "%s%s", g_game_root, guest);
         return buf;
     }
-    if (!strncmp(guest, "/LF/Bulk/", 9) && (!strncmp(guest + 9, "Data", 4) || !strncmp(guest + 9, "Downloads", 9) ||
-                                            !strncmp(guest + 9, "settings.cfg", 12))) {   /* and settings.cfg(.XXXXXX) */
+    if ((!strncmp(guest, "/LF/Bulk/", 9) && (!strncmp(guest + 9, "Data", 4) || !strncmp(guest + 9, "Downloads", 9) ||
+                                             !strncmp(guest + 9, "settings.cfg", 12))) ||   /* and settings.cfg(.XXXXXX) */
+        !strcmp(guest, "/LF/doom")) {   /* LeapPad Explorer: AppManager's marker file */
         /* Leapster Explorer: the user partition's data (profiles, uploads) is writable; here it
            lives in the game's folder. Its preinstalled parts (language packs, apps) stay in the
            firmware dir. The firmware expects the profile folders to exist. */
