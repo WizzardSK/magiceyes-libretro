@@ -42,11 +42,15 @@ static void rd(uint32_t a, void *p, size_t n) { if (uc_mem_read(g_uc, a, p, n) !
 static void wr(uint32_t a, const void *p, size_t n) { uc_mem_write(g_uc, a, p, n); }
 
 static void layer_defaults(void) {
+    /* the LeapPad Explorer's layers are A8R8G8B8 (its Brio blits only from ARGB8888 buffers), 480x272 */
+    const char *d = getenv("MAGICEYES_DEVICE");
+    int lpad = d && !strcasecmp(d, "lpad"), w = lpad ? 480 : 320, h = lpad ? 272 : 240;
     memset(g_l, 0, sizeof g_l);
     for (int i = 0; i < NLAYER; i++) {
         g_l[i].addr = FB_PHYS + fboffset[i];
-        g_l[i].hstride = 2; g_l[i].vstride = 320 * 2; g_l[i].format = 0x4432;   /* R5G6B5 */
-        g_l[i].right = 319; g_l[i].bottom = 239;
+        if (lpad) { g_l[i].hstride = 4; g_l[i].vstride = (uint32_t)w * 4; g_l[i].format = 0x0653; }   /* A8R8G8B8 */
+        else { g_l[i].hstride = 2; g_l[i].vstride = (uint32_t)w * 2; g_l[i].format = 0x4432; }      /* R5G6B5 */
+        g_l[i].right = w - 1; g_l[i].bottom = h - 1;
     }
 }
 
