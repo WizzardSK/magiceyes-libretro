@@ -351,7 +351,20 @@ static struct prog *program(struct es1 *e, const struct key *k) {
 }
 
 /* ---- a draw: the program, its uniforms, the attributes ---- */
-static void setup_draw(struct es1 *e, unsigned mode) {
+/* GL_FIXED client arrays go to the host as floats: drivers that take GL_FIXED straight from client
+   memory dropped whole triangles of the Leapster Explorer's 24-byte interleaved vertices */
+static const float *fixed_to_float(int slot, const struct arr *a, int first, int nverts) {
+    static float *buf[A_N]; static size_t cap[A_N];
+    if (nverts <= 0 || first < 0 || a->size < 1 || a->size > 4 || !a->ptr) return NULL;
+    size_t n = (size_t)nverts * (size_t)a->size, stride = a->stride ? (size_t)a->stride : (size_t)a->size * 4;
+    if (n > cap[slot]) { float *nb = realloc(buf[slot], n * sizeof *nb); if (!nb) return NULL; buf[slot] = nb; cap[slot] = n; }
+    const uint8_t *src = (const uint8_t *)a->ptr + (size_t)first * stride;
+    for (int v = 0; v < nverts; v++, src += stride)
+        for (int c = 0; c < a->size; c++) { int32_t x; memcpy(&x, src + 4 * c, 4); buf[slot][(size_t)v * a->size + c] = x / 65536.0f; }
+    return buf[slot];
+}
+
+static void setup_draw(struct es1 *e, unsigned mode, int first, int nverts) {
     struct key k; memset(&k, 0, sizeof k);
     k.col_arr = (unsigned char)e->a[A_COL].on;
     k.points = mode == 0;
@@ -425,7 +438,9 @@ static void setup_draw(struct es1 *e, unsigned mode) {
         if (use) {
             if (a->buf != bound) { BindBuffer(0x8892, a->buf); bound = a->buf; }
             unsigned char norm = (i == A_COL || i == A_NRM) && a->type != 0x1406 && a->type != 0x140C;
-            Ptr((unsigned)i, a->size, a->type, norm, a->stride, a->ptr);
+            const float *conv = a->type == 0x140C && !a->buf ? fixed_to_float(i, a, first, nverts) : NULL;
+            if (conv) Ptr((unsigned)i, a->size, 0x1406, 0, 0, conv - (size_t)first * (size_t)a->size);
+            else Ptr((unsigned)i, a->size, a->type, norm, a->stride, a->ptr);
             En((unsigned)i);
         } else {
             Dis((unsigned)i);
@@ -456,8 +471,14 @@ static void draw_log(struct es1 *e, const char *what, unsigned mode, int count) 
             err, e->a[0].on, e->a[1].on, e->a[2].on, e->a[3].on, e->a[4].on, e->u[0].enabled, e->bound_tex[0],
             e->bound_tex[0] && tex(e, e->bound_tex[0], 0) ? tex(e, e->bound_tex[0], 0)->fmt : -1, e->alpha_on, e->alpha_func);
 }
-void es1_draw_elements(struct es1 *e, unsigned mode, int count, unsigned type, const void *idx) {
-    setup_draw(e, mode);
+void es1_draw_elements(struct es1 *e, unsigned mode, int count, unsigned type, const void *idx, unsigned elem_buf) {
+    int top = -1;   /* the highest index, for the arrays converted to float (client indices only) */
+    if (!elem_buf && idx && count > 0)
+        for (int i = 0; i < count; i++) {
+            int v = type == 0x1401 ? ((const uint8_t *)idx)[i] : type == 0x1403 ? ((const uint16_t *)idx)[i] : (int)((const uint32_t *)idx)[i];
+            if (v > top) top = v;
+        }
+    setup_draw(e, mode, 0, top + 1);
     CALL(glDrawElements, void (*)(unsigned, int, unsigned, const void *))(mode, count, type, idx);
     draw_log(e, "elements", mode, count);
 }
@@ -851,7 +872,7 @@ int es1_call(struct es1 *e, int op, const uint32_t *a, uint32_t *ret) {
     }
 
     case GLP_glDrawArrays:
-        setup_draw(e, a[0]);
+        setup_draw(e, a[0], (int)a[1], (int)a[2]);
         CALL(glDrawArrays, void (*)(unsigned, int, int))(a[0], (int)a[1], (int)a[2]);
         draw_log(e, "arrays", a[0], (int)a[2]);
         return 1;

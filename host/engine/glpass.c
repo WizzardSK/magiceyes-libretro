@@ -578,7 +578,7 @@ static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
         return 0;
     case GLP_glDrawElements:
         if (GetIntegerv) GetIntegerv(0x8895, &bound);   /* GL_ELEMENT_ARRAY_BUFFER_BINDING */
-        if (t_emu) { es1_draw_elements(t_emu, a[0], (int)a[1], a[2], bound ? (const void *)(uintptr_t)a[3] : G(a[3])); return 0; }
+        if (t_emu) { es1_draw_elements(t_emu, a[0], (int)a[1], a[2], bound ? (const void *)(uintptr_t)a[3] : G(a[3]), (unsigned)bound); return 0; }
         if (!fp) return 0;
         ((void (*)(unsigned, int, unsigned, const void *))fp)(a[0], (int)a[1], a[2],
             bound ? (const void *)(uintptr_t)a[3] : G(a[3]));
