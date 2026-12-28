@@ -1690,7 +1690,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return 0;        /* other fds: accepted, O_NONBLOCK not honoured */
     case 141:  return dir_getdents((int)a0, a1, a2, 0);  /* getdents   (linux_dirent)   */
     case 217:  return dir_getdents((int)a0, a1, a2, 1);  /* getdents64 (linux_dirent64) */
-    case 156:  return 0;        /* sched_setscheduler (GP2X games bump their audio thread's prio) */
+    case 156: {                 /* sched_setscheduler (GP2X games bump their audio thread's prio) */
+        if (getenv("ME_OPENLOG")) { uint32_t pr = 0; if (a2) uc_mem_read(g_uc, a2, &pr, 4);
+            fprintf(stderr, "SCHED t%d pid=%u policy=%u prio=%u\n", g_self ? g_self->tid : -1, a0, a1, pr); }
+        return 0; }
     case 12: {  /* chdir(path) -- some games cd before opening assets (Blazar); gp2xmenu cd's into
                    the game dir under /mnt/sd before exec'ing it */
         char p[1024]; read_cstr(a0, p, sizeof p);
@@ -1797,7 +1800,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
               if (dfd >= 0) return dfd; } }
         long r = open(hp, host_open_flags((int)a1), a2); int e2 = errno;
         if (getenv("ME_OPENLOG")) { char b[1300]; snprintf(b, sizeof b,
-            "OPEN '%s' [%s] flags=%x -> %ld%s\n", p, hp, (int)a1, r, r < 0 ? " FAIL" : ""); fputs(b, stderr); }
+            "OPEN t%d '%s' [%s] flags=%x -> %ld%s\n", g_self ? g_self->tid : -1, p, hp, (int)a1, r, r < 0 ? " FAIL" : ""); fputs(b, stderr); }
         if (r >= 0) { g_self->enoent_streak = 0; hostfd_track_flags((int)r, path_ino(hp), hp, (int)a1); return r; }
         /* GP2X SD-root timidity convention: MIDI ports ship a cwd timidity.cfg whose
            instrument lines point at ../timidity/<name>.pat -- a shared patch pack the user
@@ -1948,7 +1951,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     }
     /* scheduling: every thread is SCHED_OTHER at priority 0, and changing that is accepted.
        glib's thread layer (webOS games) aborts when pthread_getschedparam fails. */
-    case 154: return 0;                                      /* sched_setparam */
+    case 154: if (getenv("ME_OPENLOG")) { uint32_t pr = 0; if (a1) uc_mem_read(g_uc, a1, &pr, 4);
+                  fprintf(stderr, "SCHED t%d setparam pid=%u prio=%u\n", g_self ? g_self->tid : -1, a0, pr); }
+              return 0;                                      /* sched_setparam */
     case 155: { uint32_t z = 0; if (a1) uc_mem_write(g_uc, a1, &z, 4); return 0; }   /* sched_getparam */
     case 157: return 0;                                      /* sched_getscheduler: SCHED_OTHER */
     case 159: case 160: return 0;                            /* sched_get_priority_max/min */
