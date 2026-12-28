@@ -1364,9 +1364,13 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
             size_t l = strlen(e->d_name);
-            if (strncasecmp(e->d_name, "Language Pack", 13) || l < 4 || strcasecmp(e->d_name + l - 4, ".lf2")) continue;
+            if (l < 4 || strcasecmp(e->d_name + l - 4, ".lf2")) continue;
             snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
-            lf2_unpack(f, bulk);
+            if (!strncasecmp(e->d_name, "Language Pack", 13)) lf2_unpack(f, bulk);
+            else if (l > 10 && !strcasecmp(e->d_name + l - 10, "Widget.lf2")) {   /* LeapPad: KeyboardWidget is required */
+                char pf[PATH_MAX]; snprintf(pf, sizeof pf, "%s/ProgramFiles", bulk); mkdirs(pf);
+                lf2_unpack(f, pf);
+            }
         }
         closedir(d);
     }

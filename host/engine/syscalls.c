@@ -472,7 +472,13 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     if (!strncmp(guest, "/LF/Bulk/ProgramFiles", 21) && (guest[21] == 0 || guest[21] == '/')) {
         /* Leapster Explorer: the game being run is the one installed app (unpacked by the core) */
         const char *apps = getenv("MAGICEYES_LEX_APPS");
-        if (apps && apps[0]) { snprintf(buf, cap, "%s%s", apps, guest + 21); return buf; }
+        if (apps && apps[0]) {
+            /* a preinstalled app (the LeapPad's KeyboardWidget) stays in the firmware dir */
+            const char *c = guest[21] ? guest + 22 : "", *e = strchr(c, '/');
+            char top[PATH_MAX]; struct stat ts;
+            snprintf(top, sizeof top, "%s/%.*s", apps, e ? (int)(e - c) : (int)strlen(c), c);
+            if (!c[0] || stat(top, &ts) == 0) { snprintf(buf, cap, "%s%s", apps, guest + 21); return buf; }
+        }
     }
     if (!strcmp(guest, "/Didj/Base/settings.cfg") ||
         (!strncmp(guest, "/Didj/ProgramFiles", 18) && (guest[18] == 0 || guest[18] == '/'))) {
