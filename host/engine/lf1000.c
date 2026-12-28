@@ -217,9 +217,13 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
         case 2: return (long)g_bg;
         case 3: g_priority = arg; return 0;
         case 4: return (long)g_priority;
-        case 6: { uint32_t s[2]; rd(arg, s, 8); if (s[0] && s[0] <= GP2XSHM_MAXW) g_scr_w = s[0];
+        case 6: { uint32_t s[2]; rd(arg, s, 8);
+                  if (getenv("ME_LFLOG")) fprintf(stderr, "LF mlc set screen size %ux%u\n", s[0], s[1]);
+                  if (s[0] && s[0] <= GP2XSHM_MAXW) g_scr_w = s[0];
                   if (s[1] && s[1] <= GP2XSHM_MAXH) g_scr_h = s[1]; return 0; }
-        case 7: { uint32_t s[2] = { g_scr_w, g_scr_h }; wr(arg, s, 8); return 0; }
+        case 7: { uint32_t s[2] = { g_scr_w, g_scr_h }; wr(arg, s, 8);
+                  if (getenv("ME_LFLOG")) fprintf(stderr, "LF mlc screen size %ux%u\n", g_scr_w, g_scr_h);
+                  return 0; }
         case 25: return (long)FB_PHYS;                                /* QADDRESS */
         case 29: return (long)FB_SIZE;                                /* QFBSIZE */
         }
