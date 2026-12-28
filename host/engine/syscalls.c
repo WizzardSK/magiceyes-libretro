@@ -55,6 +55,13 @@ static void guest_tmp_base(char *out, size_t cap) {
                      remove(p);
                  } closedir(d); }
         inited = 1;
+        {   /* Leapster Explorer: its mount script signals the user partition is mounted */
+            const char *dv = getenv("MAGICEYES_DEVICE");
+            if (dv && !strcasecmp(dv, "lexplorer")) {
+                char p[PATH_MAX]; snprintf(p, sizeof p, "%s/bulk_ready", base);
+                FILE *f = fopen(p, "wb"); if (f) fclose(f);
+            }
+        }
     }
     snprintf(out, cap, "%s", base);
 }
@@ -148,8 +155,8 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj" };
-        for (int d = 0; d < 10; d++)
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer" };
+        for (int d = 0; d < 11; d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -188,14 +195,20 @@ static int cand_device_mismatch(int i) {
             snprintf(fw, sizeof fw, "/fw/%s", mips[k]);
             if (strstr(p, fw)) return 1;
         }
-        return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL;
+        return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
-    {   /* the Didj's and Miyoo's root filesystems: both ARM uClibc, so the device decides */
-        const char *d = getenv("MAGICEYES_DEVICE");
-        int didj = d && !strcasecmp(d, "didj");
-        if (strstr(p, didj ? "/fw/miyoo" : "/fw/didj")) return 1;
+    {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */
+        const char *d = getenv("MAGICEYES_DEVICE"), *want = "miyoo";
+        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer"))) want = d;
+        static const char *const uc[] = { "miyoo", "didj", "lexplorer" };
+        char fw[32];
+        for (int k = 0; k < 3; k++) {
+            if (!strcasecmp(uc[k], want)) continue;
+            snprintf(fw, sizeof fw, "/fw/%s", uc[k]);
+            if (strstr(p, fw)) return 1;
+        }
     }
     if (g_device != 1) return 0;                /* only a confident Wiz title is picky */
     return strstr(p, "/fw/f100") || strstr(p, "/fw/f200");
@@ -470,6 +483,22 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
             snprintf(d, sizeof d, "%s/Didj", g_game_root); ME_MKDIR(d);
             snprintf(d, sizeof d, "%s/Didj/Data", g_game_root); ME_MKDIR(d);
             for (int i = 0; i < 4; i++) { snprintf(d, sizeof d, "%s/Didj/Data/%d", g_game_root, i); ME_MKDIR(d); }
+            snprintf(made, sizeof made, "%s", g_game_root);
+        }
+        snprintf(buf, cap, "%s%s", g_game_root, guest);
+        return buf;
+    }
+    if (!strncmp(guest, "/LF/Bulk/", 9) && (!strncmp(guest + 9, "Data", 4) || !strncmp(guest + 9, "Downloads", 9))) {
+        /* Leapster Explorer: the user partition's data (profiles, uploads) is writable; here it
+           lives in the game's folder. Its preinstalled parts (language packs, apps) stay in the
+           firmware dir. The firmware expects the profile folders to exist. */
+        static char made[PATH_MAX];
+        if (strcmp(made, g_game_root)) {
+            static const char *const sub[] = { "/LF", "/LF/Bulk", "/LF/Bulk/Downloads", "/LF/Bulk/Data",
+                "/LF/Bulk/Data/Local", "/LF/Bulk/Data/Local/All", "/LF/Bulk/Data/Uploads",
+                "/LF/Bulk/Data/Uploads/0", "/LF/Bulk/Data/Uploads/1", "/LF/Bulk/Data/Uploads/2" };
+            char d[PATH_MAX];
+            for (int i = 0; i < 10; i++) { snprintf(d, sizeof d, "%s%s", g_game_root, sub[i]); ME_MKDIR(d); }
             snprintf(made, sizeof made, "%s", g_game_root);
         }
         snprintf(buf, cap, "%s%s", g_game_root, guest);
