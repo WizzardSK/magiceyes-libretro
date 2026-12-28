@@ -188,7 +188,15 @@ void lf_refresh(void) { lf_present(); }
 int lf_classify(const char *path, int *layer) {
     static int inited;
     if (!inited) { inited = 1; layer_defaults(); }
-    if (!strcmp(path, "/dev/dpc") || !strcmp(path, "/dev/mlc") || !strncmp(path, "/dev/layer", 10) || !strcmp(path, "/dev/ga3d")) g_lf_open = 1;
+    if (!strcmp(path, "/dev/dpc") || !strcmp(path, "/dev/mlc") || !strncmp(path, "/dev/layer", 10) || !strcmp(path, "/dev/ga3d")) {
+        if (!g_lf_open) {   /* the device (MAGICEYES_DEVICE) is set after devices_reset: its screen applies at the first open */
+            const char *d = getenv("MAGICEYES_DEVICE");
+            int lpad = d && !strcasecmp(d, "lpad");
+            layer_defaults();
+            g_scr_w = lpad ? 480 : 320; g_scr_h = lpad ? 272 : 240;
+        }
+        g_lf_open = 1;
+    }
     if (!strcmp(path, "/dev/dpc")) return DEV_LF_DPC;
     if (!strcmp(path, "/dev/mlc")) return DEV_LF_MLC;
     if (!strcmp(path, "/dev/ga3d")) return DEV_LF_GA3D;   /* the 3D engine's registers (mmap only) */
