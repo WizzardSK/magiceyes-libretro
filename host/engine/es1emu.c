@@ -351,16 +351,27 @@ static struct prog *program(struct es1 *e, const struct key *k) {
 }
 
 /* ---- a draw: the program, its uniforms, the attributes ---- */
-/* GL_FIXED client arrays go to the host as floats: drivers that take GL_FIXED straight from client
-   memory dropped whole triangles of the Leapster Explorer's 24-byte interleaved vertices */
-static const float *fixed_to_float(int slot, const struct arr *a, int first, int nverts) {
+/* Client arrays of any type but float go to the host as floats: drivers that take GL_FIXED, short or
+   byte vertices straight from client memory dropped whole triangles of Leapster Explorer games */
+static const float *to_float(int slot, const struct arr *a, int norm, int first, int nverts) {
     static float *buf[A_N]; static size_t cap[A_N];
-    if (nverts <= 0 || first < 0 || a->size < 1 || a->size > 4 || !a->ptr) return NULL;
-    size_t n = (size_t)nverts * (size_t)a->size, stride = a->stride ? (size_t)a->stride : (size_t)a->size * 4;
+    int es = a->type == 0x140C ? 4 : a->type == 0x1402 || a->type == 0x1403 ? 2 : a->type == 0x1400 || a->type == 0x1401 ? 1 : 0;
+    if (!es || nverts <= 0 || first < 0 || a->size < 1 || a->size > 4 || !a->ptr) return NULL;
+    size_t n = (size_t)nverts * (size_t)a->size, stride = a->stride ? (size_t)a->stride : (size_t)a->size * (size_t)es;
     if (n > cap[slot]) { float *nb = realloc(buf[slot], n * sizeof *nb); if (!nb) return NULL; buf[slot] = nb; cap[slot] = n; }
     const uint8_t *src = (const uint8_t *)a->ptr + (size_t)first * stride;
+    float *o = buf[slot];
     for (int v = 0; v < nverts; v++, src += stride)
-        for (int c = 0; c < a->size; c++) { int32_t x; memcpy(&x, src + 4 * c, 4); buf[slot][(size_t)v * a->size + c] = x / 65536.0f; }
+        for (int c = 0; c < a->size; c++, o++) {
+            const uint8_t *q = src + (size_t)es * (size_t)c;
+            switch (a->type) {
+            case 0x140C: { int32_t x; memcpy(&x, q, 4); *o = x / 65536.0f; break; }
+            case 0x1402: { int16_t x; memcpy(&x, q, 2); *o = norm ? (x < -32767 ? -1.0f : x / 32767.0f) : x; break; }
+            case 0x1403: { uint16_t x; memcpy(&x, q, 2); *o = norm ? x / 65535.0f : x; break; }
+            case 0x1400: { int8_t x = (int8_t)*q; *o = norm ? (x < -127 ? -1.0f : x / 127.0f) : x; break; }
+            default: *o = norm ? *q / 255.0f : *q; break;
+            }
+        }
     return buf[slot];
 }
 
@@ -438,7 +449,7 @@ static void setup_draw(struct es1 *e, unsigned mode, int first, int nverts) {
         if (use) {
             if (a->buf != bound) { BindBuffer(0x8892, a->buf); bound = a->buf; }
             unsigned char norm = (i == A_COL || i == A_NRM) && a->type != 0x1406 && a->type != 0x140C;
-            const float *conv = a->type == 0x140C && !a->buf ? fixed_to_float(i, a, first, nverts) : NULL;
+            const float *conv = a->type != 0x1406 && !a->buf ? to_float(i, a, norm, first, nverts) : NULL;
             if (conv) Ptr((unsigned)i, a->size, 0x1406, 0, 0, conv - (size_t)first * (size_t)a->size);
             else Ptr((unsigned)i, a->size, a->type, norm, a->stride, a->ptr);
             En((unsigned)i);
