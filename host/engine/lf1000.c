@@ -175,6 +175,9 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
         return -25;   /* ENOTTY */
     }
     struct layer *l = &g_l[layer];
+    {   static int lflog = -1; if (lflog < 0) lflog = getenv("ME_LFLOG") ? 1 : 0;   /* ME_LFLOG: layer ioctls */
+        if (lflog && (nr == 8 || nr == 9 || nr == 13 || nr == 15 || nr == 17 || nr == 18 || nr == 19 || nr == 21))
+            fprintf(stderr, "LF layer%d nr=%u arg=%08x tid=%d\n", layer, nr, arg, g_self ? g_self->tid : -1); }
     switch (nr) {
     case 8:  l->en = arg; l->set_en = 1; lf_present(); return 0;
     case 40: return (long)l->en;
