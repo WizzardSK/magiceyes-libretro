@@ -80,6 +80,11 @@ static void wait_dump(void) {
                 (w >= 0x71000000 && w < 0x71100000)) { fprintf(stderr, " %08x", w); shown++; }
         }
         fprintf(stderr, "\n");
+        if (t->sc_nr == 240) {   /* a futex: the word and, for a mutex, its count and owner tid */
+            uint32_t m[3] = {0, 0, 0};
+            uc_mem_read(t->uc, t->sc_arg[0], m, 12);
+            fprintf(stderr, "   futex %08x: lock=%u count=%u owner=%u\n", t->sc_arg[0], m[0], m[1], m[2]);
+        }
     }
 }
 void looppc_dump(void) {
