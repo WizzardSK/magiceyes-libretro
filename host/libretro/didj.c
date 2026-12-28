@@ -2,6 +2,9 @@
  * "Cartridge" (about 62 MB): the game's folder (App.so, meta.inf, its data). The Didj mounts it
  * at /Cart; here it is unpacked once into <cache>/didj/<name> and the engine shows that folder
  * at /Cart (MAGICEYES_DIDJ_CART). Raw chip dumps (the NAND with its spare areas) are not read. */
+#ifndef _WIN32
+#define _GNU_SOURCE
+#endif
 #include "didj.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +126,13 @@ int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t 
     snprintf(out, cap, "%s", dir);
     struct stat st, ss;
     if (stat(img, &st) != 0) return 0;
+    /* the engine resolves /Cart from the game's folder: the path must not be relative */
+#ifdef _WIN32
+    { char abs[4096]; if (_fullpath(abs, dir, sizeof abs)) snprintf(out, cap, "%s", abs); }
+#else
+    DJ_MKDIR(dir);
+    { char abs[4096]; if (realpath(dir, abs)) snprintf(out, cap, "%s", abs); }
+#endif
     if (stat(stamp, &ss) == 0) return 1;             /* unpacked before */
     DJ_MKDIR(dir);
     struct fat v = {0};
