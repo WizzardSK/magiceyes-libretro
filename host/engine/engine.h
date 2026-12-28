@@ -493,4 +493,17 @@ int me_engine_main(int argc, char **argv);
 extern volatile int g_engine_ready;   /* 0 loading, 1 runnable, -1 load failed */
 #endif
 
+/* Host-side access to guest memory. Each guest thread has its own uc, and a region another thread
+   mapped reaches this one only when its code first touches it (mem_invalid_cb). uc_mem_write and
+   uc_mem_read do not take that fault path: they fail with UC_ERR_*_UNMAPPED, and a syscall that
+   ignored the error left the guest's buffer as it was (the Didj's JSON and PNG loads, reading into
+   a buffer its main thread had not touched yet, randomly parsed stale bytes). These map the
+   registry's regions into this uc and retry; an address no region covers still fails. */
+uc_err gmem_write(uc_engine *u, uint64_t addr, const void *p, size_t n);
+uc_err gmem_read(uc_engine *u, uint64_t addr, void *p, size_t n);
+#ifndef ME_MEM_C
+#define uc_mem_write(u, a, p, n) gmem_write((u), (a), (p), (n))
+#define uc_mem_read(u, a, p, n)  gmem_read((u), (a), (p), (n))
+#endif
+
 #endif /* MAGICEYES_ENGINE_H */

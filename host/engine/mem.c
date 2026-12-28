@@ -1,5 +1,6 @@
 /* magiceyes Unicorn engine — guest mmap/brk allocator + lazy fault map. */
 
+#define ME_MEM_C
 #include "engine.h"
 
 struct freereg g_mfree[256]; int g_nmfree = 0;
@@ -63,6 +64,41 @@ void ensure_mapped(uc_engine *u, uint32_t addr, uint32_t size, int perms) {
         }
     }
     REGLOCK_UNLOCK();
+}
+
+/* Map the registry's regions covering [addr, addr+n) into u. 0 if some page has no region. */
+static int map_known(uc_engine *u, uint64_t addr, size_t n) {
+    if (!n || addr + n >= 0x100000000ull) return 0;
+    uint32_t p = ALIGN_DN((uint32_t)addr), end = ALIGN_UP((uint32_t)(addr + n - 1) + 1);
+    REGLOCK_LOCK();
+    for (uint32_t q = p; q < end; ) {
+        struct gregion *r = find_region(q);
+        if (!r) { REGLOCK_UNLOCK(); return 0; }
+        q = r->addr + r->len;
+    }
+    REGLOCK_UNLOCK();
+    ensure_mapped(u, p, end - p, UC_PROT_ALL);   /* every page has a region: only maps them */
+    return 1;
+}
+
+static unsigned long g_gmem_fixups;
+uc_err gmem_write(uc_engine *u, uint64_t addr, const void *p, size_t n) {
+    uc_err e = uc_mem_write(u, addr, p, n);
+    if (e == UC_ERR_WRITE_UNMAPPED && map_known(u, addr, n)) {
+        e = uc_mem_write(u, addr, p, n);
+        if (getenv("ME_GMEMLOG") && g_gmem_fixups++ < 50)
+            fprintf(stderr, "gmem: mapped %08x+%zu for a host write -> %d\n", (uint32_t)addr, n, e);
+    }
+    return e;
+}
+uc_err gmem_read(uc_engine *u, uint64_t addr, void *p, size_t n) {
+    uc_err e = uc_mem_read(u, addr, p, n);
+    if (e == UC_ERR_READ_UNMAPPED && map_known(u, addr, n)) {
+        e = uc_mem_read(u, addr, p, n);
+        if (getenv("ME_GMEMLOG") && g_gmem_fixups++ < 50)
+            fprintf(stderr, "gmem: mapped %08x+%zu for a host read -> %d\n", (uint32_t)addr, n, e);
+    }
+    return e;
 }
 
 void map_region(uint32_t addr, uint32_t size, uint32_t perms) {
