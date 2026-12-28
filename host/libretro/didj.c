@@ -1,7 +1,7 @@
 /* LeapFrog Didj cartridges. A dump of a cartridge's volume is a FAT32 image labelled
  * "Cartridge" (about 62 MB): the game's folder (App.so, meta.inf, its data). The Didj mounts it
  * at /Cart; here it is unpacked once into <cache>/didj/<name> and the engine shows that folder
- * at /Cart (MAGICEYES_DIDJ_CART). Raw chip dumps (the NAND with its spare areas) are not read. */
+ * at /Cart (MAGICEYES_DIDJ_CART). Raw chip dumps (UBI, with or without the NAND spare areas) are read by didj_ubi_unpack. */
 #ifndef _WIN32
 #define _GNU_SOURCE
 #endif
@@ -113,6 +113,7 @@ static int extract_dir(struct fat *v, uint32_t c, const char *out, int depth) {
     return ok;
 }
 
+static int fat_extract(const char *img, const char *dir, const char *stamp);
 int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t cap) {
     const char *base = strrchr(img, '/');
 #ifdef _WIN32
@@ -137,6 +138,11 @@ int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t 
 #endif
     if (stat(stamp, &ss) == 0) return 1;             /* unpacked before */
     DJ_MKDIR(dir);
+    return fat_extract(img, dir, stamp);
+}
+
+/* a FAT32 volume's files into dir, then the stamp */
+static int fat_extract(const char *img, const char *dir, const char *stamp) {
     struct fat v = {0};
     v.f = fopen(img, "rb");
     if (!v.f) return 0;
@@ -212,7 +218,7 @@ int didj_lfp_unpack(const char *lfp, const char *cache_root, char *out, size_t c
     return ok && files;
 }
 
-/* A raw dump of a newer cartridge's chip: UBI with a UBIFS volume (Super Chicks). */
+/* A raw dump of a newer cartridge's chip: UBI with a UBIFS or FAT32 volume (Super Chicks: FAT32). */
 int didj_is_ubi(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
@@ -238,6 +244,35 @@ static int ubi_cb(void *ud, const char *path, int type, const char *link,
     fclose(f);
     o->files++;
     return 0;
+}
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+/* A UBI volume holding a FAT32 image instead of UBIFS (Super Chicks): its logical blocks in
+   order (each erase block's VID header names volume and block) into <dir>.img, unpacked as a
+   cartridge volume, then deleted. Erase blocks: the EC headers' spacing. */
+static int ubi_fat(const uint8_t *buf, size_t n, const char *dir, const char *stamp) {
+    size_t peb = 0;
+    for (size_t o = 512; o + 4 <= n && o <= (1u << 20); o += 512) if (!memcmp(buf + o, "UBI#", 4)) { peb = o; break; }
+    if (!peb) return 0;
+    uint32_t vid = be32(buf + 16), doff = be32(buf + 20);
+    if (vid + 24 > peb || doff >= peb) return 0;
+    size_t leb = peb - doff, maxl = 0;
+    for (size_t p = 0; p + peb <= n; p += peb)
+        if (!memcmp(buf + p + vid, "UBI!", 4) && be32(buf + p + vid + 8) == 0) {
+            size_t l = be32(buf + p + vid + 12); if (l + 1 > maxl) maxl = l + 1;
+        }
+    if (!maxl || maxl * leb > n) return 0;
+    uint8_t *vol = calloc(maxl, leb);
+    if (!vol) return 0;
+    for (size_t p = 0; p + peb <= n; p += peb)
+        if (!memcmp(buf + p + vid, "UBI!", 4) && be32(buf + p + vid + 8) == 0)
+            memcpy(vol + be32(buf + p + vid + 12) * leb, buf + p + doff, leb);
+    int ok = vol[510] == 0x55 && vol[511] == 0xAA && !memcmp(vol + 82, "FAT32", 5);
+    char tmp[4200]; snprintf(tmp, sizeof tmp, "%s.img", dir);
+    if (ok) { FILE *f = fopen(tmp, "wb"); ok = f && fwrite(vol, leb, maxl, f) == maxl; if (f) fclose(f); }
+    free(vol);
+    if (ok) ok = fat_extract(tmp, dir, stamp);
+    remove(tmp);
+    return ok;
 }
 int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t cap) {
     const char *base = strrchr(img, '/');
@@ -273,8 +308,10 @@ int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t c
         n = (long)(pages * 512);
     }
     struct ubi_out o = { dir, 0, 0 };
-    if (ok) ok = ubifs_mem(buf, (size_t)n, ubi_cb, &o) == 0 && o.files > 0 && !o.bad;
+    int read = 0;
+    if (ok) read = ubifs_mem(buf, (size_t)n, ubi_cb, &o) == 0 && o.files > 0 && !o.bad;
+    if (ok && !read) read = ubi_fat(buf, (size_t)n, dir, stamp);
     free(buf);
-    if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
-    return ok;
+    if (ok && read) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok && read;
 }
