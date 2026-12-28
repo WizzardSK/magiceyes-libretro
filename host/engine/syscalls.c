@@ -116,7 +116,7 @@ void me_rootfs_set(const char *dir) {
    Odonata...), while CodeSourcery-built homebrew (Patissier/rg_ura) is EABI with
    ld-linux.so.3 + a newer glibc (assets/rootfs-eabi). We can't merge them (conflicting
    libc.so.6), so we keep them side by side and SELECT one per title by its PT_INTERP. */
-static char g_cands[24][PATH_MAX]; static int g_ncand = -1;
+static char g_cands[32][PATH_MAX]; static int g_ncand = -1;   /* 2 env + 12 by the exe + 3 + 10 fw dirs = 27 */
 #define NCAND ((int)(sizeof g_cands / sizeof g_cands[0]))
 static int cand_has(int i, const char *suffix) {
     char p[PATH_MAX]; struct stat s;
