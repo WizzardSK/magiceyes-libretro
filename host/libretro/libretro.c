@@ -1230,6 +1230,10 @@ RETRO_API void retro_run(void) {
         return;
     }
     run_heartbeat++;
+    {   static long clear_at = -1;   /* ME_LOOPPC_CLEAR: profile only from this frame on */
+        if (clear_at < 0) { const char *e = getenv("ME_LOOPPC_CLEAR"); clear_at = e ? atol(e) : 0; }
+        if (clear_at && (long)run_heartbeat == clear_at) { extern void looppc_clear(void); looppc_clear(); }
+    }
     bool updated = false;
     if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
         int was_synchronized = timing_synchronized;

@@ -100,6 +100,9 @@ void looppc_dump(void) {
         g_looppc[best].n = 0;   /* consume so the next pass finds the next-highest */
     }
 }
+/* ME_LOOPPC_CLEAR=N (libretro): forget the counts at retro_run N, so the histogram holds only
+   what ran after the boot (a title whose own frame counter never moves) */
+void looppc_clear(void) { for (int i = 0; i < NLOOPPC; i++) g_looppc[i].n = 0; }
 static void looppc_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
     (void)uc; (void)size; (void)user;
     extern gp2x_shm_t *g_shm;
