@@ -333,6 +333,51 @@ long send_sig(int pid, int sig) {
     return 0;
 }
 
+/* A process-directed signal goes to a thread waiting for it in sigwait, else to one that does
+   not block it, else to the first thread (where it stays pending), as the kernel picks. */
+long send_sig_process(int sig) {
+    if (sig <= 0 || sig > 64) return 0;
+    uint64_t bit = 1ULL << (sig - 1); int pick = -1;
+    for (int i = 0; i < g_nth && pick < 0; i++)
+        if (g_th[i].state != TH_DEAD && (g_th[i].sigwait_set & bit)) pick = i;
+    for (int i = 0; i < g_nth && pick < 0; i++)
+        if (g_th[i].state != TH_DEAD && !(g_th[i].sig_blocked & bit)) pick = i;
+    for (int i = 0; i < g_nth && pick < 0; i++)
+        if (g_th[i].state != TH_DEAD) pick = i;
+    return pick < 0 ? 0 : send_sig(g_th[pick].tid, sig);
+}
+
+/* rt_sigtimedwait: take a pending signal of `set` (blocked ones too), waiting up to the
+   deadline (host µs of guest_timeofday, 0 = forever). Polls the POSIX timers while it waits:
+   their signals may be what it waits for, and nothing else may make a syscall meanwhile. */
+long sigwait_for(uint64_t set, uint64_t deadline_us) {
+    struct thread *t = g_self;
+    for (;;) {
+        ptimers_poll();
+        uint64_t got = t->sig_pending & set;
+        if (got) {
+            int sig = 1; while (!(got & (1ULL << (sig - 1)))) sig++;
+            t->sig_pending &= ~(1ULL << (sig - 1)); t->sigwait_set = 0;
+            return sig;
+        }
+        if (g_exit) { t->sigwait_set = 0; return -4; }
+        if (deadline_us) { struct timeval tv; guest_timeofday(&tv);
+            if ((uint64_t)tv.tv_sec * 1000000 + tv.tv_usec >= deadline_us) { t->sigwait_set = 0; return -11; } }
+        t->sigwait_set = set;
+        pthread_mutex_lock(&g_sigm);
+        BIGLOCK_UNLOCK();
+        dbg_wait_enter();
+        if (!(t->sig_pending & set) && !g_exit) {
+            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&g_sigc, &g_sigm, &ts);
+        }
+        dbg_wait_exit();
+        pthread_mutex_unlock(&g_sigm);
+        BIGLOCK_LOCK();
+    }
+}
+
 /* If the current thread has a pending, unblocked signal with a handler, enter it.
    Saves the pre-handler registers so (rt_)sigreturn can resume. */
 void deliver_signals(void) {

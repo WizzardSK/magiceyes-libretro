@@ -1192,7 +1192,29 @@ void syscalls_flush_all(void) {
 }
 
 /* Between games: close leaked host fds + free the in-memory /proc-/etc fake files. */
+/* POSIX timers (timer_create & co., 257-261): the LeapPad Explorer's Brio kernel gives each of
+   its timers an RT signal that one thread takes with sigwait. Expiries are checked at syscall
+   entry, like alarm, and by sigwait while it waits. */
+#define NPTIMER 32
+static struct { int used, signo, notify, tid; uint64_t next, interval; } g_pt[NPTIMER];
+static uint64_t now_us(void) { struct timeval tv; guest_timeofday(&tv); return (uint64_t)tv.tv_sec * 1000000 + tv.tv_usec; }
+void ptimers_poll(void) {
+    uint64_t now = 0;
+    for (int i = 0; i < NPTIMER; i++) {
+        if (!g_pt[i].used || !g_pt[i].next) continue;
+        if (!now) now = now_us();
+        if (now < g_pt[i].next) continue;
+        if (g_pt[i].interval) { while (g_pt[i].next <= now) g_pt[i].next += g_pt[i].interval; }
+        else g_pt[i].next = 0;
+        if (g_pt[i].notify == 1 /* SIGEV_NONE */) continue;
+        if (g_pt[i].notify == 4 /* SIGEV_THREAD_ID */) send_sig(g_pt[i].tid, g_pt[i].signo);
+        else send_sig_process(g_pt[i].signo);
+    }
+}
+static uint64_t ts_us(const uint32_t *ts) { return (uint64_t)ts[0] * 1000000 + ts[1] / 1000; }
+
 void syscalls_reset(void) {
+    memset(g_pt, 0, sizeof g_pt);
     for (int i = 0; i < g_nhostfd; i++) if (g_hostfd[i] >= 0) close(g_hostfd[i]);
     g_nhostfd = 0;
     for (int i = 0; i < MEMFD_MAX; i++)
@@ -1290,9 +1312,11 @@ static int sysfile_open(const char *p) {
 static uint64_t g_alarm_at = 0;
 static int      g_alarm_tid = 0;
 
+
 long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                          uint32_t a3, uint32_t a4, uint32_t a5) {
     (void)a5;
+    ptimers_poll();
     if (g_alarm_at) {   /* expired alarm -> SIGALRM to the thread that armed it */
         struct timeval tv; guest_timeofday(&tv);
         if ((uint64_t)tv.tv_sec * 1000000 + tv.tv_usec >= g_alarm_at) {
@@ -2046,6 +2070,50 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         g_alarm_at  = a0 ? now + (uint64_t)a0 * 1000000 : 0;
         g_alarm_tid = g_self ? g_self->tid : 1;
         return left;
+    }
+    case 257: { /* timer_create(clock, sigevent, timerid) */
+        int i = 0; while (i < NPTIMER && g_pt[i].used) i++;
+        if (i == NPTIMER) return -11;
+        uint32_t ev[4] = { 0, 14 /* SIGALRM */, 0 /* SIGEV_SIGNAL */, 0 };
+        if (a1) uc_mem_read(g_uc, a1, ev, 16);
+        memset(&g_pt[i], 0, sizeof g_pt[i]);
+        g_pt[i].used = 1; g_pt[i].signo = (int)ev[1]; g_pt[i].notify = (int)ev[2];
+        g_pt[i].tid = ev[2] == 4 ? (int)ev[3] : (g_self ? g_self->tid : 1);
+        uint32_t id = (uint32_t)i; if (a2) uc_mem_write(g_uc, a2, &id, 4);
+        return 0;
+    }
+    case 258: case 259: { /* timer_settime(id, flags, new, old), timer_gettime(id, cur) */
+        if (a0 >= NPTIMER || !g_pt[a0].used) return -22;
+        uint64_t now = now_us();
+        uint32_t cur[4] = { (uint32_t)(g_pt[a0].interval / 1000000), (uint32_t)(g_pt[a0].interval % 1000000) * 1000, 0, 0 };
+        if (g_pt[a0].next > now) { uint64_t l = g_pt[a0].next - now; cur[2] = (uint32_t)(l / 1000000); cur[3] = (uint32_t)(l % 1000000) * 1000; }
+        if (nr == 259) { if (a1) uc_mem_write(g_uc, a1, cur, 16); return 0; }
+        if (a3) uc_mem_write(g_uc, a3, cur, 16);
+        uint32_t nv[4] = { 0, 0, 0, 0 }; if (a2) uc_mem_read(g_uc, a2, nv, 16);
+        uint64_t v = ts_us(nv + 2);
+        g_pt[a0].interval = ts_us(nv);
+        g_pt[a0].next = !v ? 0 : (a1 & 1 /* TIMER_ABSTIME */) ? (v > now ? v : now) : now + (v ? v : 1);
+        return 0;
+    }
+    case 260: return 0;   /* timer_getoverrun */
+    case 261: if (a0 < NPTIMER) g_pt[a0].used = 0; return 0;   /* timer_delete */
+    case 177: { /* rt_sigtimedwait(set, info, timeout, size) */
+        uint64_t set = 0; if (a0) uc_mem_read(g_uc, a0, &set, 8);
+        uint64_t dl = 0;
+        if (a2) { uint32_t ts[2]; uc_mem_read(g_uc, a2, ts, 8); dl = now_us() + ts_us(ts); if (!dl) dl = 1; }
+        long sig = sigwait_for(set, dl);
+        if (sig > 0 && a1) { uint32_t si[32]; memset(si, 0, sizeof si); si[0] = (uint32_t)sig; si[2] = (uint32_t)-2 /* SI_TIMER */;
+                             uc_mem_write(g_uc, a1, si, sizeof si); }
+        return sig;
+    }
+    case 116: { /* sysinfo(info) */
+        uint32_t si[16]; memset(si, 0, sizeof si);
+        si[0] = (uint32_t)(now_us() / 1000000);
+        si[4] = 128u << 20; si[5] = 64u << 20;   /* totalram, freeram */
+        si[10] = 1;                             /* procs (u16, the low half) */
+        si[13] = 1;                             /* mem_unit */
+        if (a0) uc_mem_write(g_uc, a0, si, sizeof si);
+        return 0;
     }
     case 20:   return g_self->tid;  /* getpid (LinuxThreads: 1 pid per thread) */
     case 224:  return g_self->tid;  /* gettid */

@@ -338,6 +338,7 @@ struct thread {
     uint32_t entry_pc, sp, tls, ctid;
     uint64_t sig_pending, sig_blocked, susp_oldmask;
     int susp_active, has_sigsave;
+    uint64_t sigwait_set;   /* the signals it waits for in rt_sigtimedwait (0 = none) */
     uint32_t sigsave[40];   /* g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
     int enoent_streak;      /* consecutive failed opens -> back off (music worker) */
     uint32_t last_pc;       /* diagnostics */
@@ -379,6 +380,9 @@ int futex_wake(uint32_t uaddr, int n);
 void futex_wake_all(void);
 void engine_wake_sigwaiters(void);   /* broadcast the sigsuspend queue (teardown + debugger pause) */   /* broadcast every wait-queue (teardown: free blocked threads) */
 void sigsuspend_wait(void);
+long sigwait_for(uint64_t set, uint64_t deadline_us);   /* rt_sigtimedwait: the signal, or -11 on timeout */
+long send_sig_process(int sig);                          /* a process-directed signal (POSIX timers) */
+void ptimers_poll(void);
 void threads_init(void);
 int thread_alloc(void);
 void dump_threads(const char *why);
