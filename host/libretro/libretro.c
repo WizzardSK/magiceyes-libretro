@@ -225,6 +225,13 @@ static void update_input(void) {
     if (pressed(RETRO_DEVICE_ID_JOYPAD_X)) b |= 1u << GP2X_Y;
     if (pressed(RETRO_DEVICE_ID_JOYPAD_L3)) b |= 1u << GP2X_CLICK;
     g_shm->buttons = b;
+    /* the keyboard, for the devices that had one (the shim decides whether it reads it) */
+    for (unsigned k = 1; k < 324 /* RETROK_LAST */ && k < GP2XSHM_NKEYS; k++) {
+        uint8_t bit = (uint8_t)(1u << (k & 7));
+        if (controller_enabled && input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k))
+            g_shm->keys[k >> 3] |= bit;
+        else g_shm->keys[k >> 3] &= (uint8_t)~bit;
+    }
 
     int16_t px = pointer_enabled ? input_state_cb(0, RETRO_DEVICE_POINTER, 0,
                                                   RETRO_DEVICE_ID_POINTER_X) : 0;

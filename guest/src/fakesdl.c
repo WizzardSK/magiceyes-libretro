@@ -868,8 +868,15 @@ static void pandora_keys(unsigned b, Uint8 *down) {
     down[SDLK_RCTRL]    = (Uint8)B(GP2X_R);
     down[SDLK_LALT]     = (Uint8)B(GP2X_START);
     down[SDLK_LCTRL]    = (Uint8)B(GP2X_SELECT);
-    down[SDLK_RETURN]   = (Uint8)B(GP2X_CLICK);
+    /* Start is also Return: a Pandora player confirms menus on the keyboard's Enter, which a
+       RetroPad has not got (LBreakout2 could not be started) */
+    down[SDLK_RETURN]   = (Uint8)(B(GP2X_CLICK) | B(GP2X_START));
     #undef B
+}
+/* the frontend's keyboard on top of the buttons (gp2xshm.h keys[], SDL 1.2 keysyms) */
+static void keyboard_keys(Uint8 *down) {
+    for (int k = 1; k < SDLK_LAST && k < GP2XSHM_NKEYS; k++)
+        if (g_shm->keys[k >> 3] & (1u << (k & 7))) down[k] = 1;
 }
 static void pump_pandora_keys(unsigned b) {
     static const SDLKey order[] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_HOME, SDLK_END,
@@ -877,12 +884,21 @@ static void pump_pandora_keys(unsigned b) {
         SDLK_SPACE, SDLK_LSHIFT, SDLK_ESCAPE, SDLK_TAB };
     Uint8 now[SDLK_LAST];
     pandora_keys(b, now);
-    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) {
-        SDLKey k = order[i];
+    keyboard_keys(now);
+    /* the buttons' keys in their order first, then every other key that changed */
+    for (unsigned i = 0; i < sizeof order / sizeof order[0] + SDLK_LAST; i++) {
+        SDLKey k;
+        if (i < sizeof order / sizeof order[0]) k = order[i];
+        else {
+            k = (SDLKey)(i - sizeof order / sizeof order[0]);
+            int dup = k == 0;
+            for (unsigned j = 0; j < sizeof order / sizeof order[0] && !dup; j++) dup = order[j] == k;
+            if (dup) continue;
+        }
         if (now[k] == g_keys[k]) continue;
         g_keys[k] = now[k];
         SDLMod m = k == SDLK_RSHIFT ? KMOD_RSHIFT : k == SDLK_RCTRL ? KMOD_RCTRL : k == SDLK_LSHIFT ? KMOD_LSHIFT :
-                   k == SDLK_LALT ? KMOD_LALT : k == SDLK_LCTRL ? KMOD_LCTRL : KMOD_NONE;
+                   k == SDLK_LALT ? KMOD_LALT : k == SDLK_LCTRL ? KMOD_LCTRL : k == SDLK_RALT ? KMOD_RALT : KMOD_NONE;
         if (now[k]) g_mod = (SDLMod)(g_mod | m); else g_mod = (SDLMod)(g_mod & ~m);
         SDL_Event e; memset(&e, 0, sizeof e);
         e.type = now[k] ? SDL_KEYDOWN : SDL_KEYUP;
@@ -890,7 +906,12 @@ static void pump_pandora_keys(unsigned b) {
         e.key.state = (Uint8)(now[k] ? SDL_PRESSED : SDL_RELEASED);
         e.key.keysym.sym = k;
         e.key.keysym.mod = g_mod;
-        e.key.keysym.unicode = k == SDLK_RETURN ? '\r' : k == SDLK_SPACE ? ' ' : k == SDLK_ESCAPE ? 27 : k == SDLK_TAB ? '\t' : 0;
+        {   /* the character, for games that read text (names in high-score tables) */
+            int shift = (g_mod & KMOD_SHIFT) != 0;
+            Uint16 u = k == SDLK_RETURN ? '\r' : (k >= 8 && k < 127) ? (Uint16)k : 0;
+            if (shift && k >= 'a' && k <= 'z') u = (Uint16)(k - 32);
+            e.key.keysym.unicode = now[k] ? u : 0;
+        }
         push_event(&e);
     }
 }

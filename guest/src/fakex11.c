@@ -798,7 +798,6 @@ static int g_qh, g_qn;
 static volatile int g_qlock;
 static unsigned long g_serial;
 static Window g_focus;          /* the last mapped window: key events go there */
-static unsigned g_lastbtn;
 static void qlock(void) { while (__sync_lock_test_and_set(&g_qlock, 1)) { struct timespec t = { 0, 100000 }; nanosleep(&t, NULL); } }
 static void qunlock(void) { __sync_lock_release(&g_qlock); }
 /* The connection's fd (ConnectionNumber): a pipe that holds one byte while events are queued.
@@ -830,14 +829,33 @@ static void ev_head(XEvent *e, int type, Window w) {
     a->type = type; a->serial = ++g_serial; a->display = g_dpy; a->window = w;
 }
 
-/* the Pandora's keys, X keycodes as evdev numbers them, and their keysyms */
-static const struct { int btn; unsigned char code; KeySym sym; const char *name; } g_keytab[] = {
-    { -1, 111, 0xff52, "Up" }, { -2, 116, 0xff54, "Down" }, { -3, 113, 0xff51, "Left" }, { -4, 114, 0xff53, "Right" },
-    { GP2X_A, 110, 0xff50, "Home" }, { GP2X_B, 115, 0xff57, "End" }, { GP2X_X, 117, 0xff56, "Next" },
-    { GP2X_Y, 112, 0xff55, "Prior" }, { GP2X_L, 62, 0xffe2, "Shift_R" }, { GP2X_R, 105, 0xffe4, "Control_R" },
-    { GP2X_START, 64, 0xffe9, "Alt_L" }, { GP2X_SELECT, 37, 0xffe3, "Control_L" }, { GP2X_CLICK, 36, 0xff0d, "Return" },
-    { -9, 9, 0xff1b, "Escape" }, { -9, 65, 0x20, "space" }, { -9, 23, 0xff09, "Tab" }, { -9, 22, 0xff08, "BackSpace" },
+/* the Pandora's keys, X keycodes as evdev numbers them, their keysyms, and the SDL 1.2 keysym the
+   frontend's keyboard reports them by (gp2xshm.h keys[]). btn -5 is Return: the stick click, and
+   Start too, as a Pandora player confirms menus on the keyboard's Enter; -9 a key with no button */
+#define LETTER(c, code) { -9, code, c, #c, c }
+static const struct { int btn; unsigned char code; KeySym sym; const char *name; unsigned short sdl; } g_keytab[] = {
+    { -1, 111, 0xff52, "Up", 273 }, { -2, 116, 0xff54, "Down", 274 }, { -3, 113, 0xff51, "Left", 276 },
+    { -4, 114, 0xff53, "Right", 275 },
+    { GP2X_A, 110, 0xff50, "Home", 278 }, { GP2X_B, 115, 0xff57, "End", 279 }, { GP2X_X, 117, 0xff56, "Next", 281 },
+    { GP2X_Y, 112, 0xff55, "Prior", 280 }, { GP2X_L, 62, 0xffe2, "Shift_R", 303 },
+    { GP2X_R, 105, 0xffe4, "Control_R", 305 }, { GP2X_START, 64, 0xffe9, "Alt_L", 308 },
+    { GP2X_SELECT, 37, 0xffe3, "Control_L", 306 }, { -5, 36, 0xff0d, "Return", 13 },
+    { -9, 9, 0xff1b, "Escape", 27 }, { -9, 65, 0x20, "space", 32 }, { -9, 23, 0xff09, "Tab", 9 },
+    { -9, 22, 0xff08, "BackSpace", 8 }, { -9, 50, 0xffe1, "Shift_L", 304 }, { -9, 108, 0xffea, "Alt_R", 307 },
+    { -9, 119, 0xffff, "Delete", 127 },
+    { -9, 20, '-', "minus", '-' }, { -9, 21, '=', "equal", '=' }, { -9, 59, ',', "comma", ',' },
+    { -9, 60, '.', "period", '.' }, { -9, 61, '/', "slash", '/' }, { -9, 47, ';', "semicolon", ';' },
+    { -9, 48, '\'', "apostrophe", '\'' },
+    { -9, 10, '1', "1", '1' }, { -9, 11, '2', "2", '2' }, { -9, 12, '3', "3", '3' }, { -9, 13, '4', "4", '4' },
+    { -9, 14, '5', "5", '5' }, { -9, 15, '6', "6", '6' }, { -9, 16, '7', "7", '7' }, { -9, 17, '8', "8", '8' },
+    { -9, 18, '9', "9", '9' }, { -9, 19, '0', "0", '0' },
+    LETTER('a', 38), LETTER('b', 56), LETTER('c', 54), LETTER('d', 40), LETTER('e', 26), LETTER('f', 41),
+    LETTER('g', 42), LETTER('h', 43), LETTER('i', 31), LETTER('j', 44), LETTER('k', 45), LETTER('l', 46),
+    LETTER('m', 58), LETTER('n', 57), LETTER('o', 32), LETTER('p', 33), LETTER('q', 24), LETTER('r', 27),
+    LETTER('s', 39), LETTER('t', 28), LETTER('u', 30), LETTER('v', 55), LETTER('w', 25), LETTER('x', 53),
+    LETTER('y', 29), LETTER('z', 52),
 };
+#undef LETTER
 #define NKEYS (int)(sizeof g_keytab / sizeof g_keytab[0])
 static int key_down(unsigned b, int i) {
     #define B(x) ((b >> (x)) & 1u)
@@ -846,22 +864,27 @@ static int key_down(unsigned b, int i) {
     case -2: return (int)(B(GP2X_DOWN) | B(GP2X_DOWNLEFT) | B(GP2X_DOWNRIGHT));
     case -3: return (int)(B(GP2X_LEFT) | B(GP2X_UPLEFT) | B(GP2X_DOWNLEFT));
     case -4: return (int)(B(GP2X_RIGHT) | B(GP2X_UPRIGHT) | B(GP2X_DOWNRIGHT));
+    case -5: return (int)(B(GP2X_CLICK) | B(GP2X_START));
     case -9: return 0;
     default: return (int)B(g_keytab[i].btn);
     }
     #undef B
 }
+static int key_now(int i) {
+    unsigned k = g_keytab[i].sdl;
+    if (k && k < GP2XSHM_NKEYS && (g_shm->keys[k >> 3] & (1u << (k & 7)))) return 1;
+    return key_down(g_shm->buttons, i);
+}
+static unsigned char g_keyprev[128];   /* each g_keytab key as last reported */
 /* the buttons' changes since the last look, as key events (only once a window is mapped) */
 static void poll_keys_locked(void) {
     if (!g_focus) return;
     if (!g_shm) shm_attach();
     if (!g_shm) return;
-    unsigned b = g_shm->buttons, old = g_lastbtn;
-    if (b == old) return;
-    g_lastbtn = b;
     for (int i = 0; i < NKEYS; i++) {
-        int now = key_down(b, i), was = key_down(old, i);
+        int now = key_now(i), was = g_keyprev[i];
         if (now == was) continue;
+        g_keyprev[i] = (unsigned char)now;
         XEvent e; ev_head(&e, now ? KeyPress : KeyRelease, g_focus);
         XKeyEvent *k = (XKeyEvent *)&e;
         struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
@@ -1021,7 +1044,7 @@ static int map_window(Display *d, Window w) {
     q_push_locked(&e, 0);
     g_focus = w;
     for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) g_win[i].mapped = 1;
-    if (g_shm) g_lastbtn = g_shm->buttons;
+    if (g_shm) for (int i = 0; i < NKEYS; i++) g_keyprev[i] = (unsigned char)key_now(i);
     qunlock();
     return 1;
 }

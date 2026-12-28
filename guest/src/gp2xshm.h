@@ -24,6 +24,7 @@ enum {
     GP2X_NBUTTONS
 };
 
+#define GP2XSHM_NKEYS 384           /* keyboard bitmap size, > SDLK_LAST (323) */
 #define GP2XSHM_ARING (1u << 19)   /* 512 KB audio ring (~3s @ 44k stereo s16) */
 
 typedef struct {
@@ -64,6 +65,11 @@ typedef struct {
     volatile uint8_t  state_slot;       /* 0 = the quick slot, 1..ME_STATE_NSLOTS */
     uint8_t  pixels[GP2XSHM_FBBYTES]; /* RGB565, width*height valid */
     uint8_t  aring[GP2XSHM_ARING];    /* PCM ring buffer (shim->viewer) */
+    /* The frontend's keyboard, one bit per SDL 1.2 keysym (libretro's RETROK_* are the same
+       numbers), set by the viewer each frame. Appended after aring so nothing above moves: a shim
+       built before it maps less and never reads it. The Pandora and N900 shims turn it into key
+       events, as those devices have keyboards. */
+    volatile uint8_t  keys[GP2XSHM_NKEYS / 8];
 } gp2x_shm_t;
 
 #endif /* GP2XSHM_H */
