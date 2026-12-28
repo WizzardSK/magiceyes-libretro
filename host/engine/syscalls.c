@@ -1742,6 +1742,21 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);
+        /* FIONREAD on a file: the bytes left to read. The Didj copies a cartridge's icon to
+           /Didj/Data/GameIcons by asking FIONREAD how much to copy; 0 gave an empty icon, and
+           the next screen that showed it (My Didj) failed its PNG load and powered down. */
+        if (a1 == 0x541b && a2 && !t) {
+            uint32_t n = 0;
+            struct memfile *mf = memfd_get((int)a0);
+            if (mf) n = mf->len - mf->pos;
+            else if (hostfd_guest_owned((int)a0)) {
+                struct stat st; off_t cur = lseek((int)a0, 0, SEEK_CUR);
+                if (fstat((int)a0, &st) == 0 && S_ISREG(st.st_mode) && cur >= 0 && st.st_size > cur)
+                    n = (uint32_t)(st.st_size - cur);
+            }
+            uc_mem_write(g_uc, a2, &n, 4);
+            return 0;
+        }
         /* the stub devices (sequencer, mmuhack...) succeed but must still fill a read ioctl's
            output: Allegro's OSS MIDI probe read SNDCTL_SEQ_NRSYNTHS from an untouched stack word
            and asked SNDCTL_SYNTH_INFO for that many synths, for ever (White Butterfly) */
