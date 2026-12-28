@@ -1443,9 +1443,14 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
            in-heap code allocator (CodeAlloc/CodeUnlock in Rhythmos) malloc's a small block, writes a
            code thunk into it, and blx's it; a R/W-only heap page faulted the fetch (a protection
            fault mem_invalid_cb doesn't catch -> the decoder thread died). */
-        if (na > ALIGN_UP(g_brk))
-            map_region(ALIGN_UP(g_brk), na - ALIGN_UP(g_brk),
-                       UC_PROT_READ | UC_PROT_WRITE | UC_PROT_EXEC);
+        /* In 1 MiB steps: every brk that grew by a page made a region of its own, and a game that
+           grows its heap a page at a time (Bubble Guppies, Leapster Explorer) filled the region
+           registry, after which its other threads could not see the new heap pages (mem-fault). */
+        if (na > ALIGN_UP(g_brk)) {
+            uint32_t top = (na + 0xFFFFFu) & ~0xFFFFFu;
+            if (top < na || top > MMAP_BASE) top = na;
+            map_region(ALIGN_UP(g_brk), top - ALIGN_UP(g_brk), UC_PROT_READ | UC_PROT_WRITE | UC_PROT_EXEC);
+        }
         g_brk = a0;
         return g_brk;
     }

@@ -60,6 +60,10 @@ void ensure_mapped(uc_engine *u, uint32_t addr, uint32_t size, int perms) {
             g_uc_newmap++;   /* diag: a new uc mapping flushes Unicorn's JIT translation cache */
             if (g_nreg < (int)(sizeof g_reg / sizeof g_reg[0]))
                 g_reg[g_nreg++] = (struct gregion){p, len, perms, host, 0};
+            else {   /* the other guest threads' CPUs will not see this range */
+                static int warned;
+                if (!warned++) fprintf(stderr, "portux: memory region registry full at %08x\n", p);
+            }
             p = run;
         }
     }
