@@ -462,6 +462,8 @@ void es1_draw_elements(struct es1 *e, unsigned mode, int count, unsigned type, c
     draw_log(e, "elements", mode, count);
 }
 
+static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
 /* ---- paletted textures (OES_compressed_paletted_texture, which ES 1.1 requires) ---- */
 static int palette_upload(struct es1 *e, uint32_t target, int level, unsigned fmt, int w, int h, const uint8_t *d, int size) {
     static const struct { int bits, ebytes, kind; } pf[10] = {
@@ -709,8 +711,10 @@ int es1_call(struct es1 *e, int op, const uint32_t *a, uint32_t *ret) {
         return 1;
 
     /* current values */
-    case GLP_glColor4f: for (int i = 0; i < 4; i++) e->color[i] = F(a[i]); return 1;
-    case GLP_glColor4x: for (int i = 0; i < 4; i++) e->color[i] = X(a[i]); return 1;
+    /* ES 1 clamps the current colour to [0, 1]: the Didj's Sonic sets glColor4x(255.0, ...)
+       for white, which unclamped saturated every channel of its sprites */
+    case GLP_glColor4f: for (int i = 0; i < 4; i++) e->color[i] = clamp01(F(a[i])); return 1;
+    case GLP_glColor4x: for (int i = 0; i < 4; i++) e->color[i] = clamp01(X(a[i])); return 1;
     case GLP_glColor4ub: for (int i = 0; i < 4; i++) e->color[i] = (float)(a[i] & 255) / 255.0f; return 1;
     case GLP_glNormal3f: for (int i = 0; i < 3; i++) e->normal[i] = F(a[i]); return 1;
     case GLP_glNormal3x: for (int i = 0; i < 3; i++) e->normal[i] = X(a[i]); return 1;
