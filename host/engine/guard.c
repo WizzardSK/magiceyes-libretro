@@ -52,6 +52,14 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
             if (!cont) return UC_ERR_OK;
         }
         unsigned quantum = g_arch == ME_ARCH_MIPS ? 0 : dbg_quantum();   /* MIPS: always asynchronous (libretro.c) */
+        /* Unicorn 2.0.1 drops its instruction-count hook and flushes the TB cache when a uc that
+           counted is started with count 0, and from then on that uc translates without end: a
+           switch from synchronized to asynchronous timing in RetroArch's menu grew LBreakout
+           by 1 GB of code buffer every two seconds until the OOM killer took RetroArch. A uc
+           that has counted keeps counting, with a limit too large to matter. */
+        static __thread uc_engine *counted;
+        if (quantum) counted = uc;
+        else if (counted == uc) quantum = 0x40000000u;
         e = (int)uc_emu_start(uc, pc, 0, 0, quantum);
         int pause_stop = dbg_consume_pause_stop();
         if (g_exit || g_shutdown) break;
