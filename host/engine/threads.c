@@ -58,7 +58,32 @@ static void pchook_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
 static struct { uint32_t pc; unsigned long n; } g_looppc[NLOOPPC];
 static int g_looppc_on = 0;
 static uint32_t g_looppc_from = 0;
+/* ME_WAITDUMP: at unload, every live guest thread's syscall in flight (a hang's waits: which
+   futex, which fd) and the code addresses on its stack, to name the waiting functions */
+static void wait_dump(void) {
+    if (!getenv("ME_WAITDUMP")) return;
+    fprintf(stderr, "== threads at unload ==\n");
+    for (int i = 0; i < g_nth; i++) {
+        struct thread *t = &g_th[i];
+        if (!t->uc || t->state == TH_DEAD) continue;
+        uint32_t sp = 0, lr = 0, pc = 0;
+        uc_reg_read(t->uc, g_reg_sp, &sp);
+        uc_reg_read(t->uc, g_reg_lr, &lr);
+        uc_reg_read(t->uc, g_reg_pc, &pc);
+        fprintf(stderr, "  t%d %s nr=%u(%08x,%08x,%08x,%08x) pc=%08x lr=%08x sp=%08x\n   stack:",
+                t->tid, t->sc_active ? "in syscall" : "running", t->sc_nr, t->sc_arg[0], t->sc_arg[1],
+                t->sc_arg[2], t->sc_arg[3], pc, lr, sp);
+        for (int k = 0, shown = 0; k < 512 && shown < 32; k++) {
+            uint32_t w = 0;
+            if (uc_mem_read(t->uc, sp + k * 4, &w, 4) != UC_ERR_OK) break;
+            if ((w >= 0x8000 && w < 0x200000) || (w >= 0x40000000 && w < 0x42000000) ||
+                (w >= 0x71000000 && w < 0x71100000)) { fprintf(stderr, " %08x", w); shown++; }
+        }
+        fprintf(stderr, "\n");
+    }
+}
 void looppc_dump(void) {
+    wait_dump();
     if (!g_looppc_on) return;
     /* simple selection of the top 16 by count */
     fprintf(stderr, "== LOOPPC histogram (top block PCs while frozen) ==\n");
