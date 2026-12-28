@@ -168,26 +168,35 @@ static void lf_present(void) {
     uint16_t bg = rgb565((g_bg >> 16) & 0xff, (g_bg >> 8) & 0xff, g_bg & 0xff);
     for (uint32_t y = 0; y < g_scr_h; y++)
         for (uint32_t x = 0; x < g_scr_w; x++) dst[(size_t)y * GP2XSHM_MAXW + x] = bg;
-    if (g_glf)                            /* the 3D layer under the 2D one: scaled to the screen */
-        for (uint32_t y = 0; y < g_scr_h; y++) {
-            const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / g_scr_h) * g_glw;
-            uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
-            for (uint32_t x = 0; x < g_scr_w; x++) d[x] = srow[x * (uint32_t)g_glw / g_scr_w];
-        }
     int framed = 0; struct layer game, frame;
-    if (g_lpad && g_ovl_addr && g_l[0].en && g_l[0].addr != g_ovl_addr &&
-        g_l[0].right - g_l[0].left + 1 < (int32_t)g_scr_w && g_lfb_guest &&
-        g_ovl_addr >= FB_PHYS && g_ovl_addr + g_scr_w * g_scr_h * 4 <= FB_PHYS + FB_SIZE) {
-        /* the frame's transparent window: where the game goes */
-        static uint32_t wx, wy, seen; static unsigned age;
-        if (seen != g_ovl_addr || age++ % 60 == 0) {
-            const uint8_t *q = guest_to_host(g_lfb_guest + (g_ovl_addr - FB_PHYS));
-            uint32_t x0 = g_scr_w, y0 = g_scr_h;
-            for (uint32_t y = 0; q && y < g_scr_h; y++)
-                for (uint32_t x = 0; x < g_scr_w; x++)
-                    if (q[((size_t)y * g_scr_w + x) * 4 + 3] == 0) { if (y < y0) y0 = y; if (x < x0) x0 = x; }
-            wx = x0 < g_scr_w ? x0 : 0; wy = y0 < g_scr_h ? y0 : 0; seen = g_ovl_addr;
+    /* the frame's transparent window: where the game goes */
+    static uint32_t wx, wy, ww, wh, seen; static unsigned age;
+    int ovl_ok = g_lpad && g_ovl_addr && g_lfb_guest &&
+                 g_ovl_addr >= FB_PHYS && g_ovl_addr + g_scr_w * g_scr_h * 4 <= FB_PHYS + FB_SIZE;
+    if (ovl_ok && (seen != g_ovl_addr || age++ % 60 == 0)) {
+        const uint8_t *q = guest_to_host(g_lfb_guest + (g_ovl_addr - FB_PHYS));
+        uint32_t x0 = g_scr_w, y0 = g_scr_h, x1 = 0, y1 = 0;
+        for (uint32_t y = 0; q && y < g_scr_h; y++)
+            for (uint32_t x = 0; x < g_scr_w; x++)
+                if (q[((size_t)y * g_scr_w + x) * 4 + 3] == 0) {
+                    if (y < y0) y0 = y; if (x < x0) x0 = x; if (y > y1) y1 = y; if (x > x1) x1 = x; }
+        if (x0 < g_scr_w) { wx = x0; wy = y0; ww = x1 - x0 + 1; wh = y1 - y0 + 1; } else { wx = wy = ww = wh = 0; }
+        seen = g_ovl_addr;
+    }
+    if (g_glf) {                          /* the 3D layer under the 2D one: scaled to the screen */
+        /* LeapPad Explorer: a 3D game under the frame goes into the frame's window */
+        uint32_t ox = 0, oy = 0, sw = g_scr_w, sh = g_scr_h;
+        if (g_lpad && ww && wh && g_l[0].en && g_l[0].addr == g_ovl_addr && (uint32_t)g_glw < g_scr_w) {
+            ox = wx; oy = wy; sw = ww < (uint32_t)g_glw ? ww : (uint32_t)g_glw; sh = wh < (uint32_t)g_glh ? wh : (uint32_t)g_glh;
         }
+        for (uint32_t y = 0; y < sh; y++) {
+            const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / sh) * g_glw;
+            uint16_t *d = dst + (size_t)(y + oy) * GP2XSHM_MAXW + ox;
+            for (uint32_t x = 0; x < sw; x++) d[x] = srow[x * (uint32_t)g_glw / sw];
+        }
+    }
+    if (ovl_ok && g_l[0].en && g_l[0].addr != g_ovl_addr &&
+        g_l[0].right - g_l[0].left + 1 < (int32_t)g_scr_w) {
         game = g_l[0];
         game.left += (int32_t)wx; game.right += (int32_t)wx; game.top += (int32_t)wy; game.bottom += (int32_t)wy;
         frame = g_l[0];
