@@ -468,6 +468,11 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         const char *cart = getenv("MAGICEYES_DIDJ_CART");
         if (cart && cart[0]) { snprintf(buf, cap, "%s%s", cart, guest + 5); return buf; }
     }
+    if (!strncmp(guest, "/LF/Bulk/ProgramFiles", 21) && (guest[21] == 0 || guest[21] == '/')) {
+        /* Leapster Explorer: the game being run is the one installed app (unpacked by the core) */
+        const char *apps = getenv("MAGICEYES_LEX_APPS");
+        if (apps && apps[0]) { snprintf(buf, cap, "%s%s", apps, guest + 21); return buf; }
+    }
     if (!strcmp(guest, "/Didj/Base/settings.cfg") ||
         (!strncmp(guest, "/Didj/ProgramFiles", 18) && (guest[18] == 0 || guest[18] == '/'))) {
         /* LeapFrog Didj: the system settings (country, setup done) and the installed games are

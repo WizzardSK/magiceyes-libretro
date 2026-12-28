@@ -1214,8 +1214,8 @@ int fw_stage_didj(const char *file, const char *destdir) {
 
 /* Leapster Explorer: "Firmware Base.lfp" of its 1.4.11 update, a stored zip holding
    Firmware-Base/3,<size>,erootfs.ubi (UBI + UBIFS), unpacked whole. The firmware's boot scripts
-   pick the ALSA configuration by board (asound.emerald.conf) and set its library path to
-   /LF/Base/{Flash,,Brio}/lib: the configuration is copied into place, the libraries to usr/lib. */
+   pick the ALSA configuration by board and set its library path to /LF/Base/{Flash,,Brio}/lib:
+   an ALSA configuration is written, the libraries are copied to usr/lib. */
 static int lex_find(mz_zip_archive *z) {
     int n = (int)mz_zip_reader_get_num_files(z);
     for (int i = 0; i < n; i++) {
@@ -1255,9 +1255,12 @@ int fw_stage_lexplorer(const char *file, const char *destdir) {
     snprintf(a, sizeof a, "%s/LF/Base/Flash/lib", destdir); didj_copy_libs(a, lib, 1);
     snprintf(a, sizeof a, "%s/LF/Base/lib", destdir);       didj_copy_libs(a, lib, 1);
     snprintf(a, sizeof a, "%s/LF/Base/Brio/lib", destdir);  didj_copy_libs(a, lib, 1);
-    {   size_t m = 0; snprintf(a, sizeof a, "%s/etc/asound.emerald.conf", destdir);
-        unsigned char *conf = slurp(a, &m);
-        if (conf) { snprintf(a, sizeof a, "%s/etc/asound.conf", destdir); write_file(a, conf, m); free(conf); } }
+    {   /* the firmware's plugdmix is a dmix, whose SysV semaphores the engine lacks: without
+           sound the menu waited for its voice forever. A plug straight to the card instead. */
+        static const char conf[] = "pcm.plugdmix {\n\ttype plug\n\tslave {\n\t\tpcm \"hw:0\"\n"
+                                   "\t\tformat S16_LE\n\t\tchannels 2\n\t\trate 32000\n\t}\n}\n";
+        snprintf(a, sizeof a, "%s/etc/asound.conf", destdir);
+        write_file(a, (const unsigned char *)conf, sizeof conf - 1); }
     /* the board (Emerald = Leapster Explorer, board_id A) and the sysfs files the firmware reads */
     static const char *const sysfs[][2] = {
         { "sys/devices/system/board/platform", "Emerald\n" },

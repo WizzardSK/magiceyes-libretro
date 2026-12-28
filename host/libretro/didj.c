@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include "miniz.h"
@@ -314,4 +315,94 @@ int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t c
     free(buf);
     if (ok && read) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
     return ok && read;
+}
+
+/* Leapster Explorer: a downloaded game is a tar of its folder (meta.inf, GameInfo.json, the swf
+   or App.so), installed on the device as /LF/Bulk/ProgramFiles/<PackageID>. Unpacked once into
+   <cache>/lexplorer/<name>/<PackageID>; the engine shows <cache>/lexplorer/<name> as
+   /LF/Bulk/ProgramFiles, so the menu lists this game. */
+struct lex_rd { FILE *f; };
+static int lex_read(void *rud, void *buf, size_t n) {
+    return fread(buf, 1, n, ((struct lex_rd *)rud)->f) == n ? 0 : -1;
+}
+struct lex_meta { char pkg[128]; int device; };
+static int lex_want_meta(void *ud, const char *path) { (void)ud; return !strcmp(path, "meta.inf") || !strcmp(path, "./meta.inf"); }
+static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
+                       const unsigned char *data, size_t size, unsigned mode) {
+    struct lex_meta *m = ud; (void)link; (void)mode;
+    if (type != TAR_FILE || !data || !lex_want_meta(NULL, path)) return 0;
+    char *t = malloc(size + 1); if (!t) return 1;
+    memcpy(t, data, size); t[size] = 0;
+    char *p = strstr(t, "PackageID=\"");
+    if (p) {
+        p += 11; size_t n = 0;
+        while (p[n] && p[n] != '"' && n + 1 < sizeof m->pkg) n++;
+        memcpy(m->pkg, p, n); m->pkg[n] = 0;
+    }
+    if (strstr(t, "Device=\"LeapsterExplorer\"") || strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 1;
+    free(t);
+    return 0;
+}
+static int lex_scan(const char *tar, struct lex_meta *m) {
+    memset(m, 0, sizeof *m);
+    struct lex_rd r; r.f = fopen(tar, "rb"); if (!r.f) return 0;
+    untar_stream(lex_read, &r, lex_want_meta, lex_meta_cb, m);
+    fclose(r.f);
+    for (char *c = m->pkg; *c; c++) if (*c == '/' || *c == '\\' || *c == '.') *c = '_';
+    return m->pkg[0] != 0;
+}
+int lex_is_package(const char *path) {
+    size_t n = strlen(path);
+    if (n < 4 || strcasecmp(path + n - 4, ".tar")) return 0;
+    struct lex_meta m;
+    return lex_scan(path, &m) && m.device;
+}
+struct lex_x { const char *dir; int bad, files; };
+static int lex_want_all(void *ud, const char *path) { (void)ud; (void)path; return 1; }
+static int lex_x_cb(void *ud, const char *path, int type, const char *link,
+                    const unsigned char *data, size_t size, unsigned mode) {
+    struct lex_x *x = ud; (void)link; (void)mode;
+    if (!strncmp(path, "./", 2)) path += 2;
+    if (!path[0] || strstr(path, "..") || path[0] == '/') return 0;
+    char p[4096]; snprintf(p, sizeof p, "%s/%s", x->dir, path);
+    size_t l = strlen(p); if (l && p[l - 1] == '/') p[l - 1] = 0;
+    mkdirs_for(p);
+    if (type == TAR_DIR) { DJ_MKDIR(p); return 0; }
+    if (type != TAR_FILE) return 0;
+    FILE *f = fopen(p, "wb");
+    if (!f || (size && fwrite(data, 1, size, f) != size)) x->bad++;
+    if (f) fclose(f);
+    x->files++;
+    return 0;
+}
+int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap) {
+    struct lex_meta m;
+    if (!lex_scan(tar, &m)) return 0;
+    const char *base = strrchr(tar, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(tar, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : tar;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot && dot != name) *dot = 0;
+    char dir[4096], app[4096], stamp[4096];
+    snprintf(dir, sizeof dir, "%s/lexplorer", cache_root); DJ_MKDIR(cache_root); DJ_MKDIR(dir);
+    snprintf(dir, sizeof dir, "%s/lexplorer/%s", cache_root, name); DJ_MKDIR(dir);
+#ifdef _WIN32
+    { char abs[4096]; if (_fullpath(abs, dir, sizeof abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#else
+    { char abs[4096]; if (realpath(dir, abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#endif
+    snprintf(out, cap, "%s", dir);
+    snprintf(stamp, sizeof stamp, "%s/.portux-app", dir);
+    struct stat ss;
+    if (stat(stamp, &ss) == 0) return 1;
+    snprintf(app, sizeof app, "%s/%s", dir, m.pkg); DJ_MKDIR(app);
+    struct lex_x x = { app, 0, 0 };
+    struct lex_rd r; r.f = fopen(tar, "rb"); if (!r.f) return 0;
+    int rc = untar_stream(lex_read, &r, lex_want_all, lex_x_cb, &x);
+    fclose(r.f);
+    int ok = rc == 0 && !x.bad && x.files;
+    if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok;
 }
