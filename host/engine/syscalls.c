@@ -1340,9 +1340,17 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             /* The Didj's button task reads its keyboard blocking and powers down on EAGAIN:
                wait for a change there, as the kernel does on a blocking fd */
             extern int g_lf_open;
-            while (r == -11 && g_lf_open && !g_exit && !g_shutdown && !dbg_stop_pending()) {
-                BIGLOCK_UNLOCK(); me_usleep(10000); BIGLOCK_LOCK();
-                r = input_read((int)a0, a1, a2);
+            if (r == -11 && g_lf_open) {
+                /* An indefinite wait, as sigsuspend's (dbg.h): a stop-the-world counts the thread
+                   as quiesced instead of breaking the read, which the libretro frame stop did
+                   every frame, and a savestate restarts the SVC with the mask it has now */
+                if (g_self) g_self->susp_oldmask = g_self->sig_blocked;
+                dbg_wait_enter();
+                while (r == -11 && !g_exit && !g_shutdown) {
+                    BIGLOCK_UNLOCK(); me_usleep(10000); BIGLOCK_LOCK();
+                    r = input_read((int)a0, a1, a2);
+                }
+                dbg_wait_exit();
             }
             return r;
         }
