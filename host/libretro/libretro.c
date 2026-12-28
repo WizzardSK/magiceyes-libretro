@@ -38,6 +38,7 @@
 #define LIBRETRO_STATE_BYTES (96u * 1024u * 1024u)
 #define LIBRETRO_STATE_HEADER 32u
 #define LIBRETRO_STATE_VERSION 2u
+static size_t g_state_size;   /* the measured savestate size (retro_serialize_size) */
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -1165,6 +1166,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         return false;
     }
     engine_thread_valid = 1;
+    g_state_size = 0;
     for (int i = 0; i < 6000 && !engine_thread_done && g_engine_ready == 0; i++) me_usleep(10000);
     if (g_engine_ready != 1) {
         core_log(RETRO_LOG_ERROR, "portux: content failed to load: %s\n", content_path);
@@ -1350,10 +1352,34 @@ static void put_u32(uint8_t *p, uint32_t v) {
 static uint32_t get_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-RETRO_API size_t retro_serialize_size(void) { return LIBRETRO_STATE_BYTES; }
+/* The state's size, measured: a frontend needs one up front, and a fixed 96 MiB padded every
+   state with zeros (an uncompressed save, rewind and run-ahead buffers all took 96 MiB). It is
+   the size of a real state now plus room to grow, and grows when a state comes near it. */
+static size_t state_size_for(long n) {
+    size_t want = (size_t)n + (size_t)n / 2 + LIBRETRO_STATE_HEADER + (8u << 20);
+    want = (want + (1u << 20) - 1) & ~(size_t)((1u << 20) - 1);
+    return want;
+}
+static long state_measure(void) {
+    char err[192] = {0};
+    if (!engine_thread_valid || !state_path[0] || me_state_save(state_path, err, sizeof err) != 0) return -1;
+    FILE *f = fopen(state_path, "rb");
+    long n = -1;
+    if (f) { if (fseek(f, 0, SEEK_END) == 0) n = ftell(f); fclose(f); }
+    remove(state_path);
+    return n;
+}
+RETRO_API size_t retro_serialize_size(void) {
+    if (!g_state_size) {
+        long n = state_measure();
+        if (n < 0) return LIBRETRO_STATE_BYTES;   /* no machine yet: the old fixed size */
+        g_state_size = state_size_for(n);
+    }
+    return g_state_size;
+}
 
 RETRO_API bool retro_serialize(void *data, size_t size) {
-    if (!data || size < LIBRETRO_STATE_BYTES || !engine_thread_valid || !state_path[0]) return false;
+    if (!data || size < LIBRETRO_STATE_HEADER || !engine_thread_valid || !state_path[0]) return false;
     char err[192] = {0};
     if (me_state_save(state_path, err, sizeof err) != 0) {
         core_log(RETRO_LOG_ERROR,
@@ -1366,15 +1392,15 @@ RETRO_API bool retro_serialize(void *data, size_t size) {
     if (!f) return false;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); remove(state_path); return false; }
     long n = ftell(f);
-    if (n < 0 || (size_t)n + LIBRETRO_STATE_HEADER > LIBRETRO_STATE_BYTES) {
+    if (n >= 0 && state_size_for(n) > g_state_size) g_state_size = state_size_for(n);  /* the next one */
+    if (n < 0 || (size_t)n + LIBRETRO_STATE_HEADER > size) {
         fclose(f); remove(state_path);
-        core_log(RETRO_LOG_ERROR, "portux: state exceeds the %u MiB libretro limit\n",
-                 LIBRETRO_STATE_BYTES / (1024u * 1024u));
+        core_log(RETRO_LOG_ERROR, "portux: the state (%ld bytes) is larger than the frontend's %zu\n", n, size);
         return false;
     }
     rewind(f);
     uint8_t *out = data;
-    memset(out, 0, LIBRETRO_STATE_BYTES);
+    memset(out, 0, size);
     memcpy(out, "MELRSTA", 7);
     put_u32(out + 8, LIBRETRO_STATE_VERSION);
     put_u32(out + 12, (uint32_t)n);
