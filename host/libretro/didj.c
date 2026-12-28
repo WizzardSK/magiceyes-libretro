@@ -265,6 +265,13 @@ int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t c
     unsigned char *buf = n > 0 ? malloc((size_t)n) : NULL;
     int ok = buf && fread(buf, 1, (size_t)n, f) == (size_t)n;
     fclose(f);
+    /* a small-page NAND dump keeps each page's 16 spare bytes after its 512 (erase blocks of
+       0x4200 bytes): the UBI headers repeat every 0x4200 then, and the spare goes */
+    if (ok && n >= 0x4200 + 4 && n % 528 == 0 && !memcmp(buf + 0x4200, "UBI#", 4)) {
+        size_t pages = (size_t)n / 528;
+        for (size_t i = 0; i < pages; i++) memmove(buf + i * 512, buf + i * 528, 512);
+        n = (long)(pages * 512);
+    }
     struct ubi_out o = { dir, 0, 0 };
     if (ok) ok = ubifs_mem(buf, (size_t)n, ubi_cb, &o) == 0 && o.files > 0 && !o.bad;
     free(buf);
