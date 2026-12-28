@@ -144,6 +144,7 @@ void lf_gl_frame(const uint32_t *rgba, int w, int h) {   /* bottom row first, as
         for (int x = 0; x < w; x++, p += 4)
             d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
     }
+    if (getenv("ME_LFLOG") && (w != g_glw || h != g_glh)) fprintf(stderr, "LF gl frame %dx%d\n", w, h);
     g_glw = w; g_glh = h; g_lf_used = 1;
     lf_present();
 }
@@ -184,15 +185,18 @@ static void lf_present(void) {
         seen = g_ovl_addr;
     }
     if (g_glf) {                          /* the 3D layer under the 2D one: scaled to the screen */
-        /* LeapPad Explorer: a 3D game under the frame goes into the frame's window */
-        uint32_t ox = 0, oy = 0, sw = g_scr_w, sh = g_scr_h;
-        if (g_lpad && ww && wh && g_l[0].en && g_l[0].addr == g_ovl_addr && (uint32_t)g_glw < g_scr_w) {
-            ox = wx; oy = wy; sw = ww < (uint32_t)g_glw ? ww : (uint32_t)g_glw; sh = wh < (uint32_t)g_glh ? wh : (uint32_t)g_glh;
-        }
-        for (uint32_t y = 0; y < sh; y++) {
-            const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / sh) * g_glw;
-            uint16_t *d = dst + (size_t)(y + oy) * GP2XSHM_MAXW + ox;
-            for (uint32_t x = 0; x < sw; x++) d[x] = srow[x * (uint32_t)g_glw / sw];
+        /* LeapPad Explorer: a 3D game under the frame draws its 320x240 picture at the GL origin
+           (bottom left) of the screen-sized surface; that part goes into the frame's window */
+        if (g_lpad && ww && wh && g_l[0].en && g_l[0].addr == g_ovl_addr &&
+            ww <= (uint32_t)g_glw && wh <= (uint32_t)g_glh) {
+            for (uint32_t y = 0; y < wh; y++)
+                memcpy(dst + (size_t)(y + wy) * GP2XSHM_MAXW + wx,
+                       g_glf + (size_t)((uint32_t)g_glh - wh + y) * g_glw, (size_t)ww * 2);
+        } else
+        for (uint32_t y = 0; y < g_scr_h; y++) {
+            const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / g_scr_h) * g_glw;
+            uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
+            for (uint32_t x = 0; x < g_scr_w; x++) d[x] = srow[x * (uint32_t)g_glw / g_scr_w];
         }
     }
     if (ovl_ok && g_l[0].en && g_l[0].addr != g_ovl_addr &&
