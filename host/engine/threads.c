@@ -210,8 +210,11 @@ int futex_wait(uint32_t uaddr, uint32_t val, const struct timespec *abstime) {
 }
 int futex_wake(uint32_t uaddr, int n) {
     struct fxq *q = fxq_for(uaddr);
+    /* Always broadcast: a queue is shared by every address hashing to it, so a signal could
+       wake a waiter on another address and leave this one's waiter asleep (a lost wake-up).
+       Futex waiters re-check their word, so the extra wakes are harmless. */
     pthread_mutex_lock(&q->m);
-    if (n <= 1) pthread_cond_signal(&q->c); else pthread_cond_broadcast(&q->c);
+    pthread_cond_broadcast(&q->c);
     pthread_mutex_unlock(&q->m);
     return n;
 }
