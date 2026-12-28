@@ -14,6 +14,7 @@
 #include "extract/jffs2.h"
 #define XZ_USE_CRC64   /* as in extract/xz_config.h: xz_crc64_init is declared only then */
 #include "extract/xz.h"
+#include "extract/bzlib.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -1226,6 +1227,46 @@ static int lex_find(mz_zip_archive *z) {
     }
     return -1;
 }
+/* a LeapFrog .lf2: a bzip2 tar, unpacked into dest */
+struct bzr { FILE *f; bz_stream s; char in[65536]; int end; };
+static int bzr_read(void *ud, void *buf, size_t n) {   /* exactly n (untar_stream's tar_read) */
+    struct bzr *b = ud;
+    b->s.next_out = buf; b->s.avail_out = (unsigned)n;
+    while (b->s.avail_out) {
+        if (b->end) return -1;
+        if (!b->s.avail_in) {
+            size_t k = fread(b->in, 1, sizeof b->in, b->f);
+            if (!k) return -1;
+            b->s.next_in = b->in; b->s.avail_in = (unsigned)k;
+        }
+        int r = BZ2_bzDecompress(&b->s);
+        if (r == BZ_STREAM_END) b->end = 1;
+        else if (r != BZ_OK) return -1;
+    }
+    return 0;
+}
+struct lf2x { const char *dest; int err; };
+static int lf2_want(void *ud, const char *path) { (void)ud; (void)path; return 1; }
+static int lf2_cb(void *ud, const char *path, int type, const char *link,
+                  const unsigned char *data, size_t size, unsigned mode) {
+    struct lf2x *x = ud; (void)link; (void)mode;
+    char np[2048], p[PATH_MAX];
+    if (norm_path(np, sizeof np, path) != 0 || !np[0]) return 0;
+    snprintf(p, sizeof p, "%s/%s", x->dest, np);
+    if (type == TAR_DIR) { mkdirs(p); return 0; }
+    if (type == TAR_FILE && write_file(p, data, size) != 0) x->err++;
+    return 0;
+}
+static int lf2_unpack(const char *file, const char *dest) {
+    struct bzr *b = calloc(1, sizeof *b); if (!b) return -1;
+    b->f = fopen(file, "rb");
+    if (!b->f || BZ2_bzDecompressInit(&b->s, 0, 0) != BZ_OK) { if (b->f) fclose(b->f); free(b); return -1; }
+    struct lf2x x = { dest, 0 };
+    int rc = untar_stream(bzr_read, b, lf2_want, lf2_cb, &x);
+    BZ2_bzDecompressEnd(&b->s);
+    fclose(b->f); free(b);
+    return rc == 0 && !x.err ? 0 : -1;
+}
 int fw_is_lexplorer(const char *file) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
@@ -1277,7 +1318,27 @@ int fw_stage_lexplorer(const char *file, const char *destdir) {
         snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
         write_file(a, (const unsigned char *)sysfs[k][1], strlen(sysfs[k][1]));
     }
-    snprintf(a, sizeof a, "%s/LF/Base/bin/AppManager", destdir);
+    /* the language packs beside it ("Language Pack.lf2", "Language Pack EN.lf2": bzip2 tars of
+       LanguagePack/ and LanguagePack_en/), installed into /LF/Bulk as the update does: without
+       LanguagePack_en the firmware finds a critical folder missing and shows nothing */
+    char dir[PATH_MAX], f[PATH_MAX], bulk[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", file);
+    char *sl = strrchr(dir, '/'); if (sl) *sl = 0; else snprintf(dir, sizeof dir, ".");
+    snprintf(bulk, sizeof bulk, "%s/LF/Bulk", destdir);
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            size_t l = strlen(e->d_name);
+            if (strncasecmp(e->d_name, "Language Pack", 13) || l < 4 || strcasecmp(e->d_name + l - 4, ".lf2")) continue;
+            snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
+            lf2_unpack(f, bulk);
+        }
+        closedir(d);
+    }
+    snprintf(a, sizeof a, "%s/LF/Bulk/LanguagePack_en/meta.inf", destdir);
     struct stat st;
+    if (stat(a, &st) != 0) return -3;   /* a language pack is missing: install again once it is there */
+    snprintf(a, sizeof a, "%s/LF/Base/bin/AppManager", destdir);
     return stat(a, &st) == 0 && st.st_size > 0 ? 0 : -1;
 }

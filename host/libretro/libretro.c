@@ -460,11 +460,13 @@ static void stage_device_firmware(const char *sysroot) {
             continue;
         }
         if (fw_is_lexplorer(f)) {                        /* Leapster Explorer: Firmware Base.lfp */
-            snprintf(dest, sizeof dest, "%s/fw/lexplorer/LF/Base/bin/AppManager", fwdir);
+            snprintf(dest, sizeof dest, "%s/fw/lexplorer/LF/Bulk/LanguagePack_en/meta.inf", fwdir);
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/lexplorer", fwdir);
             core_log(RETRO_LOG_INFO, "portux: installing the Leapster Explorer firmware from %s\n", f);
-            if (fw_stage_lexplorer(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: lexplorer firmware ready\n");
+            int r = fw_stage_lexplorer(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: lexplorer firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the Leapster Explorer firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
