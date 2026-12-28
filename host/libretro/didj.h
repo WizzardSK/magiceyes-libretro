@@ -4,4 +4,6 @@
 int didj_is_cart(const char *path);
 int didj_cart_unpack(const char *img, const char *cache_root, char *out, size_t cap);
 int didj_lfp_unpack(const char *lfp, const char *cache_root, char *out, size_t cap);
+int didj_is_ubi(const char *path);
+int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t cap);
 #endif

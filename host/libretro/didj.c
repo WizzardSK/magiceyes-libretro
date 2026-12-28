@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include "miniz.h"
+#include "ubifs.h"
 #ifdef _WIN32
 #include <direct.h>
 #define DJ_MKDIR(p) _mkdir(p)
@@ -209,4 +210,64 @@ int didj_lfp_unpack(const char *lfp, const char *cache_root, char *out, size_t c
     (void)top_meta;
     if (ok && files) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
     return ok && files;
+}
+
+/* A raw dump of a newer cartridge's chip: UBI with a UBIFS volume (Super Chicks). */
+int didj_is_ubi(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    unsigned char m[4];
+    int ok = fread(m, 1, 4, f) == 4 && !memcmp(m, "UBI#", 4);
+    fclose(f);
+    return ok;
+}
+struct ubi_out { const char *dir; long files; int bad; };
+static int ubi_cb(void *ud, const char *path, int type, const char *link,
+                  const unsigned char *data, size_t size, unsigned mode) {
+    struct ubi_out *o = ud; (void)link; (void)mode;
+    while (*path == '/' || (path[0] == '.' && path[1] == '/')) path += path[0] == '.' ? 2 : 1;
+    if (!*path || strstr(path, "..")) return 0;
+    char full[4096];
+    snprintf(full, sizeof full, "%s/%s", o->dir, path);
+    mkdirs_for(full);
+    if (type == TAR_DIR) { DJ_MKDIR(full); return 0; }
+    if (type != TAR_FILE) return 0;
+    FILE *f = fopen(full, "wb");
+    if (!f) { o->bad = 1; return 0; }
+    if (size && fwrite(data, 1, size, f) != size) o->bad = 1;
+    fclose(f);
+    o->files++;
+    return 0;
+}
+int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(img, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(img, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : img;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot && dot != name) *dot = 0;
+    char dir[4096], stamp[4096];
+    snprintf(dir, sizeof dir, "%s/didj", cache_root); DJ_MKDIR(cache_root); DJ_MKDIR(dir);
+    snprintf(dir, sizeof dir, "%s/didj/%s", cache_root, name); DJ_MKDIR(dir);
+#ifdef _WIN32
+    { char abs[4096]; if (_fullpath(abs, dir, sizeof abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#else
+    { char abs[4096]; if (realpath(dir, abs)) snprintf(dir, sizeof dir, "%s", abs); }
+#endif
+    snprintf(out, cap, "%s", dir);
+    snprintf(stamp, sizeof stamp, "%s/.portux-cart", dir);
+    struct stat ss;
+    if (stat(stamp, &ss) == 0) return 1;
+    FILE *f = fopen(img, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *buf = n > 0 ? malloc((size_t)n) : NULL;
+    int ok = buf && fread(buf, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    struct ubi_out o = { dir, 0, 0 };
+    if (ok) ok = ubifs_mem(buf, (size_t)n, ubi_cb, &o) == 0 && o.files > 0 && !o.bad;
+    free(buf);
+    if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok;
 }

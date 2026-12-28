@@ -1125,8 +1125,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         /* a LeapFrog Didj cartridge: the firmware's app manager runs, the cartridge at /Cart */
         char cache[PATH_MAX], cart[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!(has_ext(gpath, "lfp") ? didj_lfp_unpack(gpath, cache, cart, sizeof cart)
-                                    : didj_cart_unpack(gpath, cache, cart, sizeof cart))) return false;
+        /* an .lfp is a zip of the game's folder, or (as in dumped sets) the cartridge's volume */
+        if (!(didj_is_cart(gpath) ? didj_cart_unpack(gpath, cache, cart, sizeof cart)
+              : didj_is_ubi(gpath) ? didj_ubi_unpack(gpath, cache, cart, sizeof cart)
+                                   : didj_lfp_unpack(gpath, cache, cart, sizeof cart))) return false;
         join_path(content_path, sizeof content_path, sysroot, "firmware/fw/miyoo/Didj/Base/bin/RealAppManager");
         me_setenv("MAGICEYES_DIDJ_CART", cart);
         me_setenv("MAGICEYES_DEVICE", "miyoo");
