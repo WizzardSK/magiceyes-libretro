@@ -1112,7 +1112,7 @@ int fw_stage_webos(const char *file, const char *destdir) {
 
 /* LeapFrog Didj: the system packages of its 1.32 update (archive.org didjfirmware132), each a
    stored zip (.lfp). DIDJ-0x000E0003 holds the root filesystem, firmware-LF_LF1000/erootfs.jffs2,
-   whose lib and usr/lib are kept; the others (Brio, bin, lib, BLT, fonts, art, audio) are each a
+   unpacked whole; the others (Brio, bin, lib, BLT, fonts, art, audio) are each a
    folder of /Didj/Base and are looked for beside it. The firmware finds Brio's libraries on the
    loader's path, so they are copied to usr/lib, as the device's update script links them. */
 #define DIDJ_ROOTFS "firmware-LF_LF1000/erootfs.jffs2"
@@ -1154,14 +1154,13 @@ static void didj_copy_libs(const char *srcdir, const char *dstdir, int any_so) {
     closedir(d);
 }
 int fw_stage_didj(const char *file, const char *destdir) {
-    static const char *const keep[] = { "lib", "usr/lib", NULL };
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return -1;
     size_t n = 0; unsigned char *img = mz_zip_reader_extract_file_to_heap(&z, DIDJ_ROOTFS, &n, 0);
     mz_zip_reader_end(&z);
     if (!img) return -1;
     struct collect c; memset(&c, 0, sizeof c);
-    c.only = keep; c.symlinks = 1;
+    c.symlinks = 1;   /* the whole root filesystem (7 MB): the firmware runs usr/bin tools too */
     int rc = -1;
     if (jffs2_detect(img, n) && jffs2_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-uClibc.so.0") >= 0) {
         mkdirs(destdir);
