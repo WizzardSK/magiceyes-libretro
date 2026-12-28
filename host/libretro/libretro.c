@@ -323,7 +323,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "Portux";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp";
+    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
