@@ -5,6 +5,9 @@
  * device layer; CPU execution (uc_emu_start) runs in parallel. Pre-ARMv6 GP2X has no
  * ldrex/strex, so the one atomic primitive is the kuser cmpxchg, done host-atomically
  * (see the 0xfff0 case in syscalls.c). This replaces the old cooperative scheduler. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* sched_setaffinity / sched_getcpu (me_one_cpu) */
+#endif
 #include "engine.h"
 #include "arch.h"
 
@@ -176,8 +179,41 @@ uc_engine *uc_new_thread(void) {
 }
 
 /* host thread body: run the guest thread to completion. */
+/* One host CPU for every guest thread (the LeapFrog Didj). Its libraries were written for the
+   single-core ARM9 and race when their threads really run at once: on several host cores the
+   Brio stdio lock ended up taken with nobody owning it, three threads waited on it and the
+   boot stopped at the copyright screen; pinned to one core it reaches the setup menu. */
+static int g_one_cpu = -1;              /* the CPU, or -1: free */
+#if defined(__linux__)
+#include <sched.h>
+static cpu_set_t g_all_cpus; static int g_all_saved;
+static void pin_self(int cpu) {
+    if (!g_all_saved) { sched_getaffinity(0, sizeof g_all_cpus, &g_all_cpus); g_all_saved = 1; }
+    if (cpu < 0) { sched_setaffinity(0, sizeof g_all_cpus, &g_all_cpus); return; }
+    cpu_set_t one; CPU_ZERO(&one); CPU_SET(cpu, &one);
+    sched_setaffinity(0, sizeof one, &one);
+}
+static int cur_cpu(void) { int c = sched_getcpu(); return c < 0 ? 0 : c; }
+#elif defined(_WIN32)
+#include <windows.h>
+static void pin_self(int cpu) {
+    DWORD_PTR proc = 0, sys = 0; GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys);
+    SetThreadAffinityMask(GetCurrentThread(), cpu < 0 ? proc : ((DWORD_PTR)1 << cpu));
+}
+static int cur_cpu(void) { return (int)GetCurrentProcessorNumber(); }
+#else
+static void pin_self(int cpu) { (void)cpu; }
+static int cur_cpu(void) { return 0; }
+#endif
+/* Called on the main guest thread's host thread at every load: on = pin it (and every thread it
+   spawns) to the CPU it runs on now; off = undo a previous title's pin. */
+void me_one_cpu(int on) {
+    if (on) { g_one_cpu = cur_cpu(); pin_self(g_one_cpu); }
+    else if (g_one_cpu >= 0) { g_one_cpu = -1; pin_self(-1); }
+}
 void *thread_entry(void *arg) {
     struct thread *t = arg;
+    if (g_one_cpu >= 0) pin_self(g_one_cpu);
     g_self = t;
     g_uc = t->uc;
     if (g_arch == ME_ARCH_ARM) {   /* this thread's kuser TLS slot, and TPIDRURO for ARMv7 code */

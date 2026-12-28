@@ -467,6 +467,10 @@ static uint32_t engine_load_game(const char *path) {
     me_log("[fw] engine_load_game '%s' -> entry=%08x device=%d firmware_mode=%d\n",
            path, entry, g_device, g_firmware_mode);
     if (!entry) { uc_close(u); g_uc = NULL; return 0; }   /* bad/missing binary: caller goes idle */
+    {   /* the LeapFrog Didj (Miyoo slot, its AppManager): every guest thread on one host CPU */
+        extern void me_one_cpu(int on);
+        me_one_cpu(g_device == 5 && strstr(path, "AppManager") != NULL);
+    }
     if (g_shm) {   /* device for the viewer header; classified from the ELF in load_elf (g_device) */
         g_shm->device  = (uint8_t)g_device;
         g_shm->backend = 0;   /* the shim/engine sets the real backend once it presents a frame */
