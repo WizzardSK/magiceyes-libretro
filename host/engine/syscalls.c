@@ -1820,8 +1820,15 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             }
         }
         /* a worker tight-looping on missing files (the music worker on absent *.ama):
-           back it off with a real sleep so it doesn't spin hot. */
-        if (e2 == ENOENT && ++g_self->enoent_streak > 3) {
+           back it off with a real sleep so it doesn't spin hot. A search for one name along a
+           list of directories is no loop: the LeapFrog Didj's ld.so tries every library in
+           ./, lib/, libs/, /lib, ... and slept 50 ms on each fourth miss, ~25 s of its boot. */
+        static __thread uint32_t last_base;
+        const char *base = strrchr(p, '/'); base = base ? base + 1 : p;
+        uint32_t bh = 2166136261u; for (const char *c = base; *c; c++) bh = (bh ^ (uint8_t)*c) * 16777619u;
+        int same_name = e2 == ENOENT && bh == last_base;
+        if (e2 == ENOENT) last_base = bh;
+        if (e2 == ENOENT && !same_name && ++g_self->enoent_streak > 3) {
             g_self->enoent_streak = 0;
             BIGLOCK_UNLOCK();
             usleep(50000);
