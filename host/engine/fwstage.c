@@ -1223,7 +1223,8 @@ static int lex_find(mz_zip_archive *z) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(z, (mz_uint)i, &st) || st.m_is_directory) continue;
         const char *b = strrchr(st.m_filename, '/'); b = b ? b + 1 : st.m_filename;
-        if (!strncmp(st.m_filename, "Firmware-Base/", 14) && strstr(b, ",erootfs.ubi")) return i;
+        /* "5,<size>,erootfs.ubi"; the LF2000's names the NAND before it ("5,<size>,C2G-E2M-W8K-erootfs.ubi") */
+        if (!strncmp(st.m_filename, "Firmware-Base/", 14) && (strstr(b, ",erootfs.ubi") || strstr(b, "-erootfs.ubi"))) return i;
     }
     return -1;
 }
