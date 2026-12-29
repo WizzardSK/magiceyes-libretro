@@ -548,6 +548,11 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         snprintf(buf, cap, "%s%s", g_game_root, guest);
         return buf;
     }
+    {   /* the Leapster GS: the packages its firmware needs in /LF/Bulk/Downloads (the compatibility
+           and patch lists, GAM2-...) are installed with the firmware; only the rest is the user's */
+        const char *dv = getenv("MAGICEYES_DEVICE");
+        if (dv && !strcasecmp(dv, "lgs") && !strncmp(guest, "/LF/Bulk/Downloads/GAM2-", 24)) return guest;
+    }
     if ((!strncmp(guest, "/LF/Bulk/", 9) && (!strncmp(guest + 9, "Data", 4) || !strncmp(guest + 9, "Downloads", 9) ||
                                              !strncmp(guest + 9, "settings.cfg", 12))) ||   /* and settings.cfg(.XXXXXX) */
         !strcmp(guest, "/LF/doom")) {   /* LeapPad Explorer: AppManager's marker file */
