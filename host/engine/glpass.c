@@ -624,6 +624,9 @@ static void adopt_context(void) {
 long glp_syscall(uint32_t op, uint32_t argp) {
     uint32_t a[16] = { 0 };
     int n = op < GLP_NOPS ? glp_nargs[op] : 5;
+    /* the guest's glGetString passes its buffer and size after the name (guest/src/glpass.c):
+       with only the name read the buffer was 0 and every string came back NULL */
+    if (op == GLP_glGetString) n = 3;
     if (op >= GLP_NOPS && (op < EGLP_GetError || op >= EGLP_END)) return 0;
     if (n > 16) n = 16;
     if (n && argp && uc_mem_read(g_uc, argp, a, (size_t)n * 4) != UC_ERR_OK) return 0;
