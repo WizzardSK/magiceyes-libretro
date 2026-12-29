@@ -2262,8 +2262,14 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
            driver selects with 10 s and takes 0 as a dead driver ("Audio timeout - buggy audio
            driver? (disabled)"): Znumbers lost its sound thread and quit */
         if (dsp_wait && dsp_wait * 1e-6 < asked) {
-            BIGLOCK_UNLOCK(); me_guest_usleep(dsp_wait); BIGLOCK_LOCK();
-            if (dsp_write_wait_us()) return 0;
+            double left = asked;           /* wait again while the fragment is still not free */
+            while (dsp_wait) {
+                BIGLOCK_UNLOCK(); me_guest_usleep(dsp_wait); BIGLOCK_LOCK();
+                left -= dsp_wait * 1e-6;
+                dsp_wait = dsp_write_wait_us();
+                if (dsp_wait && (left <= 0 || g_exit || g_shutdown)) return 0;
+                if (dsp_wait > 20000) dsp_wait = 20000;
+            }
             uint32_t w = 0, at = wr + (uint32_t)(dsp_fd / 32) * 4;
             uc_mem_read(g_uc, at, &w, 4); w |= 1u << (dsp_fd & 31); uc_mem_write(g_uc, at, &w, 4);
             return 1;
