@@ -1258,6 +1258,34 @@ static int lf2_cb(void *ud, const char *path, int type, const char *link,
     return 0;
 }
 static int lf2_unpack(const char *file, const char *dest);
+/* an .lf2 whose root meta.inf says Type="Download": its PackageID */
+struct lf2m { char *id; size_t n; int yes; };
+static int lf2m_want(void *ud, const char *path) { (void)ud; return !strcmp(path, "meta.inf") || !strcmp(path, "./meta.inf"); }
+static int lf2m_cb(void *ud, const char *path, int type, const char *link,
+                   const unsigned char *data, size_t size, unsigned mode) {
+    struct lf2m *m = ud; (void)link; (void)mode;
+    if (type != TAR_FILE || !lf2m_want(NULL, path) || !data) return 0;
+    char *t = malloc(size + 1); if (!t) return 1;
+    memcpy(t, data, size); t[size] = 0;
+    char *p = strstr(t, "PackageID=\"");
+    if (strstr(t, "Type=\"Download\"") && p) {
+        p += 11; size_t k = 0;
+        while (p[k] && p[k] != '"' && p[k] != '/' && p[k] != '.' && k + 1 < m->n) { m->id[k] = p[k]; k++; }
+        m->id[k] = 0; m->yes = k > 0;
+    }
+    free(t);
+    return 1;   /* meta.inf is all it needs */
+}
+static int lf2_download_id(const char *file, char *id, size_t n) {
+    struct bzr *b = calloc(1, sizeof *b); if (!b) return 0;
+    b->f = fopen(file, "rb");
+    if (!b->f || BZ2_bzDecompressInit(&b->s, 0, 0) != BZ_OK) { if (b->f) fclose(b->f); free(b); return 0; }
+    struct lf2m m = { id, n, 0 };
+    untar_stream(bzr_read, b, lf2m_want, lf2m_cb, &m);
+    BZ2_bzDecompressEnd(&b->s);
+    fclose(b->f); free(b);
+    return m.yes;
+}
 /* LeapPad: the widgets (KeyboardWidget is required) and the movie player (MoviePlayerWidget, in
    "Video Player (XMV).lf2"), which a video title asks for by name */
 int fw_lf_is_app(const char *name) {
@@ -1278,13 +1306,36 @@ static int lf2_unpack(const char *file, const char *dest) {
     fclose(b->f); free(b);
     return rc == 0 && !x.err ? 0 : -1;
 }
-int fw_is_lexplorer(const char *file) {
+/* the Device= of a LeapFrog update's Firmware-Base/meta.inf: the LF2000 devices (Leapster GS,
+   LeapPad2) ship the same layout as the Leapster Explorer */
+static void lf_base_device(mz_zip_archive *z, char *dev, size_t n) {
+    dev[0] = 0;
+    int i = mz_zip_reader_locate_file(z, "Firmware-Base/meta.inf", NULL, 0);
+    size_t len = 0; char *t = i >= 0 ? mz_zip_reader_extract_to_heap(z, (mz_uint)i, &len, 0) : NULL;
+    if (!t) return;
+    char *buf = malloc(len + 1);
+    if (buf) {
+        memcpy(buf, t, len); buf[len] = 0;
+        char *p = strstr(buf, "Device=\"");
+        if (p) { p += 8; size_t k = 0; while (p[k] && p[k] != '"' && k + 1 < n) { dev[k] = p[k]; k++; } dev[k] = 0; }
+        free(buf);
+    }
+    mz_free(t);
+}
+static int lf_base_is(const char *file, int gs) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
     int yes = lex_find(&z) >= 0;
+    if (yes) {
+        char dev[64]; lf_base_device(&z, dev, sizeof dev);
+        int is_gs = !strcmp(dev, "LeapsterGSExplorer");
+        yes = gs ? is_gs : (!is_gs && strcmp(dev, "LeapPad2Explorer") && strcmp(dev, "LeapPadUltra"));
+    }
     mz_zip_reader_end(&z);
     return yes;
 }
+int fw_is_lexplorer(const char *file) { return lf_base_is(file, 0); }
+int fw_is_lgs(const char *file) { return lf_base_is(file, 1); }
 /* LeapPad Explorer: "FW Base.lfp" of its 2.4.10 update, a zip holding firmware/sd/2ext4/3/rfs,
    the root filesystem as a tar (the device's ext4 partition). The rest is the Explorer's. */
 static int lpad_find(mz_zip_archive *z) {
@@ -1328,6 +1379,11 @@ int fw_stage_lexplorer(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 0);
     return rc ? rc : lf_finish(file, destdir, "Emerald", "LEX", 320, 240);
 }
+/* Leapster GS (LF2000, platform LUCY): its Firmware Base.lfp and the packages beside it */
+int fw_stage_lgs(const char *file, const char *destdir) {
+    int rc = lf_stage_root(file, destdir, 0);
+    return rc ? rc : lf_finish(file, destdir, "LUCY", "LEX", 480, 272);
+}
 int fw_stage_lpad(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 1);
     return rc ? rc : lf_finish(file, destdir, "Madrid", "LPAD", 480, 272);
@@ -1348,6 +1404,7 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
     char plat[32], fam[32], xres[16], yres[16];
     snprintf(plat, sizeof plat, "%s\n", platform); snprintf(fam, sizeof fam, "%s\n", family);
     snprintf(xres, sizeof xres, "%d\n", w); snprintf(yres, sizeof yres, "%d\n", h);
+    char lcd[24]; snprintf(lcd, sizeof lcd, "%dx%d\n", w, h);
     const char *const sysfs[][2] = {
         { "sys/devices/system/board/platform", plat },
         { "sys/devices/system/board/platform_family", fam },
@@ -1358,6 +1415,8 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
         { "sys/devices/platform/lf1000-power/status", "2\n" },
         { "sys/devices/platform/lf1000-nand/cartridge", "none\n" },
         { "sys/devices/platform/lf1000-usbgadget/vbus", "0\n" },
+        { "sys/devices/system/board/lcd_size", lcd },                    /* LF2000's libDisplay */
+        { "sys/devices/platform/lf2000-power/status", "2\n" },
     };
     for (size_t k = 0; k < sizeof sysfs / sizeof sysfs[0]; k++) {
         snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
@@ -1377,8 +1436,14 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
             size_t l = strlen(e->d_name);
             if (l < 4 || strcasecmp(e->d_name + l - 4, ".lf2")) continue;
             snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
+            char id[64];
             if (!strncasecmp(e->d_name, "Language Pack", 13)) lf2_unpack(f, bulk);
             else if (fw_lf_is_app(e->d_name)) fw_lf_install_app(f, destdir);
+            else if (lf2_download_id(f, id, sizeof id)) {   /* data the firmware reads from
+                   /LF/Bulk/Downloads/<PackageID> (the GS's compatibility list, patch list) */
+                char dl[PATH_MAX]; snprintf(dl, sizeof dl, "%s/Downloads/%s", bulk, id);
+                mkdirs(dl); lf2_unpack(f, dl);
+            }
         }
         closedir(d);
     }

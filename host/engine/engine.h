@@ -186,6 +186,7 @@ enum { DEV_FB = 1, DEV_MEM, DEV_GPIO, DEV_DSP, DEV_MIXER, DEV_TTY, DEV_I2C, DEV_
        DEV_SND_CTL, DEV_SND_PCM,       /* /dev/snd/controlC0, /dev/snd/pcmC0D0p: ALSA (alsa.c) */
        DEV_DRM,                        /* /dev/dri/card0: KMS (drm.c), OpenDingux 2021+ */
        DEV_LF_DPC, DEV_LF_MLC, DEV_LF_LAYER, DEV_LF_GA3D,     /* LeapFrog LF1000 display (lf1000.c), Didj */
+       DEV_LF_FB,                      /* LeapFrog LF2000 (Leapster GS): /dev/fb0..2 of its nexell driver (lf1000.c) */
        DEV_ADC };                      /* /dev/mmsp2adc: GP2X battery ADC */
 long ts_read(uint32_t buf, uint32_t len);   /* F200 touchscreen: TS_EVENT samples from shm touch state */
 int  ts_pending(void);
@@ -270,6 +271,7 @@ void drm_refresh(void);
 int lf_classify(const char *path, int *layer);
 long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg);
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
+long lf_fb_mmap(int fb, uint32_t len, uint64_t off);   /* LF2000: an mmap of /dev/fbN */
 void lf_reset(void);
 void lf_refresh(void);
 extern int g_lf_open;                    /* an LF1000 node was opened (the Didj) */

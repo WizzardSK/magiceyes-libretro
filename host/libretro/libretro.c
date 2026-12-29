@@ -427,6 +427,20 @@ static void stage_device_firmware(const char *sysroot) {
                 closedir(ad);
             }
     }
+    {   /* Leapster GS: "Firmware Base.lfp" and its packages in firmware/lgs (the names are the
+           Leapster Explorer's) */
+        char f[PATH_MAX], dest[PATH_MAX];
+        snprintf(dest, sizeof dest, "%s/fw/lgs/LF/Bulk/LanguagePack_en/meta.inf", fwdir);
+        snprintf(f, sizeof f, "%s/lgs/Firmware Base.lfp", fwdir);
+        if (stat(dest, &st) != 0 && stat(f, &st) == 0 && fw_is_lgs(f)) {
+            snprintf(dest, sizeof dest, "%s/fw/lgs", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the Leapster GS firmware from %s\n", f);
+            int r = fw_stage_lgs(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: lgs firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the Leapster GS firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        }
+    }
     DIR *d = opendir(fwdir);
     if (!d) return;
     struct dirent *e;
@@ -1249,7 +1263,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     me_unsetenv("MAGICEYES_LEX_APPS");
     me_unsetenv("MAGICEYES_LEX_LAUNCH");
-    int lex_kind = has_ext(gpath, "tar") ? lex_is_package(gpath) : 0;   /* 1 Leapster Explorer, 2 LeapPad Explorer */
+    int lex_kind = has_ext(gpath, "tar") ? lex_is_package(gpath) : 0;   /* 1 Leapster Explorer, 2 LeapPad Explorer, 3 Leapster GS */
+    {   /* a Leapster Explorer game on the Leapster GS, which plays them too (PORTUX_LEX_GS=1) */
+        const char *gs = getenv("PORTUX_LEX_GS");
+        char fwgs[PATH_MAX]; struct stat gst;
+        join_path(fwgs, sizeof fwgs, sysroot, "firmware/fw/lgs/LF/Base/bin/AppManager");
+        if (lex_kind == 1 && gs && *gs == '1' && stat(fwgs, &gst) == 0) lex_kind = 3;
+    }
     if (lex_kind) {
         /* a Leapster Explorer game: the firmware's AppManager runs it straight away (its menu when the
            package names no program) */
@@ -1259,14 +1279,16 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         {   /* the apps the firmware has installed (widgets, the movie player) beside the game: a
                program looking for one lists /LF/Bulk/ProgramFiles, which shows the game's folder */
             char pf[PATH_MAX];
-            join_path(pf, sizeof pf, sysroot, lex_kind == 2 ? "firmware/fw/lpad/LF/Bulk/ProgramFiles" : "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
+            join_path(pf, sizeof pf, sysroot, lex_kind == 2 ? "firmware/fw/lpad/LF/Bulk/ProgramFiles" :
+                      lex_kind == 3 ? "firmware/fw/lgs/LF/Bulk/ProgramFiles" : "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
             lex_add_apps(pf, apps);
         }
         join_path(content_path, sizeof content_path, sysroot,
-                  lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" : "firmware/fw/lexplorer/LF/Base/bin/AppManager");
+                  lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" :
+                  lex_kind == 3 ? "firmware/fw/lgs/LF/Base/bin/AppManager" : "firmware/fw/lexplorer/LF/Base/bin/AppManager");
         me_setenv("MAGICEYES_LEX_APPS", apps);
         if (launch[0]) me_setenv("MAGICEYES_LEX_LAUNCH", launch);
-        me_setenv("MAGICEYES_DEVICE", lex_kind == 2 ? "lpad" : "lexplorer");
+        me_setenv("MAGICEYES_DEVICE", lex_kind == 2 ? "lpad" : lex_kind == 3 ? "lgs" : "lexplorer");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

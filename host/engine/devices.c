@@ -7,7 +7,8 @@ int g_devtype[64], g_devn = 0;
 int g_fbnum[64];   /* per-slot framebuffer index (0=/dev/fb0, 1=/dev/fb1) for DEV_FB fds */
 int dev_open(const char *path) {
     int t, fbno = 0;
-    if (!strncmp(path, "/dev/fb", 7))       { t = DEV_FB; fbno = (path[7] == '1') ? 1 : 0; }
+    if ((t = lf_classify(path, &fbno)) == DEV_LF_FB) { /* Leapster GS: its three fb layers (lf1000.c) */ }
+    else if (!strncmp(path, "/dev/fb", 7))  { t = DEV_FB; fbno = (path[7] == '1') ? 1 : 0; }
     else if (!strcmp(path, "/dev/mem"))       t = DEV_MEM;
     else if (!strcmp(path, "/dev/gpio") ||
              !strcmp(path, "/dev/GPIO"))      t = DEV_GPIO;   /* paeryn SDL opens "/dev/GPIO" */

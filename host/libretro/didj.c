@@ -346,12 +346,14 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         while (p[n] && p[n] != '"' && n + 1 < sizeof m->appso) n++;
         memcpy(m->appso, p, n); m->appso[n] = 0;
     }
-    if (strstr(t, "Device=\"LeapsterExplorer\"")) m->device = 1;
+    if (strstr(t, "Device=\"LeapsterGSExplorer\"")) m->device = 3;   /* the Leapster GS (LF2000) */
+    else if (strstr(t, "Device=\"LeapsterExplorer\"")) m->device = 1;
     else if (strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 2;
     /* no Device line (I Spy Spooky Mansion, a MULT package): the PackageID's prefix says it;
        MULT packages run on both, the Leapster Explorer is the one they are listed for */
     else if (!strstr(t, "Device=")) {
-        if (!strncmp(m->pkg, "LST3-", 5) || !strncmp(m->pkg, "MULT-", 5)) m->device = 1;
+        if (!strncmp(m->pkg, "GAM2-", 5)) m->device = 3;
+        else if (!strncmp(m->pkg, "LST3-", 5) || !strncmp(m->pkg, "MULT-", 5)) m->device = 1;
         else if (!strncmp(m->pkg, "LPAD-", 5)) m->device = 2;
     }
     free(t);

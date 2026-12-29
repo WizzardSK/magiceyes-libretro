@@ -50,6 +50,41 @@ static void wr(uint32_t a, const void *p, size_t n) { uc_mem_write(g_uc, a, p, n
    4096 bytes per line. libDisplay maps and names its planes there. */
 static uint32_t lf_phys(uint32_t a) { return (a & 0xf0000000u) == 0x20000000u ? a & 0x0fffffffu : a; }
 
+/* LF2000 (Leapster GS): no /dev/layerN; the nexell frame buffer driver (drivers/video/lf2000fb.c
+   of LeapFrog's LF2000 kernel) has /dev/fb0 and fb1, the RGB layers 0 and 1 (A8R8G8B8, 320x240,
+   eight screens of memory each to pan through), and fb2, the video layer (YV12, 4096 bytes per
+   line, Cb at +2048 beside Y, Cr under it; its physical address carries bit 29). Each has its own
+   memory, here at fixed places in the frame buffer region. */
+static int lf2k(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && !strcasecmp(d, "lgs"); }
+#define LF2K_W 320
+#define LF2K_H 240
+static const uint32_t lf2k_off[NLAYER] = { 0, 0x300000, 0x600000 };
+static const uint32_t lf2k_len[NLAYER] = { LF2K_W * LF2K_H * 8 * 4, LF2K_W * LF2K_H * 8 * 4, 4096 * 512 };
+struct lf2kfb { uint32_t xres, yres, bpp, xoff, yoff, nonstd; };
+static struct lf2kfb g_f[NLAYER];
+static uint32_t lf2k_line(int n) { return n == 2 ? 4096u : g_f[n].xres * (g_f[n].bpp / 8); }
+static void lf2k_place(int n) {   /* the layer's picture from its fb's mode and pan offset */
+    struct layer *l = &g_l[n];
+    uint32_t base = FB_PHYS + lf2k_off[n];
+    if (n == 2) {
+        l->addr = base + g_f[n].yoff * 4096u; l->addr_u = l->addr + 2048; l->addr_v = l->addr_u + 4096u * (g_f[n].yres / 2);
+        l->src_w = g_f[n].xres; l->src_h = g_f[n].yres;
+        return;
+    }
+    l->addr = base + g_f[n].yoff * lf2k_line(n) + g_f[n].xoff * (g_f[n].bpp / 8);
+    l->hstride = g_f[n].bpp / 8; l->vstride = lf2k_line(n);
+    l->format = g_f[n].bpp == 32 ? 0x0653 : g_f[n].bpp == 24 ? 0x4653 : 0x4432;
+}
+static void lf2k_defaults(void) {
+    for (int n = 0; n < NLAYER; n++) {
+        g_f[n].xres = LF2K_W; g_f[n].yres = LF2K_H; g_f[n].bpp = n == 2 ? 8 : 32; g_f[n].xoff = g_f[n].yoff = 0;
+        g_f[n].nonstd = n == 2 ? (1u << 20) | (2u << 24) : (uint32_t)n << 24;
+        g_l[n].left = 0; g_l[n].top = 0;
+        g_l[n].right = n == 2 ? LF2K_W : LF2K_W - 1; g_l[n].bottom = n == 2 ? LF2K_H : LF2K_H - 1;
+        lf2k_place(n);
+    }
+}
+
 static void layer_defaults(void) {
     /* the LeapPad Explorer's layers are A8R8G8B8 (its Brio blits only from ARGB8888 buffers), 480x272 */
     const char *d = getenv("MAGICEYES_DEVICE");
@@ -60,7 +95,7 @@ static void layer_defaults(void) {
         if (lpad) { g_l[i].hstride = 4; g_l[i].vstride = (uint32_t)w * 4; g_l[i].format = 0x0653; }   /* A8R8G8B8 */
         else { g_l[i].hstride = 2; g_l[i].vstride = (uint32_t)w * 2; g_l[i].format = 0x4432; }      /* R5G6B5 */
         g_l[i].right = w - 1; g_l[i].bottom = h - 1;
-    }
+    }    if (lf2k()) lf2k_defaults();
 }
 
 static uint16_t rgb565(uint32_t r, uint32_t g, uint32_t b) {
@@ -297,6 +332,11 @@ int lf_classify(const char *path, int *layer) {
         }
         g_lf_open = 1;
     }
+    if (lf2k() && !strncmp(path, "/dev/fb", 7) && path[7] >= '0' && path[7] < '0' + NLAYER && !path[8]) {
+        if (!g_lf_open) { layer_defaults(); g_scr_w = LF2K_W; g_scr_h = LF2K_H; g_lpad = 0; g_ovl_addr = 0; }
+        g_lf_open = 1;
+        *layer = path[7] - '0'; return DEV_LF_FB;
+    }
     if (!strcmp(path, "/dev/dpc")) return DEV_LF_DPC;
     if (!strcmp(path, "/dev/mlc")) return DEV_LF_MLC;
     if (!strcmp(path, "/dev/ga3d")) return DEV_LF_GA3D;   /* the 3D engine's registers (mmap only) */
@@ -306,10 +346,78 @@ int lf_classify(const char *path, int *layer) {
     return 0;
 }
 
+/* the fbdev ioctls and the LF1000FB extension ('m': layer alpha, position, video scaler) */
+static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
+    if (n < 0 || n >= NLAYER) return -25;
+    struct layer *l = &g_l[n]; struct lf2kfb *f = &g_f[n];
+    if (getenv("ME_LFLOG")) fprintf(stderr, "LF2000 fb%d ioctl %08x arg=%08x\n", n, cmd, arg);
+    switch (cmd) {
+    case 0x4600: {                                                   /* FBIOGET_VSCREENINFO */
+        uint32_t v[40]; memset(v, 0, sizeof v);
+        v[0] = f->xres; v[1] = f->yres; v[2] = n == 2 ? 4096 : f->xres; v[3] = n == 2 ? 512 : LF2K_H * 8;
+        v[4] = f->xoff; v[5] = f->yoff; v[6] = f->bpp;
+        if (f->bpp == 32) { v[8] = 16; v[9] = 8; v[11] = 8; v[12] = 8; v[14] = 0; v[15] = 8; v[17] = 24; v[18] = 8; }
+        else if (f->bpp == 16) { v[8] = 11; v[9] = 5; v[11] = 5; v[12] = 6; v[15] = 5; }
+        v[20] = f->nonstd;                                           /* nonstd @80 */
+        v[23] = 98; v[22] = 73;                                      /* height, width in mm */
+        wr(arg, v, 160); return 0; }
+    case 0x4601: {                                                   /* FBIOPUT_VSCREENINFO */
+        uint32_t v[22]; rd(arg, v, sizeof v);
+        if ((v[21] & 0xf) == 2) return 0;                            /* FB_ACTIVATE_TEST */
+        if (v[0] && v[0] <= 4096 && v[1] && v[1] <= 2048) { f->xres = v[0]; f->yres = v[1]; }
+        if (n != 2 && (v[6] == 16 || v[6] == 24 || v[6] == 32)) f->bpp = v[6];
+        f->xoff = v[4]; f->yoff = v[5]; f->nonstd = v[20];
+        if (n == 2) { l->right = l->left + (int32_t)f->xres; l->bottom = l->top + (int32_t)f->yres; }
+        lf2k_place(n); return 0; }
+    case 0x4602: {                                                   /* FBIOGET_FSCREENINFO */
+        uint8_t b[68]; memset(b, 0, sizeof b);
+        snprintf((char *)b, 16, "nx-fb %d", n);
+        uint32_t start = FB_PHYS + lf2k_off[n] | (n == 2 ? 0x20000000u : 0), len = lf2k_len[n], line = lf2k_line(n);
+        memcpy(b + 16, &start, 4); memcpy(b + 20, &len, 4);
+        uint32_t type = n == 2 ? 1 : 0, visual = 2; memcpy(b + 24, &type, 4); memcpy(b + 32, &visual, 4);
+        uint16_t one = 1; memcpy(b + 36, &one, 2); memcpy(b + 38, &one, 2);
+        memcpy(b + 44, &line, 4);
+        wr(arg, b, sizeof b); return 0; }
+    case 0x4606: {                                                   /* FBIOPAN_DISPLAY */
+        uint32_t v[6]; rd(arg, v, sizeof v);
+        f->xoff = v[4]; f->yoff = v[5]; lf2k_place(n);
+        lf_present(); return 0; }
+    case 0x4611:                                                     /* FBIOBLANK */
+        l->en = arg == 0; l->set_en = 1; lf_present(); return 0;
+    case 0x4620: return 0;                                           /* FBIO_WAITFORVSYNC: the dirty flag, clear */
+    case 0x4604: case 0x4605: return 0;                              /* colour maps */
+    }
+    if (((cmd >> 8) & 0xff) != 'm') return -25;
+    switch (cmd & 0xff) {
+    case 1: { uint8_t c[2]; rd(arg, c, 2); l->blend = c[0]; l->alpha = c[1]; return 0; }   /* IOCSALPHA */
+    case 2: { uint8_t c[2] = { (uint8_t)l->blend, (uint8_t)l->alpha }; wr(arg, c, 2); return 0; }
+    case 3: { int32_t p[5]; rd(arg, p, sizeof p);                    /* IOCSPOSTION: left, top, apply, right, bottom */
+              l->left = p[0]; l->top = p[1];
+              if (n == 2) { l->right = p[3]; l->bottom = p[4]; }
+              else { l->right = p[3] - 1; l->bottom = p[4] - 1; }
+              if (getenv("ME_LFLOG")) fprintf(stderr, "LF2000 fb%d position %d,%d-%d,%d\n", n, p[0], p[1], p[3], p[4]);
+              lf_present(); return 0; }
+    case 4: { int32_t p[5] = { l->left, l->top, 0, n == 2 ? l->right : l->right + 1, n == 2 ? l->bottom : l->bottom + 1 };
+              wr(arg, p, sizeof p); return 0; }
+    case 5: { uint32_t z[3]; rd(arg, z, sizeof z);                   /* IOCSVIDSCALE: the picture's size */
+              if (n != 2) return -22;
+              if (z[0] && z[1] && z[0] <= 2048 && z[1] <= 2048) { f->xres = z[0]; f->yres = z[1]; lf2k_place(n); }
+              return 0; }
+    case 6: { uint32_t z[3] = { f->xres, f->yres, 0 }; if (n != 2) return -22; wr(arg, z, sizeof z); return 0; }
+    }
+    return -25;
+}
+long lf_fb_mmap(int n, uint32_t len, uint64_t off) {
+    if (n < 0 || n >= NLAYER || off >= lf2k_len[n]) return -22L;
+    if (off + len > lf2k_len[n]) len = (uint32_t)(lf2k_len[n] - off);
+    return lf_mmap(0, len, 0, FB_PHYS + lf2k_off[n] + off);
+}
+
 long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     uint32_t nr = cmd & 0xff;
     if (g_trace) fprintf(stderr, "  [lf1000] %s%d ioctl nr=%u arg=%08x\n", type == DEV_LF_DPC ? "dpc" : type == DEV_LF_MLC ? "mlc" : type == DEV_LF_GA3D ? "ga3d" : "layer", layer, nr, arg);
     if (type == DEV_LF_GA3D) return 0;
+    if (type == DEV_LF_FB) return lf2k_ioctl(layer, cmd, arg);
     if (type == DEV_LF_DPC) {             /* everything is stored; queries read it back */
         if (nr < 16) {
             if (cmd & 0x80000000u) { if (arg) wr(arg, &g_dpc[nr], 4); return 0; }   /* _IOR */

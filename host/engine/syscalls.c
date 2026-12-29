@@ -57,7 +57,7 @@ static void guest_tmp_base(char *out, size_t cap) {
         inited = 1;
         {   /* Leapster Explorer: its mount script signals the user partition is mounted */
             const char *dv = getenv("MAGICEYES_DEVICE");
-            if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lpad"))) {
+            if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad"))) {
                 char p[PATH_MAX]; snprintf(p, sizeof p, "%s/bulk_ready", base);
                 FILE *f = fopen(p, "wb"); if (f) fclose(f);
                 /* a game started directly (CleanLaunch=1 in its meta.inf) is loaded only while
@@ -163,8 +163,8 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad" };
-        for (int d = 0; d < 12; d++)
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs" };
+        for (int d = 0; d < (int)(sizeof dev / sizeof dev[0]); d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
 }
@@ -204,16 +204,16 @@ static int cand_device_mismatch(int i) {
             if (strstr(p, fw)) return 1;
         }
         return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL ||
-               strstr(p, "/fw/lpad") != NULL;
+               strstr(p, "/fw/lpad") != NULL || strstr(p, "/fw/lgs") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */
         const char *d = getenv("MAGICEYES_DEVICE"), *want = "miyoo";
-        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer") || !strcasecmp(d, "lpad"))) want = d;
-        static const char *const uc[] = { "miyoo", "didj", "lexplorer", "lpad" };
+        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer") || !strcasecmp(d, "lgs") || !strcasecmp(d, "lpad"))) want = d;
+        static const char *const uc[] = { "miyoo", "didj", "lexplorer", "lpad", "lgs" };
         char fw[32];
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < (int)(sizeof uc / sizeof uc[0]); k++) {
             if (!strcasecmp(uc[k], want)) continue;
             snprintf(fw, sizeof fw, "/fw/%s", uc[k]);
             if (strstr(p, fw)) return 1;
@@ -378,7 +378,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         /* LeapFrog (Didj, Leapster Explorer): only the firmware dir's sysfs stubs; the host's
            /sys/class/graphics made the Explorer's Brio take its fbdev display path */
         const char *dv = getenv("MAGICEYES_DEVICE");
-        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
+        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
     }
     if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
@@ -1556,6 +1556,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_SHMFB) return shmfb_mmap(m[1]);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t == DEV_DRM) return drm_mmap(m[0], m[1], m[3], m[5]);
+        if (t == DEV_LF_FB) return lf_fb_mmap(dev_fbno(fd), m[1], m[5]);
         if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D || (t == DEV_MEM && lf_mem_is_fb(m[5], m[1])))
             return lf_mmap(m[0], m[1], m[3], m[5]);
         if (t) return dev_mmap(t, m[0], m[1], m[3], m[5], dev_fbno(fd));
@@ -1571,6 +1572,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_SHMFB) return shmfb_mmap(a1);
         if (t == DEV_SND_CTL || t == DEV_SND_PCM) return LERR(ENXIO);   /* alsa-lib falls back to SYNC_PTR */
         if (t == DEV_DRM) return drm_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
+        if (t == DEV_LF_FB) return lf_fb_mmap(dev_fbno(fd), a1, (uint64_t)a5 * 4096);
         if (t == DEV_LF_LAYER || t == DEV_LF_MLC || t == DEV_LF_GA3D || (t == DEV_MEM && lf_mem_is_fb((uint64_t)a5 * 4096, a1)))
             return lf_mmap(a0, a1, a3, (uint64_t)a5 * 4096);
         if (t) return dev_mmap(t, a0, a1, a3, (uint32_t)(a5 * 4096), dev_fbno(fd));
@@ -1886,7 +1888,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                                 return r; }
         if (t == DEV_FB)  return fb_ioctl((int)a0, a1, a2);
         if (t == DEV_DRM) return drm_ioctl(a1, a2);
-        if (t >= DEV_LF_DPC && t <= DEV_LF_GA3D) return lf_ioctl(t, dev_fbno((int)a0), a1, a2);
+        if (t >= DEV_LF_DPC && t <= DEV_LF_FB) return lf_ioctl(t, dev_fbno((int)a0), a1, a2);
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);
