@@ -734,6 +734,12 @@ const char *guest_view(const char *host, char *out, size_t cap) {
     char hn[PATH_MAX], gr[PATH_MAX];
     norm_slashes(host, hn, sizeof hn); norm_slashes(g_game_root, gr, sizeof gr);
     const char *sub = path_under(hn, gr);
+    char rp[PATH_MAX];   /* the game root is a real path: a path through a symlink is compared as one too */
+#ifdef _WIN32
+    if (!sub && _fullpath(rp, host, sizeof rp)) { norm_slashes(rp, hn, sizeof hn); sub = path_under(hn, gr); }
+#else
+    if (!sub && realpath(host, rp)) { norm_slashes(rp, hn, sizeof hn); sub = path_under(hn, gr); }
+#endif
     if (!sub) return host;
     snprintf(out, cap, "/mnt/sd%s%s", sub[0] ? "/" : "", sub);
     return out;
