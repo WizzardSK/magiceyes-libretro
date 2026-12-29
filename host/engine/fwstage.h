@@ -62,6 +62,9 @@ int fw_stage_lexplorer(const char *file, const char *destdir);
 /* LeapPad Explorer: FW Base.lfp (its root filesystem as a tar), the Explorer's staging otherwise */
 int fw_is_lpad(const char *file);
 int fw_stage_lpad(const char *file, const char *destdir);
+/* a LeapPad app package (*Widget.lf2, "Video Player (XMV).lf2"): installed into LF/Bulk/ProgramFiles */
+int fw_lf_is_app(const char *name);
+int fw_lf_install_app(const char *file, const char *destdir);
 
 /* FunKey S: FunKey-OS's SDK tarball (FunKey-sdk-<ver>.tar.gz); its sysroot's lib and usr/lib
    shared libraries are staged. fw_is_funkey is the gzip magic only (no other device's firmware

@@ -1257,6 +1257,17 @@ static int lf2_cb(void *ud, const char *path, int type, const char *link,
     if (type == TAR_FILE && write_file(p, data, size) != 0) x->err++;
     return 0;
 }
+static int lf2_unpack(const char *file, const char *dest);
+/* LeapPad: the widgets (KeyboardWidget is required) and the movie player (MoviePlayerWidget, in
+   "Video Player (XMV).lf2"), which a video title asks for by name */
+int fw_lf_is_app(const char *name) {
+    size_t l = strlen(name);
+    return (l > 10 && !strcasecmp(name + l - 10, "Widget.lf2")) || (l > 9 && !strcasecmp(name + l - 9, "(XMV).lf2"));
+}
+int fw_lf_install_app(const char *file, const char *destdir) {
+    char pf[PATH_MAX]; snprintf(pf, sizeof pf, "%s/LF/Bulk/ProgramFiles", destdir); mkdirs(pf);
+    return lf2_unpack(file, pf);
+}
 static int lf2_unpack(const char *file, const char *dest) {
     struct bzr *b = calloc(1, sizeof *b); if (!b) return -1;
     b->f = fopen(file, "rb");
@@ -1367,10 +1378,7 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
             if (l < 4 || strcasecmp(e->d_name + l - 4, ".lf2")) continue;
             snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
             if (!strncasecmp(e->d_name, "Language Pack", 13)) lf2_unpack(f, bulk);
-            else if (l > 10 && !strcasecmp(e->d_name + l - 10, "Widget.lf2")) {   /* LeapPad: KeyboardWidget is required */
-                char pf[PATH_MAX]; snprintf(pf, sizeof pf, "%s/ProgramFiles", bulk); mkdirs(pf);
-                lf2_unpack(f, pf);
-            }
+            else if (fw_lf_is_app(e->d_name)) fw_lf_install_app(f, destdir);
         }
         closedir(d);
     }

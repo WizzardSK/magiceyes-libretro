@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include "miniz.h"
 #include "ubifs.h"
 #ifdef _WIN32
@@ -357,6 +358,39 @@ static int lex_scan(const char *tar, struct lex_meta *m) {
     fclose(r.f);
     for (char *c = m->pkg; *c; c++) if (*c == '/' || *c == '\\' || *c == '.') *c = '_';
     return m->pkg[0] != 0;
+}
+/* a copy of the firmware's installed apps (widgets, the movie player) beside the game's folder,
+   once: the engine shows that folder as /LF/Bulk/ProgramFiles */
+static void lex_copy_tree(const char *src, const char *dst) {
+    DIR *d = opendir(src); if (!d) return;
+    DJ_MKDIR(dst);
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char s[4096], t[4096]; struct stat st;
+        snprintf(s, sizeof s, "%s/%s", src, e->d_name); snprintf(t, sizeof t, "%s/%s", dst, e->d_name);
+        if (stat(s, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { lex_copy_tree(s, t); continue; }
+        FILE *in = fopen(s, "rb"), *out = in ? fopen(t, "wb") : NULL;
+        char buf[65536]; size_t n;
+        while (in && out && (n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+        if (in) fclose(in);
+        if (out) fclose(out);
+    }
+    closedir(d);
+}
+void lex_add_apps(const char *fw_programfiles, const char *apps) {
+    DIR *d = opendir(fw_programfiles); if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char s[4096], t[4096], m[4200]; struct stat st;
+        snprintf(s, sizeof s, "%s/%s", fw_programfiles, e->d_name); snprintf(t, sizeof t, "%s/%s", apps, e->d_name);
+        snprintf(m, sizeof m, "%s/meta.inf", s);
+        if (stat(m, &st) != 0 || stat(t, &st) == 0) continue;
+        lex_copy_tree(s, t);
+    }
+    closedir(d);
 }
 int lex_is_package(const char *path) {
     size_t n = strlen(path);

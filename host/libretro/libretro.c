@@ -407,6 +407,25 @@ static void stage_device_firmware(const char *sysroot) {
             else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the LeapPad Explorer firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
         }
+        /* an app package added after the firmware was installed (the movie player of the video titles) */
+        snprintf(dest, sizeof dest, "%s/fw/lpad/LF/Base/bin/AppManager", fwdir);
+        if (stat(dest, &st) == 0)
+            for (int k = 0; k < 2; k++) {
+                char dir[PATH_MAX];
+                if (k) snprintf(dir, sizeof dir, "%s", fwdir); else snprintf(dir, sizeof dir, "%s/lpad", fwdir);
+                DIR *ad = opendir(dir); if (!ad) continue;
+                struct dirent *ae; char app[PATH_MAX], meta[PATH_MAX];
+                while ((ae = readdir(ad)) != NULL) {
+                    if (!fw_lf_is_app(ae->d_name) || !strstr(ae->d_name, "(XMV)")) continue;
+                    snprintf(meta, sizeof meta, "%s/fw/lpad/LF/Bulk/ProgramFiles/XMV/meta.inf", fwdir);
+                    if (stat(meta, &st) == 0) continue;
+                    snprintf(app, sizeof app, "%s/%s", dir, ae->d_name);
+                    snprintf(dest, sizeof dest, "%s/fw/lpad", fwdir);
+                    core_log(RETRO_LOG_INFO, "portux: installing %s\n", app);
+                    fw_lf_install_app(app, dest);
+                }
+                closedir(ad);
+            }
     }
     DIR *d = opendir(fwdir);
     if (!d) return;
@@ -1197,6 +1216,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         char cache[PATH_MAX], apps[PATH_MAX], launch[512];
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!lex_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch)) return false;
+        {   /* the apps the firmware has installed (widgets, the movie player) beside the game: a
+               program looking for one lists /LF/Bulk/ProgramFiles, which shows the game's folder */
+            char pf[PATH_MAX];
+            join_path(pf, sizeof pf, sysroot, lex_kind == 2 ? "firmware/fw/lpad/LF/Bulk/ProgramFiles" : "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
+            lex_add_apps(pf, apps);
+        }
         join_path(content_path, sizeof content_path, sysroot,
                   lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" : "firmware/fw/lexplorer/LF/Base/bin/AppManager");
         me_setenv("MAGICEYES_LEX_APPS", apps);

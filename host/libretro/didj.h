@@ -8,4 +8,5 @@ int didj_is_ubi(const char *path);
 int didj_ubi_unpack(const char *img, const char *cache_root, char *out, size_t cap);
 int lex_is_package(const char *path);
 int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap, char *launch, size_t lcap);
+void lex_add_apps(const char *fw_programfiles, const char *apps);
 #endif

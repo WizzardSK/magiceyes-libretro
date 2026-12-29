@@ -29,6 +29,7 @@ static const uint32_t fbsize[NLAYER]   = { RGB_SIZE, FB_SIZE - RGB_SIZE - YUV_SI
 
 struct layer {
     uint32_t en, set_en, addr, hstride, vstride, format, alpha, tpcolor, blend, transp, dirty, enb3d;
+    uint32_t addr_u, addr_v, src_w, src_h;   /* the video layer: its Cb and Cr planes, the picture's size before scaling */
     int32_t top, left, right, bottom;
 };
 static struct layer g_l[NLAYER];
@@ -45,6 +46,9 @@ int g_lf_open = 0;                         /* an LF1000 node was opened: /dev/me
 
 static void rd(uint32_t a, void *p, size_t n) { if (uc_mem_read(g_uc, a, p, n) != UC_ERR_OK) memset(p, 0, n); }
 static void wr(uint32_t a, const void *p, size_t n) { uc_mem_write(g_uc, a, p, n); }
+/* The video layer's addresses are in the MLC's YUV address space (bit 29 set): the same memory,
+   4096 bytes per line. libDisplay maps and names its planes there. */
+static uint32_t lf_phys(uint32_t a) { return (a & 0xf0000000u) == 0x20000000u ? a & 0x0fffffffu : a; }
 
 static void layer_defaults(void) {
     /* the LeapPad Explorer's layers are A8R8G8B8 (its Brio blits only from ARGB8888 buffers), 480x272 */
@@ -111,6 +115,36 @@ static void draw_layer(uint16_t *dst, const struct layer *l) {
             if (l->blend && !alpha_fmt) a = l->alpha > 15 ? 255 : l->alpha * 17;   /* layer alpha 0..15 */
             if (a == 255) d[sx] = rgb565(r, g, b);
             else if (a) d[sx] = blend565(d[sx], r, g, b, a);
+        }
+    }
+}
+
+/* The video layer (2): YUV 4:2:0 planes, 4096 bytes per line (Cb beside Y at +2048, Cr under
+   Cb), the src_w x src_h picture scaled to its window as the MLC's scaler does. */
+static void draw_yuv(uint16_t *dst, const struct layer *l) {
+    uint32_t py = lf_phys(l->addr), pu = lf_phys(l->addr_u), pv = lf_phys(l->addr_v);
+    uint32_t sw = l->src_w ? l->src_w : 320, sh = l->src_h ? l->src_h : 240;
+    if (!g_lfb_guest || sw > 2048 || sh > 2048) return;
+    if (!pu) pu = py + 2048;
+    if (!pv) pv = pu + 4096u * (sh / 2);
+    if (py < FB_PHYS || pu < FB_PHYS || pv < FB_PHYS || pv + 4096u * (sh / 2) > FB_PHYS + FB_SIZE ||
+        py + 4096u * sh > FB_PHYS + FB_SIZE || pu + 4096u * (sh / 2) > FB_PHYS + FB_SIZE) return;
+    int x0 = l->left, y0 = l->top, w = l->right - l->left, h = l->bottom - l->top;
+    if (w <= 0 || h <= 0) return;
+    for (int y = 0; y < h; y++) {
+        int dy = y0 + y; if (dy < 0 || dy >= (int)g_scr_h) continue;
+        uint32_t sy = (uint32_t)y * sh / (uint32_t)h;
+        const uint8_t *ys = guest_to_host(g_lfb_guest + (py - FB_PHYS) + sy * 4096u);
+        const uint8_t *us = guest_to_host(g_lfb_guest + (pu - FB_PHYS) + (sy / 2) * 4096u);
+        const uint8_t *vs = guest_to_host(g_lfb_guest + (pv - FB_PHYS) + (sy / 2) * 4096u);
+        if (!ys || !us || !vs) return;
+        uint16_t *d = dst + (size_t)dy * GP2XSHM_MAXW;
+        for (int x = 0; x < w; x++) {
+            int dx = x0 + x; if (dx < 0 || dx >= (int)g_scr_w) continue;
+            uint32_t sx = (uint32_t)x * sw / (uint32_t)w;
+            int c = ys[sx] - 16, du = us[sx / 2] - 128, dv = vs[sx / 2] - 128;
+            int r = (298 * c + 409 * dv + 128) >> 8, g = (298 * c - 100 * du - 208 * dv + 128) >> 8, b = (298 * c + 516 * du + 128) >> 8;
+            d[dx] = rgb565(r < 0 ? 0 : r > 255 ? 255 : (uint32_t)r, g < 0 ? 0 : g > 255 ? 255 : (uint32_t)g, b < 0 ? 0 : b > 255 ? 255 : (uint32_t)b);
         }
     }
 }
@@ -209,6 +243,7 @@ static void lf_present(void) {
         frame.blend = 0; frame.transp = 0;
         framed = 1;
     }
+    if (g_l[2].en && g_l[2].set_en) draw_yuv(dst, &g_l[2]);   /* the video layer at the bottom */
     for (int i = 1; i >= 0; i--)          /* layer 1 (3D), then layer 0 (2D) on top */
         if (!(i == 1 && g_glf) && (g_l[i].en || (!g_l[i].set_en && layer_has_picture(&g_l[i]))))
             draw_layer(dst, i == 0 && framed ? &game : &g_l[i]);
@@ -319,10 +354,14 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
     case 20: l->tpcolor = arg; return 0;
     case 21: l->blend = arg; return 0;
     case 22: l->transp = arg; return 0;
-    case 23: case 24: case 34: case 36: case 38: case 39: return 0;
+    case 38: l->addr_u = arg; return 0;                               /* the video layer's Cb plane */
+    case 39: l->addr_v = arg; return 0;                               /* its Cr plane */
+    case 23: case 24: case 34: case 36: return 0;
     case 35: return 0;
     case 29: return (long)fbsize[layer];
-    case 30: return 0;                                                /* SOVERLAYSIZE */
+    case 30: { uint32_t z[4]; rd(arg, z, 16);                         /* SOVERLAYSIZE: the picture's size, then the window's */
+               if (z[0] && z[1] && z[0] <= 2048 && z[1] <= 2048) { l->src_w = z[0]; l->src_h = z[1]; }
+               return 0; }
     case 31: case 37: { uint32_t z[4] = { 0, 0, 0, 0 }; wr(arg, z, 16); return 0; }
     }
     return -25;
@@ -330,6 +369,7 @@ long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
 
 /* /dev/mem at an address in the frame buffer memory (libDisplay maps it there for its handles) */
 int lf_mem_is_fb(uint64_t off, uint32_t len) {
+    if (off < 0x30000000u) off = lf_phys((uint32_t)off);
     return g_lf_open && off >= FB_PHYS && off + len <= (uint64_t)FB_PHYS + FB_SIZE;
 }
 
@@ -347,6 +387,7 @@ static void ga3d_idle(void) {
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
     (void)addr; (void)flags;
     if (g_trace) fprintf(stderr, "  [lf1000] mmap off=%08llx len=%x\n", (unsigned long long)off, len);
+    if (off < 0x30000000u) off = lf_phys((uint32_t)off);
     if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE) {   /* /dev/ga3d: plain memory for its registers */
         long at = do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
         if (at > 0 && (unsigned long)at < 0xfffff000ul && len >= 0x18) { g_ga3d_regs = (uint32_t)at; ga3d_idle(); }
