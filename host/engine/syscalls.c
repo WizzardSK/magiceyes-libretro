@@ -404,6 +404,15 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
             }
         }
     }
+    if (stat(hp, &s) != 0 && g_device == 5 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
+        /* a LeapFrog cartridge's lib/: the libraries its game needs that the firmware lacks */
+        const char *cl = getenv("MAGICEYES_LEX_CARTLIB");
+        char cp[PATH_MAX];
+        if (cl && cl[0]) {
+            snprintf(cp, sizeof cp, "%s/%s", cl, strrchr(guest, '/') + 1);
+            if (stat(cp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", cp); return 1; }
+        }
+    }
     if (stat(hp, &s) != 0) {
         /* OpenPandora: the libraries rootfs-eabi lacks (SDL_mixer, SDL_image, libts-1.0...) come
            from the installed firmware's lib dirs. Only as a fallback, so rootfs-eabi's glibc and

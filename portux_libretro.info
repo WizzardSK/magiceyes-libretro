@@ -1,7 +1,7 @@
 # Software Information
 display_name = "Linux handhelds (Portux)"
 authors = "zdiemer|WizzardSK"
-supported_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar"
+supported_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar|bin"
 corename = "Portux"
 categories = "Emulator"
 license = "GPLv2"

@@ -323,7 +323,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "Portux";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar";
+    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar|bin";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -1273,7 +1273,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         pnd_device_set = 1;
     }
     me_unsetenv("MAGICEYES_DIDJ_CART");
-    if (didj_is_cart(gpath) || has_ext(gpath, "lfp")) {
+    int cart_pads = 0, cart_kind = lex_cart_kind(gpath, &cart_pads);   /* an Explorer-family cartridge's dump */
+    if (!cart_kind && (didj_is_cart(gpath) || has_ext(gpath, "lfp"))) {
         /* a LeapFrog Didj cartridge: the firmware's app manager runs, the cartridge at /Cart */
         char cache[PATH_MAX], cart[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
@@ -1288,7 +1289,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     me_unsetenv("MAGICEYES_LEX_APPS");
     me_unsetenv("MAGICEYES_LEX_LAUNCH");
-    int lex_kind = has_ext(gpath, "tar") ? lex_is_package(gpath) : 0;   /* 1 Leapster Explorer, 2 LeapPad Explorer, 3 Leapster GS */
+    me_unsetenv("MAGICEYES_LEX_CARTLIB");
+    int lex_kind = cart_kind ? cart_kind : has_ext(gpath, "tar") ? lex_is_package(gpath) : 0;   /* 1 Leapster Explorer, 2 LeapPad Explorer, 3 Leapster GS */
     {   /* a Leapster Explorer game on the Leapster GS, which plays them too (PORTUX_LEX_GS=1) */
         const char *gs = getenv("PORTUX_LEX_GS");
         char fwgs[PATH_MAX]; struct stat gst;
@@ -1296,14 +1298,18 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         if (lex_kind == 1 && gs && *gs == '1' && stat(fwgs, &gst) == 0) lex_kind = 3;
         /* a PADS package (Finding Dory) runs on the LeapPad2 family only: it refuses Emerald, LUCY, Madrid */
         join_path(fwgs, sizeof fwgs, sysroot, "firmware/fw/lpad2/LF/Base/bin/AppManager");
-        if (lex_kind && lex_is_pads(gpath) && stat(fwgs, &gst) == 0) lex_kind = 4;
+        if (lex_kind && (cart_kind ? cart_pads : lex_is_pads(gpath)) && stat(fwgs, &gst) == 0) lex_kind = 4;
     }
     if (lex_kind) {
         /* a Leapster Explorer game: the firmware's AppManager runs it straight away (its menu when the
            package names no program) */
         char cache[PATH_MAX], apps[PATH_MAX], launch[512];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!lex_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch)) return false;
+        char cartlib[PATH_MAX];
+        if (cart_kind) {
+            if (!lex_cart_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch, cartlib, sizeof cartlib)) return false;
+            me_setenv("MAGICEYES_LEX_CARTLIB", cartlib);
+        } else if (!lex_unpack(gpath, cache, apps, sizeof apps, launch, sizeof launch)) return false;
         {   /* the apps the firmware has installed (widgets, the movie player) beside the game: a
                program looking for one lists /LF/Bulk/ProgramFiles, which shows the game's folder */
             char pf[PATH_MAX];

@@ -327,6 +327,7 @@ static int lex_read(void *rud, void *buf, size_t n) {
     return fread(buf, 1, n, ((struct lex_rd *)rud)->f) == n ? 0 : -1;
 }
 struct lex_meta { char pkg[128], appso[128]; int device; };
+static void lex_parse_meta(char *t, struct lex_meta *m);
 static int lex_want_meta(void *ud, const char *path) { (void)ud; return !strcmp(path, "meta.inf") || !strcmp(path, "./meta.inf"); }
 static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
                        const unsigned char *data, size_t size, unsigned mode) {
@@ -334,6 +335,11 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
     if (type != TAR_FILE || !data || !lex_want_meta(NULL, path)) return 0;
     char *t = malloc(size + 1); if (!t) return 1;
     memcpy(t, data, size); t[size] = 0;
+    lex_parse_meta(t, m);
+    free(t);
+    return 0;
+}
+static void lex_parse_meta(char *t, struct lex_meta *m) {
     char *p = strstr(t, "PackageID=\"");
     if (p) {
         p += 11; size_t n = 0;
@@ -358,8 +364,6 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         else if (!strncmp(m->pkg, "LPAD-", 5)) m->device = 2;
         else if (!strncmp(m->pkg, "PAD2-", 5) || !strncmp(m->pkg, "PADS-", 5)) m->device = 4;
     }
-    free(t);
-    return 0;
 }
 static int lex_scan(const char *tar, struct lex_meta *m) {
     memset(m, 0, sizeof *m);
@@ -466,5 +470,162 @@ int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap, c
     fclose(r.f);
     int ok = rc == 0 && !x.bad && x.files;
     if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    return ok;
+}
+
+/* A Leapster Explorer / Leapster GS / LeapPad cartridge's dump: the FAT32 volume labelled
+   "Cartridge" as the Didj's, holding the game's folder (named by its product ID, 0x002B004B, with
+   the meta.inf that names its package) and lib/, the libraries the game needs beyond the console's
+   firmware (Finding Dory's libCurricularTools.so). The firmware mounts it at /LF/Cart; here the game's
+   folder is unpacked as a downloaded package would be installed (<cache>/lexplorer/<name>/<PackageID>)
+   and lib/ beside it (<cache>/lexplorer/<name>.lib), where the engine finds the libraries the
+   firmware lacks. */
+static int fat_open(struct fat *v, const char *img) {
+    memset(v, 0, sizeof *v);
+    v->f = fopen(img, "rb");
+    if (!v->f) return 0;
+    uint8_t bs[512];
+    int ok = fread(bs, 1, sizeof bs, v->f) == sizeof bs;
+    if (ok) {
+        v->bps = u16(bs + 11); v->spc = bs[13];
+        uint32_t resv = u16(bs + 14), nfat = bs[16], fatsz = u32(bs + 36);
+        v->root = u32(bs + 44); v->clus = v->bps * v->spc;
+        v->data = ((uint64_t)resv + (uint64_t)nfat * fatsz) * v->bps;
+        v->nclus = fatsz * v->bps / 4;
+        ok = v->bps >= 512 && v->spc && v->clus <= (1u << 20) && v->nclus && v->nclus < (1u << 24);
+        if (ok) v->tab = malloc((size_t)v->nclus * 4);
+        ok = ok && v->tab && !fseek(v->f, (long)((uint64_t)resv * v->bps), SEEK_SET)
+                && fread(v->tab, 4, v->nclus, v->f) == v->nclus;
+    }
+    if (!ok) { free(v->tab); fclose(v->f); memset(v, 0, sizeof *v); }
+    return ok;
+}
+static void fat_close(struct fat *v) { free(v->tab); if (v->f) fclose(v->f); memset(v, 0, sizeof *v); }
+/* the entries of directory c, long names included: cb(name, is_dir, first cluster, size) until it returns nonzero */
+static int fat_each(struct fat *v, uint32_t c, int (*cb)(void *, const char *, int, uint32_t, uint32_t), void *ud) {
+    uint8_t *dirbuf = malloc(v->clus);
+    if (!dirbuf) return 0;
+    char lfn[260] = "";
+    int r = 0, end = 0;
+    for (uint32_t guard = 0; !r && !end && c >= 2 && c < 0x0ffffff8 && guard < v->nclus; c = next(v, c), guard++) {
+        if (!read_clus(v, c, dirbuf)) break;
+        for (uint32_t o = 0; !r && o + 32 <= v->clus; o += 32) {
+            const uint8_t *e = dirbuf + o;
+            if (e[0] == 0) { end = 1; break; }
+            if (e[0] == 0xE5) { lfn[0] = 0; continue; }
+            if (e[11] == 0x0F) {
+                int seq = (e[0] & 0x1f) - 1;
+                if (seq < 0 || seq >= 20) continue;
+                if (e[0] & 0x40) memset(lfn, 0, sizeof lfn);
+                static const int at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+                for (int k = 0; k < 13; k++) {
+                    uint16_t ch = u16(e + at[k]);
+                    if (ch == 0 || ch == 0xffff) break;
+                    lfn[seq * 13 + k] = ch < 0x80 ? (char)ch : '_';
+                }
+                continue;
+            }
+            if (e[11] & 0x08) { lfn[0] = 0; continue; }
+            char name[260];
+            if (lfn[0]) snprintf(name, sizeof name, "%s", lfn);
+            else {
+                int n = 0;
+                for (int k = 0; k < 8 && e[k] != ' '; k++) name[n++] = (char)e[k];
+                if (e[8] != ' ') { name[n++] = '.'; for (int k = 8; k < 11 && e[k] != ' '; k++) name[n++] = (char)e[k]; }
+                name[n] = 0;
+            }
+            lfn[0] = 0;
+            if (!strcmp(name, ".") || !strcmp(name, "..") || strchr(name, '/') || strchr(name, '\\')) continue;
+            r = cb(ud, name, (e[11] & 0x10) != 0, (uint32_t)u16(e + 20) << 16 | u16(e + 26), u32(e + 28));
+        }
+    }
+    free(dirbuf);
+    return r;
+}
+struct cart_find { const char *want; int dir; uint32_t first, size; };
+static int cart_find_cb(void *ud, const char *name, int dir, uint32_t first, uint32_t size) {
+    struct cart_find *f = ud;
+    if (dir != f->dir || strcasecmp(name, f->want)) return 0;
+    f->first = first; f->size = size;
+    return 1;
+}
+/* the cartridge's game: its folder's name, cluster and parsed meta.inf */
+struct cart_game { struct fat *v; char folder[260]; uint32_t first; struct lex_meta m; };
+static int cart_game_cb(void *ud, const char *name, int dir, uint32_t first, uint32_t size) {
+    struct cart_game *g = ud; (void)size;
+    if (!dir || first < 2 || !strcasecmp(name, "lib")) return 0;
+    struct cart_find f = { "meta.inf", 0, 0, 0 };
+    if (!fat_each(g->v, first, cart_find_cb, &f) || f.size == 0 || f.size > 65536) return 0;
+    char *t = malloc(f.size + (size_t)g->v->clus + 1);
+    if (!t) return 0;
+    uint32_t c = f.first, got = 0;
+    while (got < f.size && c >= 2 && c < 0x0ffffff8 && read_clus(g->v, c, (uint8_t *)t + got)) { got += g->v->clus; c = next(g->v, c); }
+    if (got < f.size) { free(t); return 0; }
+    t[f.size] = 0;
+    memset(&g->m, 0, sizeof g->m);
+    lex_parse_meta(t, &g->m);
+    free(t);
+    for (char *p = g->m.pkg; *p; p++) if (*p == '/' || *p == '\\' || *p == '.') *p = '_';
+    if (!g->m.pkg[0] || !g->m.device) return 0;
+    snprintf(g->folder, sizeof g->folder, "%s", name);
+    g->first = first;
+    return 1;
+}
+static int cart_game(struct fat *v, struct cart_game *g) {
+    memset(g, 0, sizeof *g); g->v = v;
+    return fat_each(v, v->root, cart_game_cb, g);
+}
+/* 1 Leapster Explorer, 2 LeapPad Explorer, 3 Leapster GS, 4 LeapPad2; 0 for a Didj cartridge */
+int lex_cart_kind(const char *img, int *pads) {
+    if (pads) *pads = 0;
+    if (!didj_is_cart(img)) return 0;
+    struct fat v; struct cart_game g;
+    if (!fat_open(&v, img)) return 0;
+    int k = cart_game(&v, &g) ? g.m.device : 0;
+    if (k && pads) *pads = !strncmp(g.m.pkg, "PADS-", 5);
+    fat_close(&v);
+    return k;
+}
+int lex_cart_unpack(const char *img, const char *cache_root, char *out, size_t cap, char *launch, size_t lcap,
+                    char *lib, size_t libcap) {
+    struct fat v; struct cart_game g;
+    if (!fat_open(&v, img)) return 0;
+    if (!cart_game(&v, &g)) { fat_close(&v); return 0; }
+    if (launch && lcap) {
+        if (g.m.appso[0] && !strchr(g.m.appso, '/')) snprintf(launch, lcap, "/LF/Bulk/ProgramFiles/%s/%s", g.m.pkg, g.m.appso);
+        else launch[0] = 0;
+    }
+    const char *base = strrchr(img, '/');
+#ifdef _WIN32
+    const char *b2 = strrchr(img, '\\'); if (b2 > base) base = b2;
+#endif
+    base = base ? base + 1 : img;
+    char name[256]; snprintf(name, sizeof name, "%s", base);
+    char *dot = strrchr(name, '.'); if (dot && dot != name) *dot = 0;
+    char dir[4096], app[4300], ldir[4096], stamp[4300];
+    snprintf(dir, sizeof dir, "%s/lexplorer", cache_root); DJ_MKDIR(cache_root); DJ_MKDIR(dir);
+    snprintf(dir, sizeof dir, "%s/lexplorer/%s", cache_root, name); DJ_MKDIR(dir);
+    snprintf(ldir, sizeof ldir, "%s/lexplorer/%s.lib", cache_root, name); DJ_MKDIR(ldir);
+#ifdef _WIN32
+    { char abs[4096]; if (_fullpath(abs, dir, sizeof abs)) snprintf(dir, sizeof dir, "%s", abs); }
+    { char abs[4096]; if (_fullpath(abs, ldir, sizeof abs)) snprintf(ldir, sizeof ldir, "%s", abs); }
+#else
+    { char abs[4096]; if (realpath(dir, abs)) snprintf(dir, sizeof dir, "%s", abs); }
+    { char abs[4096]; if (realpath(ldir, abs)) snprintf(ldir, sizeof ldir, "%s", abs); }
+#endif
+    snprintf(out, cap, "%s", dir);
+    if (lib && libcap) snprintf(lib, libcap, "%s", ldir);
+    snprintf(stamp, sizeof stamp, "%s/.portux-cart", dir);
+    struct stat ss;
+    int ok = 1;
+    if (stat(stamp, &ss) != 0) {
+        snprintf(app, sizeof app, "%s/%s", dir, g.m.pkg); DJ_MKDIR(app);
+        ok = extract_dir(&v, g.first, app, 0);
+        struct cart_find f = { "lib", 1, 0, 0 };
+        if (ok && fat_each(&v, v.root, cart_find_cb, &f) && f.first >= 2) ok = extract_dir(&v, f.first, ldir, 0);
+        ok = ok && v.files > 0;
+        if (ok) { FILE *s = fopen(stamp, "wb"); if (s) fclose(s); }
+    }
+    fat_close(&v);
     return ok;
 }
