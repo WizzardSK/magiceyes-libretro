@@ -579,6 +579,44 @@ static void stage_device_firmware(const char *sysroot) {
     closedir(d);
 }
 
+/* GP2X runtimes a player put on the SD card beside the games, which launcher scripts call by their
+   SD card path (/mnt/sd/python/python, /mnt/sd/jamvm/bin/jamvm): their openhandhelds zips in
+   <system>/portux/firmware are unpacked once into firmware/fw/gp2x-sd as the SD card has them,
+   which the engine looks in (MAGICEYES_GP2X_RUNTIME, me_sd_lookup). */
+static void stage_gp2x_runtimes(const char *sysroot) {
+    static const struct { const char *zip, *strip, *marker; } rt[] = {
+        { "python-gp2x-2.2.4.zip", "", "python/python" },                                       /* Python 2.4 + pygame */
+        { "java-GP2X-Runtime-1.0b2.0.zip", "java-GP2X-Runtime-1.0b2.0/", "jamvm/bin/jamvm" },   /* JamVM + GNU Classpath + SDLJava */
+    };
+    char fwdir[PATH_MAX], dest[PATH_MAX], f[PATH_MAX], probe[PATH_MAX];
+    struct stat st;
+    join_path(fwdir, sizeof fwdir, sysroot, "firmware");
+    snprintf(dest, sizeof dest, "%s/fw/gp2x-sd", fwdir);
+    for (size_t r = 0; r < sizeof rt / sizeof rt[0]; r++) {
+        snprintf(f, sizeof f, "%s/%s", fwdir, rt[r].zip);
+        snprintf(probe, sizeof probe, "%s/%s", dest, rt[r].marker);
+        if (stat(f, &st) != 0 || stat(probe, &st) == 0) continue;
+        mz_zip_archive z; memset(&z, 0, sizeof z);
+        if (!mz_zip_reader_init_file(&z, f, 0)) continue;
+        core_log(RETRO_LOG_INFO, "portux: installing the GP2X runtime %s\n", rt[r].zip);
+        size_t sl = strlen(rt[r].strip); int bad = 0;
+        mz_zip_archive_file_stat fs;
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z) && !bad; i++) {
+            if (!mz_zip_reader_file_stat(&z, i, &fs) || fs.m_is_directory) continue;
+            if (strncmp(fs.m_filename, rt[r].strip, sl) || strstr(fs.m_filename, "..")) continue;
+            char out[PATH_MAX]; snprintf(out, sizeof out, "%s/%s", dest, fs.m_filename + sl);
+            char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s", out);
+            char *sep = strrchr(dir, '/'); if (sep) { *sep = 0; me_mkdirs(dir); }
+            if (!mz_zip_reader_extract_to_file(&z, i, out, 0)) bad = 1;
+#ifndef _WIN32
+            else chmod(out, 0755);
+#endif
+        }
+        mz_zip_reader_end(&z);
+        if (bad) { core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", rt[r].zip); remove(probe); }
+    }
+}
+
 /* ---- OpenPandora .pnd ----
    A .pnd is a squashfs image with its PXML.xml (and icon) appended. It is unpacked once into
    <save>/portux/cache/pnd/<name> (re-unpacked when the .pnd changes; files the game wrote
@@ -1141,6 +1179,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     join_path(p, sizeof p, sysroot, "firmware"); me_paths_set_runtime(ME_PATH_FIRMWARE, p);
     join_path(p, sizeof p, saveroot, "cache");   me_paths_set_runtime(ME_PATH_CACHE, p);
     stage_device_firmware(sysroot);
+    stage_gp2x_runtimes(sysroot);
     stage_maemo_debs(sysroot);
     me_save_set_base(saveroot);
     int state_n = snprintf(state_path, sizeof state_path, "%s/.libretro-state-%ld.mst",
