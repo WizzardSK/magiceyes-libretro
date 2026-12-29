@@ -409,8 +409,16 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         const char *cl = getenv("MAGICEYES_LEX_CARTLIB");
         char cp[PATH_MAX];
         if (cl && cl[0]) {
-            snprintf(cp, sizeof cp, "%s/%s", cl, strrchr(guest, '/') + 1);
-            if (stat(cp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", cp); return 1; }
+            /* only one the firmware has in neither /lib nor /usr/lib: ld.so probes /lib first, and
+               the cartridge's older libButtonMPI.so taken there lacked symbols AppManager needs */
+            const char *b = strrchr(guest, '/') + 1;
+            char fw1[PATH_MAX], fw2[PATH_MAX];
+            snprintf(fw1, sizeof fw1, "%s/lib/%s", g_rootfs, b);
+            snprintf(fw2, sizeof fw2, "%s/usr/lib/%s", g_rootfs, b);
+            snprintf(cp, sizeof cp, "%s/%s", cl, b);
+            if (stat(fw1, &s) != 0 && stat(fw2, &s) != 0 && stat(cp, &s) == 0 && S_ISREG(s.st_mode)) {
+                snprintf(out, cap, "%s", cp); return 1;
+            }
         }
     }
     if (stat(hp, &s) != 0) {
