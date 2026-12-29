@@ -29,8 +29,7 @@ int g_interp_so3 = 0;   /* PT_INTERP is ld-linux.so.3 (EABI rootfs); 0 = OABI ld
 #define INTERP_BASE 0x71000000u
 
 /* Map every PT_LOAD of an ELF image already read into `buf` at `bias`, returning the highest
-   guest end address. BSS (memsz>filesz) reads as zero because map_region hands out fresh
-   zeroed anon host memory and we only write the filesz bytes. Perms are relaxed to RWX (ld.so
+   guest end address. BSS (memsz>filesz) is zeroed explicitly. Perms are relaxed to RWX (ld.so
    mprotects later, which the engine no-ops). */
 static uint32_t map_loads(uint8_t *buf, Elf32_Ehdr *eh, uint32_t bias) {
     uint32_t max_end = 0;
@@ -42,6 +41,15 @@ static uint32_t map_loads(uint8_t *buf, Elf32_Ehdr *eh, uint32_t bias) {
         if (fsz) {
             uc_err e = uc_mem_write(g_uc, va, buf + ph[i].p_offset, fsz);
             if (e) die("uc_mem_write seg", e);
+        }
+        /* .bss must read as zero even when map_region found the range already mapped (an
+           execve over the firmware menu keeps its pages): Sachunsung's quit flag started as
+           the menu's leftover bytes and the game left before its first frame */
+        for (uint32_t z = va + fsz, ze = va + msz; z < ze; ) {
+            uint32_t n = ze - z < 4096u ? ze - z : 4096u;
+            static const uint8_t zero[4096];
+            uc_mem_write(g_uc, z, zero, n);
+            z += n;
         }
         if (va + msz > max_end) max_end = va + msz;
         if (g_trace) fprintf(stderr, "  PT_LOAD va=%08x filesz=%u memsz=%u (bias=%08x)\n",
