@@ -316,6 +316,63 @@ static void script_cp(const char *cwd, const char *a, const char *b) {
     if (o) { char buf[8192]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
     fclose(in);
 }
+/* A file copied when the destination is missing (Fenix's runtime into the game's folder) */
+static int copy_file_once(const char *src, const char *dst) {
+    struct stat st;
+    if (!stat(dst, &st)) return 0;
+    FILE *in = fopen(src, "rb"); if (!in) return -1;
+    FILE *o = fopen(dst, "wb");
+    if (o) { char buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
+    fclose(in);
+#ifndef _WIN32
+    chmod(dst, 0755);
+#endif
+    return o ? 0 : -1;
+}
+/* GP2X Fenix games: "cd runtime; ./fxi ../games/<game>/<game>.dcb". On the device the .gpe sat in
+   the fenix/ folder of Fenix's runtime package, beside runtime/ and games/; the game's zip has
+   only the .gpe and the game's folder. Give the folder a runtime/ with the installed fxi and a
+   games/ that holds the game's own folders, as the SD card had them. */
+static void stage_fenix(const char *cwd) {
+    const char *rt = getenv("MAGICEYES_GP2X_RUNTIME");
+    if (!rt || !*rt) return;
+    char src[PATH_MAX], dst[PATH_MAX];
+    struct stat st;
+    snprintf(src, sizeof src, "%s/fenix/runtime", rt);
+    if (stat(src, &st) || !S_ISDIR(st.st_mode)) return;
+    snprintf(dst, sizeof dst, "%s/runtime", cwd);
+    me_mkdirs(dst);
+    DIR *d = opendir(src);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char a[PATH_MAX], b[PATH_MAX];
+            snprintf(a, sizeof a, "%s/%s", src, e->d_name); snprintf(b, sizeof b, "%s/%s", dst, e->d_name);
+            copy_file_once(a, b);
+        }
+        closedir(d);
+    }
+#ifndef _WIN32
+    char games[PATH_MAX]; snprintf(games, sizeof games, "%s/games", cwd);
+    if (stat(games, &st)) {
+        me_mkdirs(games);
+        d = opendir(cwd);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (e->d_name[0] == '.' || !strcmp(e->d_name, "runtime") || !strcmp(e->d_name, "games")) continue;
+                char a[PATH_MAX], b[PATH_MAX];
+                snprintf(a, sizeof a, "%s/%s", cwd, e->d_name);
+                if (stat(a, &st) || !S_ISDIR(st.st_mode)) continue;
+                snprintf(a, sizeof a, "../%s", e->d_name); snprintf(b, sizeof b, "%s/%s", games, e->d_name);
+                if (symlink(a, b)) {}
+            }
+            closedir(d);
+        }
+    }
+#endif
+}
 static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *elf,
                                     int depth, char *out, size_t cap) {
     FILE *f = fopen(gpe, "r");
@@ -389,6 +446,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 if (*tok != '/' && !strchr(tok, '$')) {  /* relative only; device paths stay */
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, tok);
                     struct stat st;
+                    if (!strcmp(tok, "runtime") && stat(cand, &st)) stage_fenix(cwd);   /* GP2X Fenix */
                     if (!stat(cand, &st) && S_ISDIR(st.st_mode))
                         snprintf(cwd, PATH_MAX, "%s", cand);
                 }
@@ -826,6 +884,47 @@ static int zip_extract_in_process(const char *zip, const char *dest) {
     return rc;
 }
 
+/* BennuGD games ship their runtime as a zip beside the game ("bgd-runtime_r265GP2X.zip", and an
+   Open2x build); the player unpacked it next to the game's folder, where the launcher's
+   "PATH=../bgd-runtime" finds bgdi. Unpack the GP2X one once. */
+static void unpack_bundled_bgd(const char *root) {
+    char dirs[1][PATH_MAX]; int nd = 0;
+    snprintf(dirs[nd++], PATH_MAX, "%s", root);
+    for (int i = 0; i < nd; i++) {
+        DIR *d = opendir(dirs[i]);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            const char *n = e->d_name;
+            size_t l = strlen(n);
+            char low[256]; size_t k = 0;
+            for (; n[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)n[k]);
+            low[k] = 0;
+            if (l < 4 || strncmp(low, "bgd-runtime", 11) || strcmp(low + l - 4, ".zip") ||
+                strstr(low, "open2x")) continue;
+            char z[PATH_MAX], probe[PATH_MAX];
+            struct stat st;
+            snprintf(z, sizeof z, "%s/%s", dirs[i], n);
+            snprintf(probe, sizeof probe, "%s/bgd-runtime", dirs[i]);
+            if (!stat(probe, &st)) continue;
+            zip_extract_in_process(z, dirs[i]);
+#ifndef _WIN32
+            DIR *rd = opendir(probe);
+            if (rd) {
+                struct dirent *r;
+                while ((r = readdir(rd))) {
+                    if (r->d_name[0] == '.') continue;
+                    char f[PATH_MAX]; snprintf(f, sizeof f, "%s/%s", probe, r->d_name);
+                    chmod(f, 0755);
+                }
+                closedir(rd);
+            }
+#endif
+        }
+        closedir(d);
+    }
+}
+
 /* Extract a .zip into the host scratch dir using the already-vendored miniz implementation.
    A completion marker prevents a failed/partial extraction from being mistaken for a cache hit. */
 static int extract_zip(const char *zip, char *destbuf, size_t cap) {
@@ -843,7 +942,7 @@ static int extract_zip(const char *zip, char *destbuf, size_t cap) {
     struct stat ds, ms;
     if (!stat(destbuf, &ds) && S_ISDIR(ds.st_mode) && !stat(marker, &ms)) {
         struct gpelist gl; gl.n = 0; scan_gpe(destbuf, 4, &gl);
-        if (gl.n >= 1) return 0;
+        if (gl.n >= 1) { unpack_bundled_bgd(destbuf); return 0; }
     }
     me_mkdirs(destbuf);
     remove(marker);
@@ -852,6 +951,7 @@ static int extract_zip(const char *zip, char *destbuf, size_t cap) {
         fprintf(stderr, "portux: failed to extract '%s'\n", zip);
         return -1;
     }
+    unpack_bundled_bgd(destbuf);
     FILE *done = fopen(marker, "wb");
     if (!done) return -1;
     fputs("magiceyes zip cache v1\n", done);

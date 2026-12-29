@@ -587,6 +587,7 @@ static void stage_gp2x_runtimes(const char *sysroot) {
     static const struct { const char *zip, *strip, *marker; } rt[] = {
         { "python-gp2x-2.2.4.zip", "", "python/python" },                                       /* Python 2.4 + pygame */
         { "java-GP2X-Runtime-1.0b2.0.zip", "java-GP2X-Runtime-1.0b2.0/", "jamvm/bin/jamvm" },   /* JamVM + GNU Classpath + SDLJava */
+        { "fenixb6.zip", "", "fenix/runtime/fxi" },                                             /* Fenix 0.84b6 (fxi) */
     };
     char fwdir[PATH_MAX], dest[PATH_MAX], f[PATH_MAX], probe[PATH_MAX];
     struct stat st;
