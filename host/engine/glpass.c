@@ -152,6 +152,12 @@ static struct gsurf { int used, w, h; EGLSurface hs; uint32_t *rb; } g_surf[MAXO
 static __thread int t_ctx, t_draw, t_read;           /* guest handles current on this thread */
 static __thread struct es1 *t_emu;                  /* its ES 1 emulation, when it has one */
 static __thread EGLint t_err = EGL_SUCCESS;
+/* The last guest context made current, and whether this thread was handed a helper one: the
+   device's GLES had one context for the whole process, so a game may call GL from a thread that
+   never made a context current (T-Rex Rush loads its textures on another thread; with no host
+   context there glGenTextures gave no names and every texture was 0) */
+static int g_last_ctx;
+static __thread int t_helper;
 
 static void *G(uint32_t a) { return glp_G(a); }
 static float F(uint32_t a) { float f; memcpy(&f, &a, 4); return f; }
@@ -506,6 +512,8 @@ static uint32_t egl_call(int op, const uint32_t *a) {
             return 0;
         }
         t_ctx = (int)a[3]; t_draw = (int)a[1]; t_read = (int)a[2]; t_emu = c ? c->emu : NULL;
+        if (c) g_last_ctx = (int)a[3];
+        t_helper = 0;
         return 1;
     }
     case EGLP_GetCurrent: return a[0] == 0 ? (uint32_t)t_ctx : a[0] == 1 ? (uint32_t)t_draw : (g_init > 0 ? 1u : 0u);
@@ -592,6 +600,27 @@ static uint32_t gl_special(int op, void *fp, const uint32_t *a) {
     return 0;
 }
 
+/* a GL call on a thread without a context: a host context shared with the last one made current
+   (its textures and buffers are the same objects), on a 1x1 pbuffer, with ES 1 state of its own */
+static void adopt_context(void) {
+    struct gctx *m = ctx((uint32_t)g_last_ctx);
+    if (!m || t_helper) return;
+    t_helper = 1;   /* once per thread, also when it fails */
+    EGLint catt[] = { EGL_CONTEXT_CLIENT_VERSION, m->emu ? 2 : m->ver, EGL_NONE };
+    EGLContext h = E.CreateContext(g_hdpy, g_hcfg, m->h, catt);
+    EGLint att[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+    EGLSurface sf = h ? E.CreatePbufferSurface(g_hdpy, g_hcfg, att) : NULL;
+    if (!sf || !E.MakeCurrent(g_hdpy, sf, sf, h)) {
+        if (sf) E.DestroySurface(g_hdpy, sf);
+        if (h) E.DestroyContext(g_hdpy, h);
+        return;
+    }
+    t_ctx = g_last_ctx; t_draw = t_read = 0;
+    t_emu = m->emu ? es1_new(fn) : NULL;
+    static int said;
+    if (!said++) fprintf(stderr, "portux: GL from a thread without a context: given one shared with context %d\n", g_last_ctx);
+}
+
 long glp_syscall(uint32_t op, uint32_t argp) {
     uint32_t a[16] = { 0 };
     int n = op < GLP_NOPS ? glp_nargs[op] : 5;
@@ -610,6 +639,7 @@ long glp_syscall(uint32_t op, uint32_t argp) {
     }
     BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
     if (op < GLP_NOPS) glp_cover_call(op, a);
+    if (op < GLP_NOPS && g_init > 0 && !t_ctx && g_last_ctx && !t_helper) adopt_context();
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
     else {
         void *fp = g_init > 0 ? resolve((int)op) : NULL;
@@ -618,6 +648,13 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         else if (glp_special[op]) r = gl_special((int)op, fp, a);
         else if (!fp) r = 0;
         else r = glp_dispatch((int)op, fp, a);
+        /* a helper context's uploads are seen by the drawing context only once flushed */
+        if (t_helper && t_ctx && (op == GLP_glTexImage2D || op == GLP_glTexSubImage2D ||
+                                  op == GLP_glCompressedTexImage2D || op == GLP_glCompressedTexSubImage2D ||
+                                  op == GLP_glBufferData || op == GLP_glBufferSubData)) {
+            void (*Flush)(void) = fn("glFlush");
+            if (Flush) Flush();
+        }
     }
     BIGLOCK_LOCK();
     return (long)r;
