@@ -66,7 +66,10 @@ static void oabi_libm_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user
 
 /* Parse the just-loaded game ELF image (bias 0) and record the PLT stub address of every
    double-returning libm function it imports. ARM PLT: 20-byte header + 12-byte entries, in the
-   same order as .rel.plt, so stub[N] = .plt + 20 + N*12. */
+   same order as .rel.plt, so stub[N] = .plt + 20 + N*12. Binutils of 2005 and before wrote a
+   16-byte header and 16-byte entries (ldr ip, [pc, #4]; add ip, pc, ip; ldr pc, [ip]; .word):
+   the layout is told by the section's size, and an unknown one is left alone (the GP2X Python's
+   stubs were patched 4 bytes off, its fread stub then jumped through an instruction word). */
 void oabi_libm_scan(const uint8_t *buf, long sz) {
     g_nshim = 0;
     if (!buf || sz < (long)sizeof(Elf32_Ehdr)) return;
@@ -76,26 +79,31 @@ void oabi_libm_scan(const uint8_t *buf, long sz) {
     const Elf32_Shdr *sh = (const Elf32_Shdr *)(buf + eh->e_shoff);
     const char *shstr = (const char *)(buf + sh[eh->e_shstrndx].sh_offset);
 
-    uint32_t plt_addr = 0;
+    uint32_t plt_addr = 0, plt_size = 0;
     const Elf32_Rel *relplt = NULL; uint32_t nrel = 0;
     const Elf32_Sym *dynsym = NULL; const char *dynstr = NULL;
     for (int i = 0; i < eh->e_shnum; i++) {
         const char *nm = shstr + sh[i].sh_name;
-        if      (!strcmp(nm, ".plt"))     plt_addr = sh[i].sh_addr;
+        if      (!strcmp(nm, ".plt"))     { plt_addr = sh[i].sh_addr; plt_size = sh[i].sh_size; }
         else if (!strcmp(nm, ".rel.plt")) { relplt = (const Elf32_Rel *)(buf + sh[i].sh_offset);
                                             nrel = sh[i].sh_entsize ? sh[i].sh_size / sh[i].sh_entsize : 0; }
         else if (!strcmp(nm, ".dynsym"))  dynsym = (const Elf32_Sym *)(buf + sh[i].sh_offset);
         else if (!strcmp(nm, ".dynstr"))  dynstr = (const char *)(buf + sh[i].sh_offset);
     }
     if (!plt_addr || !relplt || !dynsym || !dynstr) return;
+    uint32_t head, step;
+    if (plt_size == 20 + nrel * 12)      { head = 20; step = 12; }
+    else if (plt_size == 16 + nrel * 16) { head = 16; step = 16; }
+    else if (plt_size == 20 + nrel * 16) { head = 20; step = 16; }
+    else return;
 
     for (uint32_t n = 0; n < nrel && g_nshim < (int)(sizeof g_shim / sizeof g_shim[0]); n++) {
         const char *nm = dynstr + dynsym[ELF32_R_SYM(relplt[n].r_info)].st_name;
         for (int f = 0; f < NFN; f++) if (!strcmp(nm, FNS[f].name)) {
-            g_shim[g_nshim].addr = plt_addr + 20 + n * 12;
+            g_shim[g_nshim].addr = plt_addr + head + n * step;
             g_shim[g_nshim].fn = f;
             g_nshim++;
-            if (g_trace) fprintf(stderr, "  [oabi-libm] shim %-6s -> plt stub %08x\n", nm, plt_addr + 20 + n * 12);
+            if (g_trace) fprintf(stderr, "  [oabi-libm] shim %-6s -> plt stub %08x\n", nm, plt_addr + head + n * step);
             break;
         }
     }
