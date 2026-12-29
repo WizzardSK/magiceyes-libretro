@@ -318,7 +318,9 @@ static void present(struct gsurf *s) {
     if (s->rb) {
         ReadPixels(0, 0, s->w, s->h, 0x1908, 0x1401, s->rb);   /* GL_RGBA, GL_UNSIGNED_BYTE */
         if (g_lf_open) {   /* LF1000 (Didj): the frame is the 3D layer, composited with the others */
-            lf_gl_frame((const uint32_t *)s->rb, s->w, s->h);
+            int vp[4] = {0, 0, 0, 0};
+            GetIntegerv(0x0BA2, vp);                        /* GL_VIEWPORT: where the game drew */
+            lf_gl_frame((const uint32_t *)s->rb, s->w, s->h, vp);
             if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, (unsigned)fbo);
             PixelStorei(0x0D05, pack);
             return;

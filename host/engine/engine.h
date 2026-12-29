@@ -270,7 +270,7 @@ long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off);
 void lf_reset(void);
 void lf_refresh(void);
 extern int g_lf_open;                    /* an LF1000 node was opened (the Didj) */
-void lf_gl_frame(const uint32_t *rgba, int w, int h);   /* glpass: the 3D layer's frame */
+void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp);   /* glpass: the 3D layer's frame */
 extern int g_lf_used;
 int dbus_is_fd(int fd);
 int dbus_socket(void);

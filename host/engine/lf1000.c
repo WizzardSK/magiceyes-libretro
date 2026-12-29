@@ -163,10 +163,11 @@ static int layer_has_picture(const struct layer *l) {
    the GA3D writes; here it is a host buffer the compositor draws in layer 1's place. Writing it
    straight to the screen instead fought the compositor's own refresh (the copyright screen left
    in the 2D layer's memory) and the menu blinked. */
-static uint16_t *g_glf; static int g_glw, g_glh;
+static uint16_t *g_glf; static int g_glw, g_glh, g_glvp[4];
 static void ga3d_idle(void);
 static void lf_present(void);
-void lf_gl_frame(const uint32_t *rgba, int w, int h) {   /* bottom row first, as glReadPixels */
+void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp) {   /* bottom row first, as glReadPixels */
+    memcpy(g_glvp, vp, sizeof g_glvp);
     int sw = w, sh = h;
     if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
     if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
@@ -223,9 +224,14 @@ static void lf_present(void) {
            (bottom left) of the screen-sized surface; that part goes into the frame's window */
         if (g_lpad && ww && wh && g_l[0].en && g_l[0].addr == g_ovl_addr &&
             ww <= (uint32_t)g_glw && wh <= (uint32_t)g_glh) {
+            /* some games (Pixar Pals) centre their viewport on the surface instead: start there */
+            uint32_t vx = 0, vy = 0;
+            if (g_glvp[2] == (int)ww && g_glvp[3] == (int)wh && g_glvp[0] >= 0 && g_glvp[1] >= 0 &&
+                (uint32_t)g_glvp[0] + ww <= (uint32_t)g_glw && (uint32_t)g_glvp[1] + wh <= (uint32_t)g_glh) {
+                vx = (uint32_t)g_glvp[0]; vy = (uint32_t)g_glvp[1]; }
             for (uint32_t y = 0; y < wh; y++)
                 memcpy(dst + (size_t)(y + wy) * GP2XSHM_MAXW + wx,
-                       g_glf + (size_t)((uint32_t)g_glh - wh + y) * g_glw, (size_t)ww * 2);
+                       g_glf + (size_t)((uint32_t)g_glh - vy - wh + y) * g_glw + vx, (size_t)ww * 2);
         } else
         for (uint32_t y = 0; y < g_scr_h; y++) {
             const uint16_t *srow = g_glf + (size_t)(y * (uint32_t)g_glh / g_scr_h) * g_glw;
