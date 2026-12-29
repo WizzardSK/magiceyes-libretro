@@ -58,6 +58,20 @@ jobs:
           name: portux-android-${{ matrix.abi }}
           path: portux_libretro_android-${{ matrix.abi }}.so
 
+  # The guest libraries the release puts into rootfs-eabi (pandora/, didj/), as an artifact, so a
+  # test build can try them before the release
+  guest-gl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi
+          bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-gl
+          path: pandora-gl
+
   # A freeware static GP2X title through the repository's tiny libretro host, on both Linux
   # architectures: frame hashes in the log, every 300th frame as an artifact.
   smoke:

@@ -171,8 +171,13 @@ static long now_ms(void) {
 }
 /* the SDL shim's audio pump (weak: a GL game without SDL has none) */
 extern void magiceyes_audio_pump(void) __attribute__((weak));
+/* LeapFrog LF2000 (Leapster GS): Brio's display module has the Nexell libEGL call it on every
+   swap, before the frame buffer is panned (BrioOpenGLConfig; the window is its argument) */
+static void (*vr5_swap_cb)(void *);
+void __vr5_set_swap_buffer_callback(void (*cb)(void *)) { vr5_swap_cb = cb; }
 EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     static long last = 0, frame_ms = -1;
+    if (vr5_swap_cb) vr5_swap_cb(s);
     EGLBoolean r = egl(EGLP_SwapBuffers, U(d), U(s), 0, 0, 0);
     if (magiceyes_audio_pump) magiceyes_audio_pump();
     if (frame_ms < 0) {   /* FAKESDL_FPS, as the SDL shim's flip */
