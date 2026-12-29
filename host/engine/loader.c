@@ -450,7 +450,11 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 if (*tok != '/' && !strchr(tok, '$')) {  /* relative only; device paths stay */
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, tok);
                     struct stat st;
-                    if (!strcmp(tok, "runtime") && stat(cand, &st)) stage_fenix(cwd);   /* GP2X Fenix */
+                    if (!strcmp(tok, "runtime")) {   /* GP2X Fenix: a zip may hold an empty runtime/ */
+                        char fx[PATH_MAX], ufx[PATH_MAX];
+                        snprintf(fx, sizeof fx, "%s/fxi", cand); snprintf(ufx, sizeof ufx, "%s/ufxi", cand);
+                        if (stat(fx, &st) && stat(ufx, &st)) stage_fenix(cwd);
+                    }
                     if (!stat(cand, &st) && S_ISDIR(st.st_mode))
                         snprintf(cwd, PATH_MAX, "%s", cand);
                 }
