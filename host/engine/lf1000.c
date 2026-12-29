@@ -167,7 +167,6 @@ static uint16_t *g_glf; static int g_glw, g_glh, g_glvp[4];
 static void ga3d_idle(void);
 static void lf_present(void);
 void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp) {   /* bottom row first, as glReadPixels */
-    memcpy(g_glvp, vp, sizeof g_glvp);
     int sw = w, sh = h;
     if (w > GP2XSHM_MAXW) w = GP2XSHM_MAXW;
     if (h > GP2XSHM_MAXH) h = GP2XSHM_MAXH;
@@ -179,8 +178,10 @@ void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp) {   /* botto
         for (int x = 0; x < w; x++, p += 4)
             d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
     }
-    if (getenv("ME_LFLOG") && (w != g_glw || h != g_glh)) fprintf(stderr, "LF gl frame %dx%d\n", w, h);
+    if (getenv("ME_LFLOG") && (w != g_glw || h != g_glh || vp[0] != g_glvp[0] || vp[1] != g_glvp[1] || vp[2] != g_glvp[2] || vp[3] != g_glvp[3]))
+        fprintf(stderr, "LF gl frame %dx%d viewport %d,%d %dx%d\n", w, h, vp[0], vp[1], vp[2], vp[3]);
     g_glw = w; g_glh = h; g_lf_used = 1;
+    memcpy(g_glvp, vp, sizeof g_glvp);
     lf_present();
 }
 static void lf_present(void) {
