@@ -225,11 +225,19 @@ static void lf_present(void) {
            (bottom left) of the screen-sized surface; that part goes into the frame's window */
         if (g_lpad && ww && wh && g_l[0].en && g_l[0].addr == g_ovl_addr &&
             ww <= (uint32_t)g_glw && wh <= (uint32_t)g_glh) {
-            /* some games (Pixar Pals) centre their viewport on the surface instead: start there */
-            uint32_t vx = 0, vy = 0;
-            if (g_glvp[2] == (int)ww && g_glvp[3] == (int)wh && g_glvp[0] >= 0 && g_glvp[1] >= 0 &&
-                (uint32_t)g_glvp[0] + ww <= (uint32_t)g_glw && (uint32_t)g_glvp[1] + wh <= (uint32_t)g_glh) {
-                vx = (uint32_t)g_glvp[0]; vy = (uint32_t)g_glvp[1]; }
+            /* some games (Pixar Pals) centre their 320x240 picture on the surface instead: the
+               margin left of the centred picture is then black from top to bottom */
+            static int centred; static unsigned cage;
+            uint32_t mx = ((uint32_t)g_glw - ww) / 2, my = ((uint32_t)g_glh - wh) / 2;
+            if (cage++ % 60 == 0) {
+                int blank = mx > 0, pic = 0;
+                for (uint32_t y = 0; blank && y < (uint32_t)g_glh; y++)
+                    for (uint32_t x = 0; x < mx; x++) if (g_glf[(size_t)y * g_glw + x]) { blank = 0; break; }
+                for (uint32_t y = my; blank && !pic && y < my + wh; y++)
+                    for (uint32_t x = mx; x < mx + ww; x++) if (g_glf[(size_t)y * g_glw + x]) { pic = 1; break; }
+                centred = blank && pic;
+            }
+            uint32_t vx = centred ? mx : 0, vy = centred ? my : 0;
             for (uint32_t y = 0; y < wh; y++)
                 memcpy(dst + (size_t)(y + wy) * GP2XSHM_MAXW + wx,
                        g_glf + (size_t)((uint32_t)g_glh - vy - wh + y) * g_glw + vx, (size_t)ww * 2);
