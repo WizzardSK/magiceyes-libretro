@@ -509,6 +509,10 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
             snprintf(d, sizeof d, "%s/Didj", g_game_root); ME_MKDIR(d);
             snprintf(d, sizeof d, "%s/Didj/Data", g_game_root); ME_MKDIR(d);
             for (int i = 0; i < 4; i++) { snprintf(d, sizeof d, "%s/Didj/Data/%d", g_game_root, i); ME_MKDIR(d); }
+            /* and the downloads' folders: CAvatars asserts ("MDLs not available for this profile")
+               when Data/Avatars is missing, which stopped Didji Racing and Jetpack Heroes */
+            static const char *const dl[] = { "Avatars", "CYO", "MDL" };
+            for (int i = 0; i < 3; i++) { snprintf(d, sizeof d, "%s/Didj/Data/%s", g_game_root, dl[i]); ME_MKDIR(d); }
             snprintf(made, sizeof made, "%s", g_game_root);
         }
         snprintf(buf, cap, "%s%s", g_game_root, guest);
