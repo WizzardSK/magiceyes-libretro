@@ -175,6 +175,17 @@ extern int g_stl_bpp;
    titles like Knight Lore) uploads a palette via the write-only PALLT port — which only
    8-bit modes ever touch — so a captured palette means the live surface is 8-bit indexed
    (320 B/row, LUT'd to RGB565). No palette => native RGB565 (640 B/row). See gp2x_mmio_palette. */
+/* Row at byte off of the framebuffer at guest g. A framebuffer in upper RAM is read through
+   g_pram, as the MLC scans physical memory: Abduction's pitch of 3200 runs its 240 rows far past
+   the 300 KB fbdev window (rows 96 on came out black, then a copy of the top). */
+static uint8_t *fb_row(uint32_t g, uint32_t off, uint32_t n) {
+    uint8_t *h = guest_to_host(g);
+    if (h && g_pram && h >= g_pram && h < g_pram + PRAM_SIZE) {
+        uint64_t at = (uint64_t)(h - g_pram) + off;
+        return at + n <= PRAM_SIZE ? g_pram + at : NULL;
+    }
+    return guest_to_host(g + off);
+}
 void present_guest(uint32_t g) {
     if (!g_shm || !g) return;
     if (getenv("ME_GP2X_FLIPLOG")) { static uint32_t last = 0; if (g != last) { last = g;
@@ -281,7 +292,7 @@ void present_guest(uint32_t g) {
         for (int y = 0; y < g_fbv_h; y++) {
             uint32_t srow = vsub ? (uint32_t)((uint64_t)y * vs / g_fb_stride) * g_fb_stride
                                  : (uint32_t)y * g_fb_stride;
-            uint8_t *src = guest_to_host(g + srow); if (!src) break;
+            uint8_t *src = fb_row(g, srow, rowb); if (!src) break;
             if (hsub) {
                 const uint16_t *s16 = (const uint16_t *)src;
                 uint16_t *r16 = (uint16_t *)row;
