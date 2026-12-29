@@ -787,8 +787,17 @@ static struct {
     uint32_t patctrl, forcolor, backcolor, size, ctrl;
 } g_blt;
 /* phys -> host pointer (regions are one contiguous host mmap, so base+offset is valid). */
-static void *phys_to_hostptr(uint32_t phys) {
-    uint32_t g; if (!phys_to_guest(phys, &g)) return NULL; return guest_to_host(g);
+/* host pointer for phys, and how many bytes of the same host allocation lie before and from it:
+   a blit stays inside them. Upper RAM is one allocation (g_pram), whatever window maps it. */
+static uint8_t *phys_window(uint32_t phys, uint64_t *before, uint64_t *after) {
+    *before = *after = 0;
+    if (g_pram && phys >= PRAM_BASE && phys - PRAM_BASE < PRAM_SIZE) {
+        *before = phys - PRAM_BASE; *after = PRAM_SIZE - *before;
+        return g_pram + *before;
+    }
+    uint32_t g; if (!phys_to_guest(phys, &g)) return NULL;
+    uint8_t *h = guest_to_host(g); if (h) *after = guest_span(g);
+    return h;
 }
 /* MESGCTRL bits 0-7 are a Windows-style ROP3 over pattern (solid forecolor), source and
    destination: 0xcc copy, 0xf0 fill, 0xaa leave the destination (Abduction issues those). */
@@ -811,26 +820,32 @@ static void blit_exec(void) {
     uint32_t transpc = ctrl >> MESG_B_TRANSP_SHIFT;
     int dbpp = (g_blt.dstctrl & MESG_B_DSTBPP16) ? 16 : 8, dbytes = dbpp / 8;
     uint32_t dpixoff = (dbpp == 16) ? ((g_blt.dstctrl >> 4) & 1) : ((g_blt.dstctrl >> 3) & 3);
-    uint8_t *dst = phys_to_hostptr(g_blt.dstaddr & ~3u);
-    uint32_t dstride = g_blt.dststride;
+    uint64_t dlo, dhi, slo = 0, shi = 0;
+    uint8_t *dst = phys_window(g_blt.dstaddr & ~3u, &dlo, &dhi);
+    int32_t dstride = (int32_t)g_blt.dststride;   /* negative: drawn bottom-up (Abduction) */
     const char *why = "ok";
     uint32_t rop = ctrl & 0xff;
     if (rop == 0xaa) goto done;                          /* destination unchanged */
     if (!dst) { why = "dst-unmapped"; goto done; }
-    dst += dpixoff * dbytes;
+    dst += dpixoff * dbytes; dlo += dpixoff * dbytes; dhi -= dhi < dpixoff * dbytes ? dhi : dpixoff * dbytes;
     if (g_blt.srcctrl & MESG_B_SRCENB) {                 /* copy blit */
         if (!(g_blt.srcctrl & MESG_B_INVIDEO)) { why = "fifo-src"; goto done; }
         int sbpp = (g_blt.srcctrl & MESG_B_SRCBPP16) ? 16
                  : (g_blt.srcctrl & MESG_B_SRCBPP1)  ? 1 : 8;
         if (sbpp != dbpp) { why = "bpp-mismatch"; goto done; }
         uint32_t spixoff = (sbpp == 16) ? ((g_blt.srcctrl >> 4) & 1) : ((g_blt.srcctrl >> 3) & 3);
-        uint8_t *src = phys_to_hostptr(g_blt.srcaddr & ~3u);
+        uint8_t *src = phys_window(g_blt.srcaddr & ~3u, &slo, &shi);
         if (!src) { why = "src-unmapped"; goto done; }
-        src += spixoff * dbytes;
-        uint32_t sstride = g_blt.srcstride;
+        src += spixoff * dbytes; slo += spixoff * dbytes; shi -= shi < spixoff * dbytes ? shi : spixoff * dbytes;
+        int32_t sstride = (int32_t)g_blt.srcstride;
         for (uint32_t y = 0; y < h; y++) {
-            uint8_t *drow = dst + (size_t)y * dstride;
-            const uint8_t *srow = src + (size_t)y * sstride;
+            /* a row outside its memory is dropped: the strides were taken as unsigned, and a
+               bottom-up blit (stride -3200) wrote 4 GiB past the frame: a host fault */
+            int64_t dr = (int64_t)y * dstride, sr = (int64_t)y * sstride;
+            if (dr < -(int64_t)dlo || dr + (int64_t)w * dbytes > (int64_t)dhi ||
+                sr < -(int64_t)slo || sr + (int64_t)w * dbytes > (int64_t)shi) { why = "overrun"; break; }
+            uint8_t *drow = dst + dr;
+            const uint8_t *srow = src + sr;
             if (dbpp == 16) {
                 uint16_t *dp = (uint16_t *)drow; const uint16_t *sp = (const uint16_t *)srow;
                 for (uint32_t x = 0; x < w; x++) { uint16_t p = sp[x];
@@ -845,7 +860,9 @@ static void blit_exec(void) {
     } else {                                             /* solid fill (forcolor) */
         uint32_t fc = g_blt.forcolor;
         for (uint32_t y = 0; y < h; y++) {
-            uint8_t *drow = dst + (size_t)y * dstride;
+            int64_t dr = (int64_t)y * dstride;
+            if (dr < -(int64_t)dlo || dr + (int64_t)w * dbytes > (int64_t)dhi) { why = "overrun"; break; }
+            uint8_t *drow = dst + dr;
             if (rop != 0xf0) {   /* a ROP that reads the destination; the source is off */
                 if (dbpp == 16) { uint16_t *dp = (uint16_t *)drow;
                                   for (uint32_t x = 0; x < w; x++) dp[x] = (uint16_t)rop3(rop, fc, 0, dp[x]); }
@@ -859,8 +876,9 @@ done:
     if (why[0] != 'o' /* != "ok" */)   /* a blit op we couldn't execute (fifo-src, bpp-mismatch, ...) */
         me_report(MR_UNSUPPORTED_BLIT, 0, why, 0);
     if (getenv("ME_GP2X_BLITLOG"))
-        fprintf(stderr, "  BLIT %s: dst=%08x(+%u) %ux%u dbpp=%d src=%08x sctrl=%08x ctrl=%08x fc=%08x\n",
-                why, g_blt.dstaddr, dpixoff, w, h, dbpp, g_blt.srcaddr, g_blt.srcctrl, ctrl, g_blt.forcolor);
+        fprintf(stderr, "  BLIT %s: dst=%08x(+%u) %ux%u dbpp=%d src=%08x sctrl=%08x ctrl=%08x fc=%08x ds=%d ss=%d\n",
+                why, g_blt.dstaddr, dpixoff, w, h, dbpp, g_blt.srcaddr, g_blt.srcctrl, ctrl, g_blt.forcolor,
+                (int)g_blt.dststride, (int)g_blt.srcstride);
 }
 void gp2x_blitter_write(uint32_t off, uint32_t val, int size) {
     (void)size;
