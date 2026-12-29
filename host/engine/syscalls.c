@@ -2568,7 +2568,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                          ms.st_mode = S_IFREG | 0644; ms.st_size = m->len; free(m->data); m->used = 0;
                          fill_stat64(a1, &ms); return 0; }
                char hp[PATH_MAX]; resolve_io(p, 0, hp, sizeof hp);
-               ok = (nr == 196) ? lstat(hp, &s) : stat(hp, &s);
+               /* lstat follows a symlink as stat does: readlink shows the guest no symlinks, and a
+                  host one on the way (the VCS's /home/wizzard/share) made glibc's realpath fail on
+                  the EINVAL: BennuGD's bgdi then copied its path to NULL. A dangling link is
+                  still reported as a link. */
+               ok = stat(hp, &s);
+               if (ok && nr == 196) ok = lstat(hp, &s);
                if (!ok && s.st_ino == 0) s.st_ino = path_ino(hp);       /* Win: synth unique inode */
         }
         if (g_trace && nr != 197) fprintf(stderr, "  stat64 '%s' -> %s\n", p, ok ? "FAIL" : "ok");
