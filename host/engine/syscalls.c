@@ -2255,9 +2255,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         double dur = 0.02;                 /* no timeout (parked thread): park ~20ms, then re-select */
         if (tmo) { uint32_t tv[2] = {0, 0}; uc_mem_read(g_uc, tmo, tv, 8);
                    dur = (double)tv[0] + (double)tv[1] * 1e-6; }
+        double asked = dur;
         if (dur > 0.1) dur = 0.1;
         if (dur <= 0) dur = 0.001;          /* zero-timeout poll: a 1ms yield avoids pinning a core */
-        if (dsp_wait && dsp_wait * 1e-6 < dur) {   /* a fragment frees before the timeout */
+        /* a fragment frees before the timeout: wait for it even past the 0.1 s cap. SDL's OSS
+           driver selects with 10 s and takes 0 as a dead driver ("Audio timeout - buggy audio
+           driver? (disabled)"): Znumbers lost its sound thread and quit */
+        if (dsp_wait && dsp_wait * 1e-6 < asked) {
             BIGLOCK_UNLOCK(); me_guest_usleep(dsp_wait); BIGLOCK_LOCK();
             if (dsp_write_wait_us()) return 0;
             uint32_t w = 0, at = wr + (uint32_t)(dsp_fd / 32) * 4;
