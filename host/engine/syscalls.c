@@ -1890,6 +1890,15 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);
+        /* terminal ioctls (TCGETS, TCGETA, TIOCGWINSZ) on a plain file: not a terminal. isatty()
+           of every file was true, and Python ran a script file as an interactive session, which
+           reads its lines from stdin (the GP2X Python games sat at ">>>") */
+        if ((a1 == 0x5401 || a1 == 0x5405 || a1 == 0x5413) && !t) {
+            struct stat st;
+            if (memfd_get((int)a0) ||
+                (hostfd_guest_owned((int)a0) && fstat((int)a0, &st) == 0 && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))))
+                return LERR(ENOTTY);
+        }
         /* FIONREAD on a file: the bytes left to read. The Didj copies a cartridge's icon to
            /Didj/Data/GameIcons by asking FIONREAD how much to copy; 0 gave an empty icon, and
            the next screen that showed it (My Didj) failed its PNG load and powered down. */
