@@ -657,6 +657,9 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         }
     }
     BIGLOCK_LOCK();
+    static int trace_ret = -1;   /* ME_GLPASS_TRACE_RET=1: and what each call returned */
+    if (trace_ret < 0) trace_ret = getenv("ME_GLPASS_TRACE_RET") ? 1 : 0;
+    if (trace_ret) fprintf(stderr, "[glpass]   -> %x (ctx %d emu %d)\n", r, t_ctx, t_emu != NULL);
     return (long)r;
 }
 #else
