@@ -347,6 +347,7 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         memcpy(m->appso, p, n); m->appso[n] = 0;
     }
     if (strstr(t, "Device=\"LeapsterGSExplorer\"")) m->device = 3;   /* the Leapster GS (LF2000) */
+    else if (strstr(t, "Device=\"LeapPad2Explorer\"")) m->device = 4;   /* the LeapPad2 (LF2000) */
     else if (strstr(t, "Device=\"LeapsterExplorer\"")) m->device = 1;
     else if (strstr(t, "Device=\"LeapPadExplorer\"")) m->device = 2;
     /* no Device line (I Spy Spooky Mansion, a MULT package): the PackageID's prefix says it;
@@ -355,6 +356,7 @@ static int lex_meta_cb(void *ud, const char *path, int type, const char *link,
         if (!strncmp(m->pkg, "GAM2-", 5)) m->device = 3;
         else if (!strncmp(m->pkg, "LST3-", 5) || !strncmp(m->pkg, "MULT-", 5)) m->device = 1;
         else if (!strncmp(m->pkg, "LPAD-", 5)) m->device = 2;
+        else if (!strncmp(m->pkg, "PAD2-", 5) || !strncmp(m->pkg, "PADS-", 5)) m->device = 4;
     }
     free(t);
     return 0;
@@ -405,6 +407,11 @@ int lex_is_package(const char *path) {
     if (n < 4 || strcasecmp(path + n - 4, ".tar")) return 0;
     struct lex_meta m;
     return lex_scan(path, &m) ? m.device : 0;
+}
+/* a PADS package: the LeapPad2 family's, whatever its Device line says (Finding Dory: LeapsterExplorer) */
+int lex_is_pads(const char *path) {
+    struct lex_meta m;
+    return lex_scan(path, &m) && !strncmp(m.pkg, "PADS-", 5);
 }
 struct lex_x { const char *dir; int bad, files; };
 static int lex_want_all(void *ud, const char *path) { (void)ud; (void)path; return 1; }

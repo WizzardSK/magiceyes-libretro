@@ -1323,6 +1323,7 @@ static void lf_base_device(mz_zip_archive *z, char *dev, size_t n) {
     }
     mz_free(t);
 }
+/* kind 0: the Leapster Explorer, 1: the Leapster GS, 2: the LeapPad2 */
 static int lf_base_is(const char *file, int gs) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
@@ -1330,13 +1331,15 @@ static int lf_base_is(const char *file, int gs) {
     if (yes) {
         char dev[64]; lf_base_device(&z, dev, sizeof dev);
         int is_gs = !strcmp(dev, "LeapsterGSExplorer");
-        yes = gs ? is_gs : (!is_gs && strcmp(dev, "LeapPad2Explorer") && strcmp(dev, "LeapPadUltra"));
+        int is_pad2 = !strcmp(dev, "LeapPad2Explorer");
+        yes = gs == 2 ? is_pad2 : gs ? is_gs : (!is_gs && !is_pad2 && strcmp(dev, "LeapPadUltra"));
     }
     mz_zip_reader_end(&z);
     return yes;
 }
 int fw_is_lexplorer(const char *file) { return lf_base_is(file, 0); }
 int fw_is_lgs(const char *file) { return lf_base_is(file, 1); }
+int fw_is_lpad2(const char *file) { return lf_base_is(file, 2); }
 /* LeapPad Explorer: "FW Base.lfp" of its 2.4.10 update, a zip holding firmware/sd/2ext4/3/rfs,
    the root filesystem as a tar (the device's ext4 partition). The rest is the Explorer's. */
 static int lpad_find(mz_zip_archive *z) {
@@ -1385,6 +1388,11 @@ int fw_stage_lgs(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 0);
     return rc ? rc : lf_finish(file, destdir, "LUCY", "LEX", 320, 240);
 }
+/* LeapPad2 (LF2000, platform VALENCIA, 480x272): its Firmware-Base, laid out as the GS's */
+int fw_stage_lpad2(const char *file, const char *destdir) {
+    int rc = lf_stage_root(file, destdir, 0);
+    return rc ? rc : lf_finish(file, destdir, "VALENCIA", "LPAD", 480, 272);
+}
 int fw_stage_lpad(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 1);
     return rc ? rc : lf_finish(file, destdir, "Madrid", "LPAD", 480, 272);
@@ -1424,7 +1432,9 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
         { "sys/class/graphics/fb1/name", "nx-fb 1\n" },
         { "sys/class/graphics/fb2/name", "nx-fb 2\n" },
     };
+    int lf2000 = !strcmp(platform, "LUCY") || !strcmp(platform, "VALENCIA");
     for (size_t k = 0; k < sizeof sysfs / sizeof sysfs[0]; k++) {
+        if (!lf2000 && !strncmp(sysfs[k][0], "sys/class/graphics", 18)) continue;   /* the LF1000's libDisplay would take fbdev too */
         snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
         write_file(a, (const unsigned char *)sysfs[k][1], strlen(sysfs[k][1]));
     }

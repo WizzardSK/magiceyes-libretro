@@ -55,11 +55,13 @@ static uint32_t lf_phys(uint32_t a) { return (a & 0xf0000000u) == 0x20000000u ? 
    eight screens of memory each to pan through), and fb2, the video layer (YV12, 4096 bytes per
    line, Cb at +2048 beside Y, Cr under it; its physical address carries bit 29). Each has its own
    memory, here at fixed places in the frame buffer region. */
-static int lf2k(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && !strcasecmp(d, "lgs"); }
-#define LF2K_W 320
-#define LF2K_H 240
-static const uint32_t lf2k_off[NLAYER] = { 0, 0x300000, 0x600000 };
-static const uint32_t lf2k_len[NLAYER] = { LF2K_W * LF2K_H * 8 * 4, LF2K_W * LF2K_H * 8 * 4, 4096 * 512 };
+/* the Leapster GS (320x240) and the LeapPad2 (480x272) */
+static int lf2k_pad2(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && !strcasecmp(d, "lpad2"); }
+static int lf2k(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && (!strcasecmp(d, "lgs") || lf2k_pad2()); }
+#define LF2K_W (lf2k_pad2() ? 480 : 320)
+#define LF2K_H (lf2k_pad2() ? 272 : 240)
+static const uint32_t lf2k_off[NLAYER] = { 0, 0x500000, 0xa00000 };   /* room for 480x272x4, 8 screens */
+#define LF2K_LEN(n) ((n) == 2 ? 4096u * 512u : (uint32_t)(LF2K_W * LF2K_H * 8 * 4))
 struct lf2kfb { uint32_t xres, yres, bpp, xoff, yoff, nonstd; };
 static struct lf2kfb g_f[NLAYER];
 static uint32_t lf2k_line(int n) { return n == 2 ? 4096u : g_f[n].xres * (g_f[n].bpp / 8); }
@@ -372,7 +374,7 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
     case 0x4602: {                                                   /* FBIOGET_FSCREENINFO */
         uint8_t b[68]; memset(b, 0, sizeof b);
         snprintf((char *)b, 16, "nx-fb %d", n);
-        uint32_t start = FB_PHYS + lf2k_off[n] | (n == 2 ? 0x20000000u : 0), len = lf2k_len[n], line = lf2k_line(n);
+        uint32_t start = FB_PHYS + lf2k_off[n] | (n == 2 ? 0x20000000u : 0), len = LF2K_LEN(n), line = lf2k_line(n);
         memcpy(b + 16, &start, 4); memcpy(b + 20, &len, 4);
         uint32_t type = n == 2 ? 1 : 0, visual = 2; memcpy(b + 24, &type, 4); memcpy(b + 32, &visual, 4);
         uint16_t one = 1; memcpy(b + 36, &one, 2); memcpy(b + 38, &one, 2);
@@ -408,8 +410,8 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
     return -25;
 }
 long lf_fb_mmap(int n, uint32_t len, uint64_t off) {
-    if (n < 0 || n >= NLAYER || off >= lf2k_len[n]) return -22L;
-    if (off + len > lf2k_len[n]) len = (uint32_t)(lf2k_len[n] - off);
+    if (n < 0 || n >= NLAYER || off >= LF2K_LEN(n)) return -22L;
+    if (off + len > LF2K_LEN(n)) len = (uint32_t)(LF2K_LEN(n) - off);
     return lf_mmap(0, len, 0, FB_PHYS + lf2k_off[n] + off);
 }
 

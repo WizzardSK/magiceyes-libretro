@@ -441,6 +441,31 @@ static void stage_device_firmware(const char *sysroot) {
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
         }
     }
+    {   /* LeapPad2: its Firmware Base (PAD2-*.lfp or "Firmware Base.lfp") and packages in firmware/lpad2 */
+        char f[PATH_MAX] = "", dir[PATH_MAX], dest[PATH_MAX];
+        snprintf(dest, sizeof dest, "%s/fw/lpad2/LF/Bulk/LanguagePack_en/meta.inf", fwdir);
+        snprintf(dir, sizeof dir, "%s/lpad2", fwdir);
+        DIR *pd = stat(dest, &st) != 0 ? opendir(dir) : NULL;
+        if (pd) {
+            struct dirent *pe;
+            while ((pe = readdir(pd)) != NULL) {
+                size_t l = strlen(pe->d_name);
+                if (l < 4 || strcasecmp(pe->d_name + l - 4, ".lfp")) continue;
+                snprintf(f, sizeof f, "%s/%s", dir, pe->d_name);
+                if (fw_is_lpad2(f)) break;
+                f[0] = 0;
+            }
+            closedir(pd);
+        }
+        if (f[0]) {
+            snprintf(dest, sizeof dest, "%s/fw/lpad2", fwdir);
+            core_log(RETRO_LOG_INFO, "portux: installing the LeapPad2 firmware from %s\n", f);
+            int r = fw_stage_lpad2(f, dest);
+            if (r == 0) core_log(RETRO_LOG_INFO, "portux: lpad2 firmware ready\n");
+            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the LeapPad2 firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
+            else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        }
+    }
     DIR *d = opendir(fwdir);
     if (!d) return;
     struct dirent *e;
@@ -1269,6 +1294,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         char fwgs[PATH_MAX]; struct stat gst;
         join_path(fwgs, sizeof fwgs, sysroot, "firmware/fw/lgs/LF/Base/bin/AppManager");
         if (lex_kind == 1 && gs && *gs == '1' && stat(fwgs, &gst) == 0) lex_kind = 3;
+        /* a PADS package (Finding Dory) runs on the LeapPad2 family only: it refuses Emerald, LUCY, Madrid */
+        join_path(fwgs, sizeof fwgs, sysroot, "firmware/fw/lpad2/LF/Base/bin/AppManager");
+        if (lex_kind && lex_is_pads(gpath) && stat(fwgs, &gst) == 0) lex_kind = 4;
     }
     if (lex_kind) {
         /* a Leapster Explorer game: the firmware's AppManager runs it straight away (its menu when the
@@ -1280,15 +1308,17 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
                program looking for one lists /LF/Bulk/ProgramFiles, which shows the game's folder */
             char pf[PATH_MAX];
             join_path(pf, sizeof pf, sysroot, lex_kind == 2 ? "firmware/fw/lpad/LF/Bulk/ProgramFiles" :
-                      lex_kind == 3 ? "firmware/fw/lgs/LF/Bulk/ProgramFiles" : "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
+                      lex_kind == 3 ? "firmware/fw/lgs/LF/Bulk/ProgramFiles" : lex_kind == 4 ? "firmware/fw/lpad2/LF/Bulk/ProgramFiles" :
+                      "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
             lex_add_apps(pf, apps);
         }
         join_path(content_path, sizeof content_path, sysroot,
                   lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" :
-                  lex_kind == 3 ? "firmware/fw/lgs/LF/Base/bin/AppManager" : "firmware/fw/lexplorer/LF/Base/bin/AppManager");
+                  lex_kind == 3 ? "firmware/fw/lgs/LF/Base/bin/AppManager" : lex_kind == 4 ? "firmware/fw/lpad2/LF/Base/bin/AppManager" :
+                  "firmware/fw/lexplorer/LF/Base/bin/AppManager");
         me_setenv("MAGICEYES_LEX_APPS", apps);
         if (launch[0]) me_setenv("MAGICEYES_LEX_LAUNCH", launch);
-        me_setenv("MAGICEYES_DEVICE", lex_kind == 2 ? "lpad" : lex_kind == 3 ? "lgs" : "lexplorer");
+        me_setenv("MAGICEYES_DEVICE", lex_kind == 2 ? "lpad" : lex_kind == 3 ? "lgs" : lex_kind == 4 ? "lpad2" : "lexplorer");
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "opk")) {

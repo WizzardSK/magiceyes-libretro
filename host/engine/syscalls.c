@@ -57,7 +57,7 @@ static void guest_tmp_base(char *out, size_t cap) {
         inited = 1;
         {   /* Leapster Explorer: its mount script signals the user partition is mounted */
             const char *dv = getenv("MAGICEYES_DEVICE");
-            if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad"))) {
+            if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2") || !strcasecmp(dv, "lpad"))) {
                 char p[PATH_MAX]; snprintf(p, sizeof p, "%s/bulk_ready", base);
                 FILE *f = fopen(p, "wb"); if (f) fclose(f);
                 /* a game started directly (CleanLaunch=1 in its meta.inf) is loaded only while
@@ -163,7 +163,7 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs" };
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2" };
         for (int d = 0; d < (int)(sizeof dev / sizeof dev[0]); d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
@@ -204,14 +204,14 @@ static int cand_device_mismatch(int i) {
             if (strstr(p, fw)) return 1;
         }
         return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL ||
-               strstr(p, "/fw/lpad") != NULL || strstr(p, "/fw/lgs") != NULL;
+               strstr(p, "/fw/lpad") != NULL || strstr(p, "/fw/lgs") != NULL || strstr(p, "/fw/lpad2") != NULL;
     }
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */
         const char *d = getenv("MAGICEYES_DEVICE"), *want = "miyoo";
-        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer") || !strcasecmp(d, "lgs") || !strcasecmp(d, "lpad"))) want = d;
-        static const char *const uc[] = { "miyoo", "didj", "lexplorer", "lpad", "lgs" };
+        if (d && (!strcasecmp(d, "didj") || !strcasecmp(d, "lexplorer") || !strcasecmp(d, "lgs") || !strcasecmp(d, "lpad2") || !strcasecmp(d, "lpad"))) want = d;
+        static const char *const uc[] = { "miyoo", "didj", "lexplorer", "lpad", "lgs", "lpad2" };
         char fw[32];
         for (int k = 0; k < (int)(sizeof uc / sizeof uc[0]); k++) {
             if (!strcasecmp(uc[k], want)) continue;
@@ -358,7 +358,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     {   /* LeapFrog Didj: its GLES library (the 3D engine's driver) is glpass, from rootfs-eabi/didj */
         const char *b = strrchr(guest, '/');
         const char *dv = getenv("MAGICEYES_DEVICE");
-        int gs = dv && !strcasecmp(dv, "lgs");   /* the Leapster GS: its Nexell EGL/GLES and VR5 driver too */
+        int gs = dv && (!strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2"));   /* the Leapster GS: its Nexell EGL/GLES and VR5 driver too */
         if (b && (!strcmp(b, "/libopengles_lite.so") ||
                   (gs && (!strncmp(b, "/libEGL.so", 10) || !strncmp(b, "/libGLESv1_CM.so", 16) || !strcmp(b, "/libvr5.so"))))) {
             rootfs_build_cands();
@@ -381,7 +381,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         /* LeapFrog (Didj, Leapster Explorer): only the firmware dir's sysfs stubs; the host's
            /sys/class/graphics made the Explorer's Brio take its fbdev display path */
         const char *dv = getenv("MAGICEYES_DEVICE");
-        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
+        if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
     }
     if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
@@ -551,7 +551,8 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     {   /* the Leapster GS: the packages its firmware needs in /LF/Bulk/Downloads (the compatibility
            and patch lists, GAM2-...) are installed with the firmware; only the rest is the user's */
         const char *dv = getenv("MAGICEYES_DEVICE");
-        if (dv && !strcasecmp(dv, "lgs") && !strncmp(guest, "/LF/Bulk/Downloads/GAM2-", 24)) return guest;
+        if (dv && ((!strcasecmp(dv, "lgs") && !strncmp(guest, "/LF/Bulk/Downloads/GAM2-", 24)) ||
+                   (!strcasecmp(dv, "lpad2") && (!strncmp(guest, "/LF/Bulk/Downloads/PAD2-", 24) || !strncmp(guest, "/LF/Bulk/Downloads/PADS-", 24))))) return guest;
     }
     if ((!strncmp(guest, "/LF/Bulk/", 9) && (!strncmp(guest + 9, "Data", 4) || !strncmp(guest + 9, "Downloads", 9) ||
                                              !strncmp(guest + 9, "settings.cfg", 12))) ||   /* and settings.cfg(.XXXXXX) */
@@ -567,7 +568,7 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
             char d[PATH_MAX];
             for (int i = 0; i < 10; i++) { snprintf(d, sizeof d, "%s%s", g_game_root, sub[i]); ME_MKDIR(d); }
             const char *dv = getenv("MAGICEYES_DEVICE");
-            if (dv && !strcasecmp(dv, "lgs")) {
+            if (dv && (!strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2"))) {
                 /* the Leapster GS takes its locale from the manufacturing data in NOR flash when
                    settings.cfg has none; without either an empty string's at() threw */
                 struct stat cs; snprintf(d, sizeof d, "%s/LF/Bulk/settings.cfg", g_game_root);
