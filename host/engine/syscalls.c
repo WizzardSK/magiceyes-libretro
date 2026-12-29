@@ -463,6 +463,33 @@ static int me_mount_resolve(const char *guest, char *out, size_t cap) {
     return 1;
 }
 
+/* GP2X: where a /mnt/sd path (rest = what follows /mnt/sd) is on the host, when root (the game's
+   folder) has no such file: scripts name the game's folder by its place on the SD card
+   (/mnt/sd/balluz/..., /mnt/sd/jamvm/Boomshine2x/...), so a path holding the folder's name maps the
+   remainder onto the folder; and the runtimes a player installed on the SD card (Python at
+   /mnt/sd/python, JamVM at /mnt/sd/jamvm) come from MAGICEYES_GP2X_RUNTIME, their files and the
+   ones they look for under their dirs. Returns 1 with out set, else 0 (root + rest). */
+int me_sd_lookup(const char *root, const char *rest, char *out, size_t cap) {
+    struct stat st;
+    if (g_device != 0 || !root || !root[0]) return 0;
+    snprintf(out, cap, "%s%s", root, rest);
+    if (stat(out, &st) == 0) return 1;
+    const char *rb = strrchr(root, '/'); rb = rb ? rb + 1 : root;
+    size_t rl = strlen(rb);
+    for (const char *c = rest; c && *c; c = strchr(c + 1, '/')) {
+        if (*c != '/' || strncasecmp(c + 1, rb, rl) || (c[1 + rl] && c[1 + rl] != '/')) continue;
+        snprintf(out, cap, "%s%s", root, c + 1 + rl);
+        if (stat(out, &st) == 0) return 1;
+    }
+    const char *rt = getenv("MAGICEYES_GP2X_RUNTIME");
+    if (!rt || !rt[0] || rest[0] != '/' || !rest[1]) return 0;
+    char top[PATH_MAX]; const char *e = strchr(rest + 1, '/');
+    snprintf(top, sizeof top, "%s%.*s", rt, e ? (int)(e - rest) : (int)strlen(rest), rest);
+    if (stat(top, &st) != 0) return 0;
+    snprintf(out, cap, "%s%s", rt, rest);
+    return 1;
+}
+
 /* Standalone (non-firmware) runs: treat the device SD/NAND mounts as the game's own directory.
    Titles hardcode /mnt/sd/... for caches and saves (GLBasic's shoebox runtime unpacks its .sbx
    assets to the SD root and reads them back); with no mapping those opens fail on the host and
@@ -605,6 +632,7 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         if (!rest && !strncmp(guest, "/root", 5) && (guest[5] == 0 || guest[5] == '/')) rest = guest + 5;
     }
     if (!rest) return guest;
+    if (!strncmp(guest, "/mnt/sd", 7) && me_sd_lookup(g_game_root, rest, buf, cap)) return buf;
     snprintf(buf, cap, "%s%s", g_game_root, rest);
     return buf;
 }

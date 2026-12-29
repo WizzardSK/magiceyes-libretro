@@ -41,7 +41,8 @@ char g_script_libdirs[512] = {0};
    that kept the baseline HOME=/tmp found no write dir (Solarus: std::string(NULL), abort). */
 char g_script_env[1024] = {0};
 static void note_env_assign(const char *tok) {
-    static const char *const vars[] = { "HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=" };
+    static const char *const vars[] = { "HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=",
+                                        "PYTHONHOME=", "PYTHONPATH=" };   /* GP2X Python games */
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
         size_t n = strlen(vars[i]);
         if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;
@@ -208,8 +209,12 @@ static void note_libdir_assign(const char *tok, const char *cwd, struct gpelist 
     char comps[256]; snprintf(comps, sizeof comps, "%s", val);
     char *save = NULL;
     for (char *c = strtok_r(comps, ":", &save); c; c = strtok_r(NULL, ":", &save)) {
-        if (!*c || strchr(c, '$') || *c == '/') continue;   /* $VAR refs + device-absolute dirs */
+        if (!*c || strchr(c, '$')) continue;   /* $VAR refs */
         char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, c);
+        if (*c == '/') {   /* device-absolute dirs: only the SD card's (a runtime's libraries) */
+            if (strncmp(c, "/mnt/sd/", 8) || !g_launcher_dir[0] ||
+                !me_sd_lookup(g_launcher_dir, c + 7, cand, sizeof cand)) continue;
+        }
         struct stat st;
         if (stat(cand, &st) || !S_ISDIR(st.st_mode)) continue;
         scan_runnable_elf(cand, 0, elf);
@@ -219,6 +224,44 @@ static void note_libdir_assign(const char *tok, const char *cwd, struct gpelist 
             snprintf(g_script_libdirs + used, sizeof g_script_libdirs - used,
                      "%s%s", used ? ":" : "", cand);
     }
+}
+
+/* The script's own variables (Q=/mnt/sd/jamvm, PYTHONHOME=/mnt/sd/python), for $Q and ${Q} in
+   its later lines; a ...PATH variable it never set is empty (PYTHONPATH=...:$PYTHONPATH). HOME is
+   left as written: expand_home and `cd $HOME` read it. Reset per launcher (resolve_script). */
+static char s_var_name[24][32], s_var_val[24][512];
+static int s_nvars;
+static void script_var_note(const char *tok) {
+    const char *eq = strchr(tok, '=');
+    if (!eq || eq == tok || (size_t)(eq - tok) >= sizeof s_var_name[0]) return;
+    for (const char *c = tok; c < eq; c++)
+        if (!(*c == '_' || (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (c > tok && *c >= '0' && *c <= '9'))) return;
+    int i = 0;
+    while (i < s_nvars && (strlen(s_var_name[i]) != (size_t)(eq - tok) || strncmp(s_var_name[i], tok, (size_t)(eq - tok)))) i++;
+    if (i == s_nvars) { if (s_nvars == 24) return; s_nvars++; }
+    snprintf(s_var_name[i], sizeof s_var_name[i], "%.*s", (int)(eq - tok), tok);
+    const char *v = eq + 1; size_t vl = strlen(v);
+    if (vl >= 2 && (*v == '"' || *v == '\'') && v[vl - 1] == *v) { v++; vl -= 2; }
+    snprintf(s_var_val[i], sizeof s_var_val[i], "%.*s", (int)vl, v);
+}
+static void script_vars_expand(char *line, size_t cap) {
+    char out[512]; size_t o = 0;
+    for (const char *p = line; *p && o < sizeof out - 1; ) {
+        if (*p != '$') { out[o++] = *p++; continue; }
+        const char *n = p + 1; int br = *n == '{'; if (br) n++;
+        const char *e = n;
+        while (*e == '_' || (*e >= 'A' && *e <= 'Z') || (*e >= 'a' && *e <= 'z') || (e > n && *e >= '0' && *e <= '9')) e++;
+        size_t nl = (size_t)(e - n);
+        if (!nl || (br && *e != '}') || (nl == 4 && !strncmp(n, "HOME", 4))) { out[o++] = *p++; continue; }
+        const char *val = NULL;
+        for (int i = 0; i < s_nvars; i++) if (strlen(s_var_name[i]) == nl && !strncmp(s_var_name[i], n, nl)) val = s_var_val[i];
+        if (!val && nl >= 4 && !strncmp(e - 4, "PATH", 4)) val = "";
+        if (!val) { out[o++] = *p++; continue; }
+        for (const char *v = val; *v && o < sizeof out - 1; ) out[o++] = *v++;
+        p = e + br;
+    }
+    out[o] = 0;
+    snprintf(line, cap, "%s", out);
 }
 
 /* If the matched binary is BennuGD's bgdi and the script's args were all shell variables we
@@ -301,6 +344,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 else continue;
             }
         }
+        script_vars_expand(line, sizeof line);
         char assign_var[64] = "";
         for (char *tok = strtok_r(line, ME_SCRIPT_SEP, &save); tok;
              tok = strtok_r(NULL, ME_SCRIPT_SEP, &save)) {
@@ -310,7 +354,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                XDG dirs that end in the game's name, which matched the binary by basename */
             if (was_assign) {   /* rejoin VAR= with its quoted value for LD_LIBRARY_PATH="./lib" */
                 char joined[600]; snprintf(joined, sizeof joined, "%s%s", assign_var, tok);
-                was_assign = 0; note_libdir_assign(joined, cwd, elf); note_env_assign(joined); continue;
+                was_assign = 0; note_libdir_assign(joined, cwd, elf); note_env_assign(joined); script_var_note(joined); continue;
             }
             if (was_cd) {                              /* the dir operand of a `cd` */
                 was_cd = 0;
@@ -326,6 +370,13 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s%s", g_launcher_dir, rest ? rest : "");
                     struct stat st;
                     if (!stat(cand, &st) && S_ISDIR(st.st_mode)) snprintf(cwd, PATH_MAX, "%s", cand);
+                    continue;
+                }
+                /* GP2X: "cd /mnt/sd/balluz", the game's folder on the SD card */
+                if (!strncmp(tok, "/mnt/sd/", 8) && g_launcher_dir[0]) {
+                    char cand[PATH_MAX]; struct stat st;
+                    if (me_sd_lookup(g_launcher_dir, tok + 7, cand, sizeof cand) && !stat(cand, &st) && S_ISDIR(st.st_mode))
+                        snprintf(cwd, PATH_MAX, "%s", cand);
                     continue;
                 }
                 /* Maemo: the .deb is unpacked at the launcher's dir, so "cd /opt/hexen2" is there */
@@ -347,6 +398,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             note_libdir_assign(tok, cwd, elf);
             note_env_assign(tok);
             if (strchr(tok, '=')) {                    /* VAR=value: an assignment, not a command */
+                script_var_note(tok);
                 if (tok[strlen(tok) - 1] == '=') { was_assign = 1; snprintf(assign_var, sizeof assign_var, "%s", tok); }
                 continue;
             }
@@ -383,6 +435,12 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             if (*tok == '/' && dv && !strcasecmp(dv, "maemo") && g_launcher_dir[0]) {
                 char pk[PATH_MAX]; snprintf(pk, sizeof pk, "%s%s", g_launcher_dir, tok);
                 struct stat st; if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk);
+            }
+            /* GP2X: a program on the SD card ("/mnt/sd/python/python", "$Q/bin/jamvm"): the game's
+               folder or an installed runtime (me_sd_lookup) */
+            if (!strncmp(tok, "/mnt/sd/", 8) && g_launcher_dir[0]) {
+                char sd[PATH_MAX];
+                if (me_sd_lookup(g_launcher_dir, tok + 7, sd, sizeof sd)) snprintf(cand, sizeof cand, "%s", sd);
             }
             int hit = file_is_runnable_elf(cand);
             if (hit) snprintf(out, cap, "%s", cand);
@@ -445,6 +503,7 @@ static const char *resolve_script(const char *gpe, char *out, size_t cap) {
        down). elf.c appends this to the guest LD_LIBRARY_PATH. */
     snprintf(g_launcher_dir, sizeof g_launcher_dir, "%s", dir);
     snprintf(g_launch_cwd, PATH_MAX, "%s", dir);   /* default: the game runs from the script dir */
+    s_nvars = 0;
 
     scan_940_firmware(gpe, dir);   /* note an ARM940 (load940 gpu940) launch for the engine */
     me_script_mount_cramfs(gpe, dir);   /* loop-mounted cramfs data (cramfs_mount.c) */

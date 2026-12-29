@@ -1238,6 +1238,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         pnd_device_set = 1;
     }
 
+    {   /* GP2X runtimes a player installed on the SD card (Python, JamVM), as the SD card has them */
+        char rt[PATH_MAX]; struct stat rst;
+        snprintf(rt, sizeof rt, "%s/firmware/fw/gp2x-sd", sysroot);
+        if (stat(rt, &rst) == 0 && S_ISDIR(rst.st_mode)) me_setenv("MAGICEYES_GP2X_RUNTIME", rt);
+        else me_unsetenv("MAGICEYES_GP2X_RUNTIME");
+    }
+
     static const struct retro_input_descriptor desc[] = {
         {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "A"},
         {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "B"},
