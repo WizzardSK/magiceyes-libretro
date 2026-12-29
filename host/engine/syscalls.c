@@ -1983,14 +1983,14 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if ((int)a0 > 2 && !hostfd_guest_owned((int)a0)) return LERR(EBADF);  /* stale/engine fd */
         hostfd_untrack((int)a0);
         return close((int)a0) < 0 ? LERR(errno) : 0;
-    case 19: { /* lseek */
+    case 19: { /* lseek: the offset is a signed 32-bit long (zero-extended, a seek back of -4 went 4 GiB forward) */
         struct dirhandle *dh = dirfd_get((int)a0);
         if (dh) { if ((int)a2 == 0 && a1 == 0) dh->pos = 0; return 0; }   /* rewinddir */
         struct memfile *mf = memfd_get((int)a0);
         if (mf) { uint32_t base = ((int)a2 == 1) ? mf->pos : ((int)a2 == 2) ? mf->len : 0;
                   mf->pos = base + a1; if (mf->pos > mf->len) mf->pos = mf->len; return mf->pos; }
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
-        long r = lseek((int)a0, (off_t)a1, (int)a2); return r < 0 ? LERR(errno) : r; }
+        long r = lseek((int)a0, (off_t)(int32_t)a1, (int)a2); return r < 0 ? LERR(errno) : r; }
     case 93:   /* ftruncate(fd, len): the shim ftruncates the gp2x_fb shm (a device fd) -> accept;
                   a real host fd is truncated for real. */
         if (dev_type((int)a0) || (int)a0 >= MEMFD_BASE) return 0;
