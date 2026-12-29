@@ -693,6 +693,11 @@ static const char *const es1_ext =
     "GL_OES_mapbuffer GL_EXT_texture_format_BGRA8888 ";
 const char *es1_string(struct es1 *e, unsigned name) {
     (void)e;
+    /* every name answers: InLight's engine (Finding Dory on the LeapPad2) builds std::strings
+       from GL_VENDOR, GL_RENDERER and GL_SHADING_LANGUAGE_VERSION, and threw on a NULL */
+    if (name == 0x1F00) return "magiceyes";
+    if (name == 0x1F01) return "VR5";
+    if (name == 0x8B8C) return "OpenGL ES GLSL ES 1.00";
     if (name == 0x1F02) return "OpenGL ES-CM 1.1 magiceyes";
     if (name == 0x1F03) return es1_ext;
     return NULL;
