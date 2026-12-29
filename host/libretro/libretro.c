@@ -1317,6 +1317,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
                       lex_kind == 3 ? "firmware/fw/lgs/LF/Bulk/ProgramFiles" : lex_kind == 4 ? "firmware/fw/lpad2/LF/Bulk/ProgramFiles" :
                       "firmware/fw/lexplorer/LF/Bulk/ProgramFiles");
             lex_add_apps(pf, apps);
+            char fwroot[PATH_MAX];
+            join_path(fwroot, sizeof fwroot, sysroot, lex_kind == 2 ? "firmware/fw/lpad" : lex_kind == 3 ? "firmware/fw/lgs" :
+                      lex_kind == 4 ? "firmware/fw/lpad2" : "firmware/fw/lexplorer");
+            lex_critical_folders(fwroot);
         }
         join_path(content_path, sizeof content_path, sysroot,
                   lex_kind == 2 ? "firmware/fw/lpad/LF/Base/bin/AppManager" :

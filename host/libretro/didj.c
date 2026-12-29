@@ -629,3 +629,32 @@ int lex_cart_unpack(const char *img, const char *cache_root, char *out, size_t c
     fat_close(&v);
     return ok;
 }
+
+/* The firmware's "critical folders" (LF/Base/<assets>/Data/CriticalDoom.json): with one missing,
+   AppManager shows its recovery screen ("USB connected"), or on the LeapPad2 recursed until its
+   stack ran out. Some are content no dumped set has (the LeapPad2's SneakPeekWidget and its two
+   Downloads packages); the firmware only checks that they exist, so the missing ones are made empty. */
+void lex_critical_folders(const char *fwroot) {
+    char base[4096];
+    snprintf(base, sizeof base, "%s/LF/Base", fwroot);
+    DIR *d = opendir(base); if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char js[4400];
+        snprintf(js, sizeof js, "%s/%s/Data/CriticalDoom.json", base, e->d_name);
+        FILE *f = fopen(js, "rb"); if (!f) continue;
+        char buf[16384]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+        for (char *p = strstr(buf, "\"/LF/Bulk/"); p; p = strstr(p, "\"/LF/Bulk/")) {
+            char *q = strchr(p + 1, '"'); if (!q) break;
+            if (q - p < 512 && !memchr(p, '.', (size_t)(q - p)) ) {
+                char dir[4096 + 600];
+                snprintf(dir, sizeof dir, "%s%.*s/", fwroot, (int)(q - p - 1), p + 1);
+                struct stat st;
+                if (stat(dir, &st) != 0) mkdirs_for(dir);
+            }
+            p = q + 1;
+        }
+    }
+    closedir(d);
+}
