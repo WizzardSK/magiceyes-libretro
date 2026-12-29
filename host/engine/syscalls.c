@@ -60,6 +60,14 @@ static void guest_tmp_base(char *out, size_t cap) {
             if (dv && (!strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lpad"))) {
                 char p[PATH_MAX]; snprintf(p, sizeof p, "%s/bulk_ready", base);
                 FILE *f = fopen(p, "wb"); if (f) fclose(f);
+                /* a game started directly (CleanLaunch=1 in its meta.inf) is loaded only while
+                   /tmp/bam-wrapper exists (BaseUtils::IsExternal): on the device AppManager writes
+                   it, exits, and /usr/bin/app runs it. Here it is there from the start. */
+                const char *lx = getenv("MAGICEYES_LEX_LAUNCH");
+                if (lx && *lx) {
+                    snprintf(p, sizeof p, "%s/bam-wrapper", base);
+                    if ((f = fopen(p, "wb")) != NULL) { fprintf(f, "AppManager %s 0\n", lx); fclose(f); }
+                }
             }
         }
     }
