@@ -30,6 +30,9 @@ int dev_open(const char *path) {
        "MMU hack failed" and exits). We have nothing to accelerate, but a benign stub (open ok,
        ioctl->0, writes discarded) lets the game proceed. */
     else if (!strcmp(path, "/dev/mmuhack"))   t = DEV_OTHER;
+    /* /dev/mmsp2adc: the GP2X's battery ADC. Games built on Pan's F200 SDL (Znumbers,
+       Sachunsung) print "battery handle open Error" and quit when it is missing. */
+    else if (!strcmp(path, "/dev/mmsp2adc"))  t = DEV_ADC;
     /* OSS MIDI sequencer: 22 corpus titles open it for background music and treat a failed
        open as "no music" at best, a fatal at worst. Accept-and-discard (open ok, ioctl->0,
        writes swallowed) gets them past init; real MIDI synthesis is a separate project. */

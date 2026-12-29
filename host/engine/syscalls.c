@@ -1471,6 +1471,11 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   mf->pos += n; return n; }
         if (dev_type((int)a0) == DEV_I2C)  return i2c_read(a1, a2);  /* handset serial */
         if (dev_type((int)a0) == DEV_GPIO) return gpio_read(a1, a2); /* joystick buttons */
+        if (dev_type((int)a0) == DEV_ADC) {   /* battery, then remote: unsigned shorts, battery full */
+            uint16_t v[2] = { 1023, 0 }; uint32_t n = a2 < 4 ? a2 : 4;
+            if (n) uc_mem_write(g_uc, a1, v, n);
+            return n;
+        }
         if (dev_type((int)a0) == DEV_INPUT_EV || dev_type((int)a0) == DEV_INPUT_JS) {
             long r = input_read((int)a0, a1, a2);                   /* evdev/js stick + buttons */
             /* The Didj's button task reads its keyboard blocking and powers down on EAGAIN:
