@@ -1418,6 +1418,11 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
         { "sys/devices/platform/lf1000-usbgadget/vbus", "0\n" },
         { "sys/devices/system/board/lcd_size", lcd },                    /* LF2000's libDisplay */
         { "sys/devices/platform/lf2000-power/status", "2\n" },
+        /* the LF2000's libDisplay takes the fbdev driver (CDisplayFB) when /sys/class/graphics
+           exists, else the LF1000's /dev/dpc one, which the GS has not */
+        { "sys/class/graphics/fb0/name", "nx-fb 0\n" },
+        { "sys/class/graphics/fb1/name", "nx-fb 1\n" },
+        { "sys/class/graphics/fb2/name", "nx-fb 2\n" },
     };
     for (size_t k = 0; k < sizeof sysfs / sizeof sysfs[0]; k++) {
         snprintf(a, sizeof a, "%s/%s", destdir, sysfs[k][0]);
