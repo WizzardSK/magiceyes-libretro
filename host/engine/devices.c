@@ -725,6 +725,9 @@ long ts_read(uint32_t gbuf, uint32_t n) {
     /* 16 bytes: pressure, x, y, pad + a timeval; the older ts_event Pan's F200 SDL reads
        (Sachunsung, Znumbers) is the first 8 alone */
     if (!g_shm || n < 8 || !ts_pending()) return 0;   /* no sample: read returns 0 (poll gates) */
+    /* the old driver gave samples only while the pen is down, and one when it lifts:
+       pen-up samples running free made Pan's SDL quit the game */
+    if (n < 16 && !g_shm->touch_down && !g_ts_last.down) return 0;
     int16_t px = g_shm->touch_x, py = g_shm->touch_y;
     uint32_t down = g_shm->touch_down;
     if (px < 0) px = 0;
