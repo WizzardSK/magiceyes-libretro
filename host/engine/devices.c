@@ -722,7 +722,9 @@ int ts_pending(void) {
     return ts_now_us() - g_ts_last.last_us >= 10000;  /* ~100Hz free-running sample stream */
 }
 long ts_read(uint32_t gbuf, uint32_t n) {
-    if (!g_shm || n < 16 || !ts_pending()) return 0;   /* no sample: read returns 0 (poll gates) */
+    /* 16 bytes: pressure, x, y, pad + a timeval; the older ts_event Pan's F200 SDL reads
+       (Sachunsung, Znumbers) is the first 8 alone */
+    if (!g_shm || n < 8 || !ts_pending()) return 0;   /* no sample: read returns 0 (poll gates) */
     int16_t px = g_shm->touch_x, py = g_shm->touch_y;
     uint32_t down = g_shm->touch_down;
     if (px < 0) px = 0;
@@ -737,10 +739,10 @@ long ts_read(uint32_t gbuf, uint32_t n) {
     uint64_t now = ts_now_us();
     uint32_t stamp[2] = { (uint32_t)(now / 1000000), (uint32_t)(now % 1000000) };
     uc_mem_write(g_uc, gbuf, ev, 8);
-    uc_mem_write(g_uc, gbuf + 8, stamp, 8);
+    if (n >= 16) uc_mem_write(g_uc, gbuf + 8, stamp, 8);
     g_ts_last.x = g_shm->touch_x; g_ts_last.y = g_shm->touch_y;
     g_ts_last.down = down; g_ts_last.last_us = now;
-    return 16;
+    return n >= 16 ? 16 : 8;
 }
 
 /* ---- MLC 8-bit palette (PALLT_A index @0x2958, PALLT_D data @0x295a) -------
