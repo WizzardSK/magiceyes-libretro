@@ -726,6 +726,19 @@ static const char *path_under(const char *path, const char *root) {
     return NULL;
 }
 
+/* The path a GP2X/Wiz/Caanoo game sees for a host path in its own folder: /mnt/sd/<sub>, where
+   the device runs it from (sd_game_rewrite maps it back). Games keep paths in fixed buffers:
+   SuperTux's 100-byte one cut the host cache path short, its data did not load and it quit. */
+static const char *guest_view(const char *host, char *out, size_t cap) {
+    if (g_firmware_mode || g_device > 2 || !g_game_root[0]) return host;
+    char hn[PATH_MAX], gr[PATH_MAX];
+    norm_slashes(host, hn, sizeof hn); norm_slashes(g_game_root, gr, sizeof gr);
+    const char *sub = path_under(hn, gr);
+    if (!sub) return host;
+    snprintf(out, cap, "/mnt/sd%s%s", sub[0] ? "/" : "", sub);
+    return out;
+}
+
 /* Map a guest path into the per-game save-overlay namespace WITHOUT any existence/type check.
    Returns 1 + fills `out` (g_save_root/<rel>) iff `guest` names data under the game's own dir.
    RELATIVE paths are ALWAYS captured (they resolve against cwd, which is the game dir) -- so a
@@ -1812,9 +1825,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
 #else
         if (!getcwd(cwd, sizeof cwd)) return LERR(errno);
 #endif
-        size_t l = strlen(cwd) + 1;
+        char gv[PATH_MAX]; const char *c = guest_view(cwd, gv, sizeof gv);
+        size_t l = strlen(c) + 1;
         if (l > a1) return LERR(ERANGE);
-        uc_mem_write(g_uc, a0, cwd, (uint32_t)l);
+        uc_mem_write(g_uc, a0, c, (uint32_t)l);
         return (long)l;
     }
     case 149:  return LERR(ENOSYS);  /* _sysctl (glibc tolerates) */
@@ -2018,7 +2032,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                    to cwd-relative "data/"); answer with the running binary's path. */
         char p[256]; read_cstr(a0, p, sizeof p);
         if (!strcmp(p, "/proc/self/exe") || !strcmp(p, "/proc/curproc/file")) {
-            const char *exe = g_cur_game[0] ? g_cur_game : NULL;
+            char gv[PATH_MAX];
+            const char *exe = g_cur_game[0] ? guest_view(g_cur_game, gv, sizeof gv) : NULL;
             if (exe && a1 && a2) {
                 size_t n = strlen(exe);
                 if (n > a2) n = a2;                  /* readlink truncates, no NUL */
