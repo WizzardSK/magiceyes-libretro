@@ -978,6 +978,7 @@ double host_now(void) {
  * read the same clock they do or a restore would hand it one skew-sized bogus delta. */
 static volatile double g_clock_rate = 1.0;
 static volatile double g_clock_skew = 0.0;
+static double g_guest_read = 0;   /* the latest time the guest read (guest_timeofday) */
 double guest_now(void) {
     double rate = g_clock_rate;
     return host_now() * rate + g_clock_skew;
@@ -993,10 +994,12 @@ void guest_clock_set_rate(double rate) {
 void guest_clock_adjust(double seconds) { g_clock_skew += seconds; }
 void guest_clock_restore(double saved_time) {
     g_clock_skew = saved_time - host_now() * g_clock_rate;
+    g_guest_read = 0;
 }
 void guest_clock_reset(void) {
     g_clock_rate = 1.0;
     g_clock_skew = 0.0;
+    g_guest_read = 0;
 }
 void me_guest_usleep(unsigned us) {
     double rate = guest_clock_rate();
@@ -1004,8 +1007,17 @@ void me_guest_usleep(unsigned us) {
     if (us && !host_us) host_us = 1;
     me_usleep(host_us);
 }
-void guest_timeofday(struct timeval *tv) {
+/* The time the guest reads never runs backwards: synchronized timing sets the clock back to exactly
+   one frame per callback when a slice ran long, and a title that had already read the later time
+   saw time go back (Fenix's profiler asserts on a negative interval: the GP2X Fenix games froze).
+   It holds still instead until the clock has caught up; a savestate load or a reset starts over. */
+static double guest_read_now(void) {
     double t = guest_now();
+    if (t < g_guest_read) t = g_guest_read; else g_guest_read = t;
+    return t;
+}
+void guest_timeofday(struct timeval *tv) {
+    double t = guest_read_now();
     tv->tv_sec  = (time_t)t;
     tv->tv_usec = (long)((t - (double)tv->tv_sec) * 1e6);   /* MinGW has no suseconds_t */
     if (tv->tv_usec < 0) tv->tv_usec = 0;
@@ -1510,7 +1522,7 @@ void mmsp2_read_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
         if (hz == 0) { const char *e = getenv("ME_GP2X_TIMESCALE");
                        double mhz = e ? atof(e) : 7.3728; if (mhz <= 0) mhz = 7.3728;
                        hz = mhz * 1e6; }
-        double now = guest_now();
+        double now = guest_read_now();
         spin_throttle(now);
         if (g_tcount_t0 == 0) g_tcount_t0 = now;
         uint32_t us = (uint32_t)((now - g_tcount_t0) * hz);

@@ -339,7 +339,10 @@ static void stage_fenix(const char *cwd) {
     char src[PATH_MAX], dst[PATH_MAX];
     struct stat st;
     snprintf(src, sizeof src, "%s/fenix/runtime", rt);
-    if (stat(src, &st) || !S_ISDIR(st.st_mode)) return;
+    if (stat(src, &st) || !S_ISDIR(st.st_mode)) {
+        if (getenv("ME_TRACE")) fprintf(stderr, "  [loader] fenix: no runtime at %s\n", src);
+        return;
+    }
     snprintf(dst, sizeof dst, "%s/runtime", cwd);
     me_mkdirs(dst);
     DIR *d = opendir(src);
@@ -349,10 +352,11 @@ static void stage_fenix(const char *cwd) {
             if (e->d_name[0] == '.') continue;
             char a[PATH_MAX], b[PATH_MAX];
             snprintf(a, sizeof a, "%s/%s", src, e->d_name); snprintf(b, sizeof b, "%s/%s", dst, e->d_name);
-            copy_file_once(a, b);
+            int rc = copy_file_once(a, b);
+            if (getenv("ME_TRACE")) fprintf(stderr, "  [loader] fenix: %s -> %s (%d)\n", a, b, rc);
         }
         closedir(d);
-    }
+    } else if (getenv("ME_TRACE")) fprintf(stderr, "  [loader] fenix: cannot read %s\n", src);
 #ifndef _WIN32
     char games[PATH_MAX]; snprintf(games, sizeof games, "%s/games", cwd);
     if (stat(games, &st)) {
