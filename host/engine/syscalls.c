@@ -729,7 +729,7 @@ static const char *path_under(const char *path, const char *root) {
 /* The path a GP2X/Wiz/Caanoo game sees for a host path in its own folder: /mnt/sd/<sub>, where
    the device runs it from (sd_game_rewrite maps it back). Games keep paths in fixed buffers:
    SuperTux's 100-byte one cut the host cache path short, its data did not load and it quit. */
-static const char *guest_view(const char *host, char *out, size_t cap) {
+const char *guest_view(const char *host, char *out, size_t cap) {
     if (g_firmware_mode || g_device > 2 || !g_game_root[0]) return host;
     char hn[PATH_MAX], gr[PATH_MAX];
     norm_slashes(host, hn, sizeof hn); norm_slashes(g_game_root, gr, sizeof gr);

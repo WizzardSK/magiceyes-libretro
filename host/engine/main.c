@@ -475,7 +475,8 @@ static uint32_t engine_load_game(const char *path) {
         g_shm->device  = (uint8_t)g_device;
         g_shm->backend = 0;   /* the shim/engine sets the real backend once it presents a frame */
     }
-    char *av[1 + 8]; int ac = 0; av[ac++] = (char *)path;   /* + launcher-script args (BermudaSyndrome) */
+    char av0[PATH_MAX];   /* the binary as the device names it (/mnt/sd/...): see guest_view */
+    char *av[1 + 8]; int ac = 0; av[ac++] = (char *)guest_view(path, av0, sizeof av0);   /* + launcher-script args (BermudaSyndrome) */
     for (int i = 0; i < g_launch_nargs && ac < 1 + 8; i++) av[ac++] = g_launch_args[i];
     uint32_t sp = setup_stack(ac, av);
     gwrite(g_reg_sp, sp);
