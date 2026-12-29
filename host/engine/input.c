@@ -160,6 +160,9 @@ static int g_classify_num;   /* the event number dev_open is opening, for input_
 int input_absent(const char *path) {
     if (strncmp(path, "/dev/input/event", 16)) return 0;
     if (g_lf_open) return atoi(path + 16) >= (lex_dev() ? 2 : 1);   /* the Didj: its keyboard only; the Explorer: and its touchscreen */
+    /* the GP2X has no evdev pad: Pan's F200 SDL counts every node that opens as a joystick, and
+       13 of them overran Sachunsung's 5-entry table into its quit flag. event0 stays. */
+    if (g_device == 0) return atoi(path + 16) >= 1;
     if (g_device != 3 || g_webos) return 0;
     return atoi(path + 16) >= PANDORA_NEV;
 }
