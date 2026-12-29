@@ -1383,7 +1383,7 @@ int fw_stage_lexplorer(const char *file, const char *destdir) {
 /* Leapster GS (LF2000, platform LUCY): its Firmware Base.lfp and the packages beside it */
 int fw_stage_lgs(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 0);
-    return rc ? rc : lf_finish(file, destdir, "LUCY", "LEX", 480, 272);
+    return rc ? rc : lf_finish(file, destdir, "LUCY", "LEX", 320, 240);
 }
 int fw_stage_lpad(const char *file, const char *destdir) {
     int rc = lf_stage_root(file, destdir, 1);

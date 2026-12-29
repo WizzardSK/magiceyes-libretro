@@ -357,7 +357,10 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     if (caanoo_font_overlay(guest, out, cap)) return 1;   /* firmware font data, before g_rootfs */
     {   /* LeapFrog Didj: its GLES library (the 3D engine's driver) is glpass, from rootfs-eabi/didj */
         const char *b = strrchr(guest, '/');
-        if (b && !strcmp(b, "/libopengles_lite.so")) {
+        const char *dv = getenv("MAGICEYES_DEVICE");
+        int gs = dv && !strcasecmp(dv, "lgs");   /* the Leapster GS: its Nexell EGL/GLES and VR5 driver too */
+        if (b && (!strcmp(b, "/libopengles_lite.so") ||
+                  (gs && (!strncmp(b, "/libEGL.so", 10) || !strncmp(b, "/libGLESv1_CM.so", 16) || !strcmp(b, "/libvr5.so"))))) {
             rootfs_build_cands();
             for (int i = 0; i < g_ncand; i++) {
                 if (!strstr(g_cands[i], "rootfs-eabi")) continue;
@@ -558,6 +561,13 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
                 "/LF/Bulk/Data/Uploads/0", "/LF/Bulk/Data/Uploads/1", "/LF/Bulk/Data/Uploads/2" };
             char d[PATH_MAX];
             for (int i = 0; i < 10; i++) { snprintf(d, sizeof d, "%s%s", g_game_root, sub[i]); ME_MKDIR(d); }
+            const char *dv = getenv("MAGICEYES_DEVICE");
+            if (dv && !strcasecmp(dv, "lgs")) {
+                /* the Leapster GS takes its locale from the manufacturing data in NOR flash when
+                   settings.cfg has none; without either an empty string's at() threw */
+                struct stat cs; snprintf(d, sizeof d, "%s/LF/Bulk/settings.cfg", g_game_root);
+                if (stat(d, &cs) != 0) { FILE *cf = fopen(d, "w"); if (cf) { fputs("Locale=en-us\n", cf); fclose(cf); } }
+            }
             snprintf(made, sizeof made, "%s", g_game_root);
         }
         snprintf(buf, cap, "%s%s", g_game_root, guest);
