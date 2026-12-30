@@ -61,13 +61,17 @@ static int lf2k(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && 
 #define LF2K_W (lf2k_pad2() ? 480 : 320)
 #define LF2K_H (lf2k_pad2() ? 272 : 240)
 static const uint32_t lf2k_off[NLAYER] = { 0, 0x500000, 0xa00000 };   /* room for 480x272x4, 8 screens */
+/* ME_LF2K_SHARED=1 (test): fb1 on fb0's memory, as the LeapPad2 bundle picker seems to expect
+   (it draws into fb0's mapping and pans fb1 to the same offset) */
+static uint32_t lf2k_base(int n) { static int sh = -1; if (sh < 0) sh = getenv("ME_LF2K_SHARED") ? 1 : 0;
+                                   return n == 1 && sh ? lf2k_off[0] : lf2k_off[n]; }
 #define LF2K_LEN(n) ((n) == 2 ? 4096u * 512u : (uint32_t)(LF2K_W * LF2K_H * 8 * 4))
 struct lf2kfb { uint32_t xres, yres, bpp, xoff, yoff, nonstd; };
 static struct lf2kfb g_f[NLAYER];
 static uint32_t lf2k_line(int n) { return n == 2 ? 4096u : g_f[n].xres * (g_f[n].bpp / 8); }
 static void lf2k_place(int n) {   /* the layer's picture from its fb's mode and pan offset */
     struct layer *l = &g_l[n];
-    uint32_t base = FB_PHYS + lf2k_off[n];
+    uint32_t base = FB_PHYS + lf2k_base(n);
     if (n == 2) {
         l->addr = base + g_f[n].yoff * 4096u; l->addr_u = l->addr + 2048; l->addr_v = l->addr_u + 4096u * (g_f[n].yres / 2);
         l->src_w = g_f[n].xres; l->src_h = g_f[n].yres;
@@ -375,7 +379,7 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
     case 0x4602: {                                                   /* FBIOGET_FSCREENINFO */
         uint8_t b[68]; memset(b, 0, sizeof b);
         snprintf((char *)b, 16, "nx-fb %d", n);
-        uint32_t start = FB_PHYS + lf2k_off[n] | (n == 2 ? 0x20000000u : 0), len = LF2K_LEN(n), line = lf2k_line(n);
+        uint32_t start = FB_PHYS + lf2k_base(n) | (n == 2 ? 0x20000000u : 0), len = LF2K_LEN(n), line = lf2k_line(n);
         memcpy(b + 16, &start, 4); memcpy(b + 20, &len, 4);
         uint32_t type = n == 2 ? 1 : 0, visual = 2; memcpy(b + 24, &type, 4); memcpy(b + 32, &visual, 4);
         uint16_t one = 1; memcpy(b + 36, &one, 2); memcpy(b + 38, &one, 2);
@@ -430,7 +434,7 @@ long lf_fb_mmap(int n, uint32_t len, uint64_t off) {
     if (n < 0 || n >= NLAYER || off >= LF2K_LEN(n)) return -22L;
     if (off + len > LF2K_LEN(n)) len = (uint32_t)(LF2K_LEN(n) - off);
     if (getenv("ME_LFLOG")) fprintf(stderr, "LF2000 fb%d mmap off=%llx len=%x\n", n, (unsigned long long)off, len);
-    return lf_mmap(0, len, 0, FB_PHYS + lf2k_off[n] + off);
+    return lf_mmap(0, len, 0, FB_PHYS + lf2k_base(n) + off);
 }
 
 long lf_ioctl(int type, int layer, uint32_t cmd, uint32_t arg) {
