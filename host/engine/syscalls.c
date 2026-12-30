@@ -1211,6 +1211,28 @@ int me_fd_reserve_high(int fd) {
     return fd;
 }
 
+/* The guest's files live on numbers from ME_FD_GUEST_BASE up. The frontend's own descriptors
+   (RetroArch's X11 connection, its config and log files, the GPU driver's) sit on the low numbers
+   of the same table, and a savestate restore has to put each guest file back on the number it had
+   when the state was saved; in a later session one of those low numbers can belong to the
+   frontend, and moving its X11 socket away killed RetroArch's display (portux issue #3). */
+#define ME_FD_GUEST_BASE 256
+#define ME_FD_GUEST_END  DEVFD_BASE   /* the engine's synthetic fds start at 900 */
+static int guest_fd_band(int fd) {
+    if (fd < 3 || fd >= ME_FD_GUEST_BASE) return fd;
+#ifndef _WIN32
+    int n = fcntl(fd, F_DUPFD, ME_FD_GUEST_BASE);
+    if (n >= 0 && n < ME_FD_GUEST_END) { close(fd); return n; }
+    if (n >= 0) close(n);
+#else
+    for (int t = ME_FD_GUEST_BASE; t < ME_FD_GUEST_END; t++) {
+        if (_get_osfhandle(t) != -1) continue;
+        if (_dup2(fd, t) == 0) { _close(fd); return t; }
+    }
+#endif
+    return fd;
+}
+
 /* fopen() whose underlying descriptor is parked out of the guest fd range (see above). The
    engine's own long-lived diagnostic sinks (ME_LOGFILE, ME_AUDIO_DUMP) open before any game
    loads, so without this they take fd 3, 4, ... -- precisely the low numbers the guest allocates
@@ -1873,6 +1895,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   so hostfd_guest_owned() recognises it. */
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
         int r = dup((int)a0); if (r < 0) return LERR(errno);
+        r = guest_fd_band(r);
         uint32_t ino = hostfd_ino((int)a0);
         hostfd_track_path(r, ino ? ino : 1u, hostfd_path((int)a0));
         return r; }
@@ -2048,7 +2071,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         long r = open(hp, host_open_flags((int)a1), a2); int e2 = errno;
         if (getenv("ME_OPENLOG")) { char b[1300]; snprintf(b, sizeof b,
             "OPEN t%d '%s' [%s] flags=%x -> %ld%s\n", g_self ? g_self->tid : -1, p, hp, (int)a1, r, r < 0 ? " FAIL" : ""); fputs(b, stderr); }
-        if (r >= 0) { g_self->enoent_streak = 0; hostfd_track_flags((int)r, path_ino(hp), hp, (int)a1); return r; }
+        if (r >= 0) { r = guest_fd_band((int)r); g_self->enoent_streak = 0; hostfd_track_flags((int)r, path_ino(hp), hp, (int)a1); return r; }
         /* GP2X SD-root timidity convention: MIDI ports ship a cwd timidity.cfg whose
            instrument lines point at ../timidity/<name>.pat -- a shared patch pack the user
            was meant to unzip to the SD root, absent from most dumps, so the title's music
@@ -2063,6 +2086,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 char h2[PATH_MAX]; resolve_io(gp, 0, h2, sizeof h2);
                 r = open(h2, host_open_flags((int)a1), a2);
                 if (r >= 0) {
+                    r = guest_fd_band((int)r);
                     if (getenv("ME_OPENLOG")) fprintf(stderr, "OPEN '%s' -> pack [%s] %ld\n", p, h2, r);
                     g_self->enoent_streak = 0;
                     hostfd_track_path((int)r, path_ino(h2), h2); return r;
@@ -2100,7 +2124,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
               int dfd = dirfd_make(orig_d ? hp : NULL, ov_d ? ov : NULL);
               if (dfd >= 0) return dfd; } }
         long r = open(hp, host_open_flags((int)a2), a3);
-        if (r >= 0) { hostfd_track_flags((int)r, path_ino(hp), hp, (int)a2); return r; }
+        if (r >= 0) { r = guest_fd_band((int)r); hostfd_track_flags((int)r, path_ino(hp), hp, (int)a2); return r; }
         return LERR(errno);
     }
     case 389:  /* membarrier(cmd, flags): every guest thread runs under the one big lock, so each
@@ -3183,6 +3207,14 @@ int syscalls_state_load(struct scur *c) {
 #else
             occupied = (fcntl(want, F_GETFD) != -1);
 #endif
+            if (occupied && want < ME_FD_GUEST_BASE) {
+                /* A state saved before the guest band: this low number is the frontend's now (its
+                   X11 socket, say). Leave it alone; the guest's descriptor stays closed (EBADF). */
+                fprintf(DIAG, "state: guest fd %d belongs to the frontend now; not restored "
+                              "(%s)\n", want, path[0] ? path : "?");
+                close(fd);
+                continue;
+            }
             if (occupied) {
                 int moved = me_fd_reserve_high(want);
                 fprintf(DIAG, "state: guest fd %d was occupied at restore; moved that descriptor "
