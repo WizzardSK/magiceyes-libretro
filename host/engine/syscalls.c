@@ -2840,13 +2840,22 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         static struct { int used; uint32_t key, size, guest; } seg[8];
         static struct { int used, n; uint32_t key; int v[32]; } sems[16];
         switch (a0) {
-        case 23: {  /* shmget(key, size, flg) */
-            if (a1 != 0 /*IPC_PRIVATE*/)
+        case 23: {  /* shmget(key, size, flg): as the kernel, a missing key without IPC_CREAT is
+                       ENOENT and IPC_RMID frees the key (Qt/Embedded probes key -1 with size 0,
+                       removes it, then creates its 3.6 MB cache under the same key) */
+            if (a1 != 0 /*IPC_PRIVATE*/) {
                 for (int i = 0; i < 8; i++)
-                    if (seg[i].used && seg[i].key == a1) return i + 1;
+                    if (seg[i].used && seg[i].key == a1) {
+                        if ((a3 & 01000) && (a3 & 02000)) return LERR(EEXIST);   /* IPC_CREAT|IPC_EXCL */
+                        if (a2 > seg[i].size) return LERR(EINVAL);
+                        return i + 1;
+                    }
+                if (!(a3 & 01000)) return LERR(ENOENT);
+            }
+            if (!a2) return LERR(EINVAL);
             for (int i = 0; i < 8; i++)
                 if (!seg[i].used) {
-                    seg[i] = (typeof(seg[0])){1, a1, a2 ? a2 : PAGE, 0};
+                    seg[i] = (typeof(seg[0])){1, a1, a2, 0};
                     return i + 1;
                 }
             return LERR(ENOSPC); }
@@ -2861,15 +2870,38 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             if (a3) uc_mem_write(g_uc, a3, &seg[i].guest, 4);
             return 0; }
         case 22:    /* shmdt(ptr): keep the mapping (cheap, and re-attach reuses it) */
-        case 24:    /* shmctl: accept IPC_RMID/IPC_STAT-ish calls */
             return 0;
+        case 24: {  /* shmctl(id, cmd): IPC_RMID frees the key (the mapping stays: it may still be
+                       attached); IPC_STAT reports the size */
+            int i = (int)a1 - 1, cmd = (int)(a2 & 0xff);
+            if (i < 0 || i >= 8 || !seg[i].used) return LERR(EINVAL);
+            if (cmd == 0) {                                  /* IPC_RMID */
+                if (seg[i].guest) seg[i].key = 0xfffffffeu;  /* attached: only the key goes */
+                else seg[i].used = 0;
+            } else if (cmd == 2 && a4) {                     /* IPC_STAT */
+                uint8_t ds[88]; memset(ds, 0, sizeof ds);
+                uint32_t one = 1;
+                if (a2 & 0x100) {                            /* IPC_64: shmid64_ds */
+                    memcpy(ds + 36, &seg[i].size, 4); memcpy(ds + 72, &one, 4);
+                    uc_mem_write(g_uc, a4, ds, 88);
+                } else {                                     /* old shmid_ds */
+                    memcpy(ds + 16, &seg[i].size, 4); *(uint16_t *)(ds + 36) = 1;
+                    uc_mem_write(g_uc, a4, ds, 48);
+                }
+            }
+            return 0; }
         /* semaphores, within one process: Qt/Embedded (Zaurus) guards its display with them
            and needs semget to work before it draws. Values are kept; an operation that would
            wait is applied at once (nothing else could release it). */
         case 2: {   /* semget(key=first, nsems=second, flg=third) */
-            if (a1 != 0 /*IPC_PRIVATE*/)
+            if (a1 != 0 /*IPC_PRIVATE*/) {
                 for (int i = 0; i < 16; i++)
-                    if (sems[i].used && sems[i].key == a1) return i + 1;
+                    if (sems[i].used && sems[i].key == a1) {
+                        if ((a3 & 01000) && (a3 & 02000)) return LERR(EEXIST);
+                        return i + 1;
+                    }
+                if (!(a3 & 01000)) return LERR(ENOENT);
+            }
             if (a2 > 32) return LERR(EINVAL);
             for (int i = 0; i < 16; i++)
                 if (!sems[i].used) {
