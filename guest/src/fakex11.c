@@ -1885,3 +1885,47 @@ ZERO(XDeleteContext) ZERO(XGetICValues) ZERO(XDisplayOfIM) ZERO(XExtentsOfFontSe
 ZERO(XStoreBytes) ZERO(XRotateBuffers) ZERO(XSetWindowBorderPixmap) ZERO(XChangeActivePointerGrab)
 ZERO(XReadBitmapFileData) ZERO(Xutf8TextPropertyToTextList) ZERO(XCreateGlyphCursor) ZERO(XRecolorCursor)
 ZERO(XAllocStandardColormap) ZERO(XSetRGBColormaps)
+
+/* ---- device commands -----------------------------------------------------------------------
+   The engine runs no child processes (a fork gives the parent a pid and the child never runs),
+   so popen() of a device tool reads nothing. N900 games ask Maemo's osso-product-info which
+   device they run on (Tower Bloxx's ngi3 runtime: an empty answer sent it through a NULL
+   pointer). Those commands are answered here, from a pipe this process fills itself, as the
+   tool would print; any other command goes to the real popen. Our libX11 is in every Maemo and
+   Pandora X11 game's global scope ahead of libc, so these definitions are the ones bound. */
+#include <dlfcn.h>
+static const char *device_answer(const char *cmd) {
+    if (!cmd || !strstr(cmd, "osso-product-info")) return NULL;
+    if (strstr(cmd, "OSSO_PRODUCT_HARDWARE")) return "RX-51\n";
+    if (strstr(cmd, "OSSO_PRODUCT_NAME")) return "N900\n";
+    if (strstr(cmd, "OSSO_PRODUCT_FULL_NAME")) return "Nokia N900\n";
+    if (strstr(cmd, "OSSO_PRODUCT_RELEASE_NAME")) return "Maemo 5\n";
+    if (strstr(cmd, "OSSO_PRODUCT_RELEASE_VERSION")) return "20.2010.36-2\n";
+    if (strstr(cmd, "OSSO_PRODUCT_REGION")) return "World\n";
+    return "OSSO_PRODUCT_HARDWARE='RX-51'\nOSSO_PRODUCT_NAME='N900'\nOSSO_PRODUCT_FULL_NAME='Nokia N900'\n";
+}
+#define NOWN 8
+static FILE *g_own[NOWN];
+FILE *popen(const char *cmd, const char *mode) {
+    const char *a = device_answer(cmd);
+    if (a && mode && mode[0] == 'r') {
+        int p[2];
+        if (pipe(p) == 0) {
+            ssize_t w = write(p[1], a, strlen(a)); (void)w;
+            close(p[1]);
+            FILE *f = fdopen(p[0], "r");
+            if (f) {
+                for (int i = 0; i < NOWN; i++) if (!g_own[i]) { g_own[i] = f; break; }
+                return f;
+            }
+            close(p[0]);
+        }
+    }
+    FILE *(*real)(const char *, const char *) = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "popen");
+    return real ? real(cmd, mode) : NULL;
+}
+int pclose(FILE *f) {
+    for (int i = 0; i < NOWN; i++) if (f && g_own[i] == f) { g_own[i] = NULL; fclose(f); return 0; }
+    int (*real)(FILE *) = (int (*)(FILE *))dlsym(RTLD_NEXT, "pclose");
+    return real ? real(f) : -1;
+}
