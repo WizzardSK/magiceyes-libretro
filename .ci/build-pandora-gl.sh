@@ -107,9 +107,16 @@ if command -v "$HCC" >/dev/null; then
   hcc -Wl,-soname,libSDL_mixer-1.2.so.0 -o "$OUT/meego/libSDL_mixer-1.2.so.0" -DWAV_MUSIC -I "$HSYS/usr/include/SDL" -I "$M" \
      "$M/mixer.c" "$M/music.c" "$M/effects_internal.c" "$M/effect_position.c" "$M/effect_stereoreverse.c" \
      "$M/load_aiff.c" "$M/load_voc.c" "$M/wavestream.c" -L "$OUT/meego" -l:libSDL-1.2.so.0
+  # libpulse.so.0: the PulseAudio client API played through /dev/dsp (no daemon here); the
+  # headers are Wheezy's libpulse-dev 2.0, whose structs extend 0.9.19's (the phone's) at the end
+  curl -sfL "$BASE/$(hdeb_path libpulse-dev)" -o "$W/hlibpulse-dev.deb"
+  dpkg-deb -x "$W/hlibpulse-dev.deb" "$W/pulsedev"
+  printf 'PULSE_0 { global: pa_*; local: *; };\n' > "$W/pulse.map"
+  hcc -Wl,-soname,libpulse.so.0 -Wl,--version-script="$W/pulse.map" -fvisibility=hidden -I "$W/pulsedev/usr/include" \
+     -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -lrt -lm
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
-           "$OUT"/meego/libSDL_mixer-1.2.so.0; do
+           "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do
     bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
