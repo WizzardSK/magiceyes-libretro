@@ -1029,9 +1029,8 @@ static void stage_maemo_debs(const char *sysroot) {
     join_path(dest, sizeof dest, sysroot, "firmware/fw/maemo");
     snprintf(stamps, sizeof stamps, "%s/.debs", dest);
     DIR *d = opendir(src);
-    if (!d) { maemo_postinst(dest); return; }
     struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
+    while (d && (e = readdir(d)) != NULL) {
         size_t n = strlen(e->d_name);
         if (n < 5 || strcmp(e->d_name + n - 4, ".deb")) continue;
         char f[PATH_MAX], st[PATH_MAX]; struct stat s;
@@ -1044,7 +1043,25 @@ static void stage_maemo_debs(const char *sysroot) {
             core_log(RETRO_LOG_INFO, "portux: installed the Maemo package %s\n", e->d_name);
         } else core_log(RETRO_LOG_WARN, "portux: cannot unpack the Maemo package %s\n", e->d_name);
     }
-    closedir(d);
+    if (d) closedir(d);
+    /* an official N900 firmware (RX-51_*.bin) in firmware/: its libraries and /opt over the
+       packages, once (stamp fw/maemo/.firmware) */
+    char fwdir[PATH_MAX], stamp[PATH_MAX]; struct stat fs;
+    join_path(fwdir, sizeof fwdir, sysroot, "firmware");
+    snprintf(stamp, sizeof stamp, "%s/.firmware", dest);
+    DIR *fd = stat(stamp, &fs) ? opendir(fwdir) : NULL;
+    for (struct dirent *fe; fd && (fe = readdir(fd)) != NULL; ) {
+        if (strncmp(fe->d_name, "RX-51", 5)) continue;
+        char f[PATH_MAX]; snprintf(f, sizeof f, "%s/%s", fwdir, fe->d_name);
+        if (!fw_is_maemo(f)) continue;
+        core_log(RETRO_LOG_INFO, "portux: installing the N900 libraries from %s\n", f);
+        if (fw_stage_maemo(f, dest) == 0) {
+            FILE *o = fopen(stamp, "w"); if (o) fclose(o);
+            core_log(RETRO_LOG_INFO, "portux: N900 firmware ready\n");
+        } else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        break;
+    }
+    if (fd) closedir(fd);
     maemo_postinst(dest);
 }
 

@@ -1111,6 +1111,47 @@ int fw_stage_webos(const char *file, const char *destdir) {
     return rc;
 }
 
+/* Nokia N900: an official firmware image (RX-51_2009SE_*_PR_COMBINED_*.bin, FIASCO: a header
+   byte 0xb4, then the kernel, the bootloader and last the root filesystem, a UBI image to the end
+   of the file). Its libraries and /opt (Qt 4.7, Qt Mobility 1.2, Nokia's closed liblocation...)
+   are staged into fw/maemo after the free packages, so the firmware's versions win. */
+int fw_is_maemo(const char *file) {
+    FILE *f = fopen(file, "rb"); if (!f) return 0;
+    unsigned char h[4096]; size_t n = fread(h, 1, sizeof h, f); fclose(f);
+    if (n < 64 || h[0] != 0xb4) return 0;
+    for (size_t i = 0; i + 5 < n; i++) if (!memcmp(h + i, "RX-51", 5)) return 1;
+    return 0;
+}
+static int maemo_keep(const char *path) {
+    static const char *const pre[] = { "lib/", "usr/lib/", "opt/", NULL };
+    char np[2048]; if (norm_path(np, sizeof np, path) != 0) return 0;
+    for (int i = 0; pre[i]; i++) if (!strncmp(np, pre[i], strlen(pre[i]))) return 1;
+    return 0;
+}
+static int maemo_cb(void *ud, const char *path, int type, const char *link,
+                    const unsigned char *data, size_t size, unsigned mode) {
+    if (!maemo_keep(path)) return 0;
+    return collect_cb(ud, path, type, link, data, size, mode);
+}
+int fw_stage_maemo(const char *file, const char *destdir) {
+    size_t n = 0; unsigned char *buf = slurp(file, &n);
+    if (!buf) return -1;
+    int rc = -1;
+    size_t off = 0;
+    while (off + 4 <= n && memcmp(buf + off, "UBI#", 4)) off++;
+    if (off + 4 <= n) {
+        struct collect c; memset(&c, 0, sizeof c);
+        c.symlinks = 1;
+        if (ubifs_mem(buf + off, n - off, maemo_cb, &c) == 0 && !c.err && c.n > 0) {
+            mkdirs(destdir);
+            rc = stage_collect(&c, destdir, NULL, NULL);
+        }
+        collect_free(&c);
+    }
+    free(buf);
+    return rc;
+}
+
 /* LeapFrog Didj: the system packages of its 1.32 update (archive.org didjfirmware132), each a
    stored zip (.lfp). DIDJ-0x000E0003 holds the root filesystem, firmware-LF_LF1000/erootfs.jffs2,
    unpacked whole; the others (Brio, bin, lib, BLT, fonts, art, audio) are each a

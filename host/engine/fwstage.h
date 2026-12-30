@@ -80,5 +80,7 @@ int fw_stage_funkey(const char *file, const char *destdir);
 int fw_stage_ipk(const char *ipk, const char *destdir);
 int fw_is_webos(const char *file);
 int fw_stage_webos(const char *file, const char *destdir);
+int fw_is_maemo(const char *file);
+int fw_stage_maemo(const char *file, const char *destdir);
 
 #endif
