@@ -1428,7 +1428,6 @@ static uint32_t g_nl_seq;
 
 long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                          uint32_t a3, uint32_t a4, uint32_t a5) {
-    (void)a5;
     ptimers_poll();
     if (g_alarm_at) {   /* expired alarm -> SIGALRM to the thread that armed it */
         struct timeval tv; guest_timeofday(&tv);
@@ -2124,10 +2123,33 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (dev_type((int)a0) || (int)a0 >= MEMFD_BASE) return 0;
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);   /* stale fd must not truncate engine files */
         return ftruncate((int)a0, (off_t)a1) == 0 ? 0 : LERR(errno);
-    case 194:  /* ftruncate64(fd, len_lo, len_hi): EABI shim sizing the shm; high word unused here. */
+    case 194: {  /* ftruncate64(fd, len): EABI puts the 64-bit length in r2:r3 (r1 is padding) */
         if (dev_type((int)a0) || (int)a0 >= MEMFD_BASE) return 0;
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
-        return ftruncate((int)a0, (off_t)a1) == 0 ? 0 : LERR(errno);
+        uint64_t len = g_eabi ? ((uint64_t)a3 << 32 | a2) : ((uint64_t)a2 << 32 | a1);
+        return ftruncate((int)a0, (off_t)len) == 0 ? 0 : LERR(errno);
+    }
+    case 180: case 181: {  /* pread64/pwrite64(fd, buf, count, offset): the offset is in r4:r5
+                              on EABI (aligned to an even register), r3:r4 on OABI. SQLite reads
+                              and writes its database only this way (MeeGo's QML storage). */
+        uint64_t off = g_eabi ? ((uint64_t)a5 << 32 | a4) : ((uint64_t)a4 << 32 | a3);
+        struct memfile *mf = memfd_get((int)a0);
+        if (mf) {
+            if (nr == 181) return LERR(EINVAL);
+            if (off >= mf->len) return 0;
+            uint32_t n = mf->len - (uint32_t)off; if (n > a2) n = a2;
+            if (n) uc_mem_write(g_uc, a1, mf->data + off, n);
+            return n;
+        }
+        if (dev_type((int)a0) || !hostfd_guest_owned((int)a0)) return LERR(ESPIPE);
+        uint8_t *t = malloc(a2 ? a2 : 1); if (!t) return LERR(ENOMEM);
+        ssize_t r;
+        if (nr == 180) { r = pread((int)a0, t, a2, (off_t)off); if (r > 0) uc_mem_write(g_uc, a1, t, (size_t)r); }
+        else { if (uc_mem_read(g_uc, a1, t, a2)) { free(t); return LERR(EFAULT); }
+               r = pwrite((int)a0, t, a2, (off_t)off); }
+        free(t);
+        return r < 0 ? LERR(errno) : r;
+    }
     case 33: {  /* access(path, mode): exists? (ld.so/glibc probe libs + locale dirs) */
         char p[1024]; read_cstr(a0, p, sizeof p);
         if (!strncmp(p, "/dev/", 5)) return 0;          /* devices always "exist" */
