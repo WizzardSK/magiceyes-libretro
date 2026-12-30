@@ -285,6 +285,7 @@ extern me_egl_t eglGetCurrentContext(void) __attribute__((weak));
 extern me_egl_t eglGetCurrentDisplay(void) __attribute__((weak));
 extern me_egl_t eglGetCurrentSurface(int) __attribute__((weak));
 extern void *eglGetProcAddress(const char *) __attribute__((weak));
+static void push_event(const SDL_Event *e);
 static int g_gl_attr[32];
 static void sdl_gl_context(void) {
     if (!eglGetDisplay || !eglCreateContext || (eglGetCurrentContext && eglGetCurrentContext())) return;
@@ -319,7 +320,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
         const char *d = getenv("MAGICEYES_DEVICE");
         int webos = d && !strcmp(d, "webos");
         const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
-        int maemo = d && !strcmp(d, "maemo");   /* the N900's 800x480 */
+        int maemo = d && (!strcmp(d, "maemo") || !strcmp(d, "meego"));   /* the N900's and the N9's 800x480 */
         if (w <= 0) w = pre ? 320 : webos ? 1024 : maemo ? 800 : 320;
         if (h <= 0) h = pre ? 480 : webos ? 768 : maemo ? 480 : 240;
     }
@@ -339,6 +340,17 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
        (BeastieWorker): without it the game drew into no context and stayed black */
     if (flags & 0x00000042) sdl_gl_context();
+    {   /* Maemo/MeeGo: the window just mapped, so real SDL queues it gaining focus and an expose;
+           Chromono (N9) waits in SDL_WaitEvent for being active before it draws */
+        const char *dv = getenv("MAGICEYES_DEVICE");
+        if (dv && (!strcmp(dv, "maemo") || !strcmp(dv, "meego"))) {
+            SDL_Event e; memset(&e, 0, sizeof e);
+            e.type = SDL_ACTIVEEVENT; e.active.gain = 1;
+            e.active.state = SDL_APPMOUSEFOCUS | SDL_APPINPUTFOCUS | SDL_APPACTIVE;
+            push_event(&e);
+            memset(&e, 0, sizeof e); e.type = SDL_VIDEOEXPOSE; push_event(&e);
+        }
+    }
     return g_screen;
 }
 SDL_Surface *SDL_GetVideoSurface(void) { return g_screen; }
