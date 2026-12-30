@@ -75,8 +75,10 @@ if command -v "$HCC" >/dev/null; then
   for so in libEGL.so libEGL.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 libGLESv2.so libGLESv2.so.2; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -lglpass
   done
-  hcc -Wl,-soname,libX11.so.6 -o "$OUT/meego/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
-  for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
+  # FAKEX11_XI2: the touchscreen as an XInput 2 multitouch device, which is all the N9's Qt makes
+  # touch events from; libXi.so.6 is then an empty library and these XI* functions are the ones Qt gets
+  hcc -DFAKEX11_XI2 -Wl,-soname,libX11.so.6 -o "$OUT/meego/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
+  for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1 libXi.so.6; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -L "$OUT/meego" -l:libX11.so.6
   done
   HF=1 CC="$HCC" bash "$REPO/.ci/build-pandora-shim.sh" "$OUT/meego/libSDL-1.2.so.0"

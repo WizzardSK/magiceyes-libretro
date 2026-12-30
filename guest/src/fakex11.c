@@ -36,6 +36,7 @@ typedef unsigned char KeyCode;
 #define SCR_H 480
 #define ROOT 0x100
 #define VISUAL_ID 0x21
+#define XI_OPCODE 131   /* XInputExtension's major opcode (FAKEX11_XI2) */
 
 typedef struct { void *ext_data; VisualID visualid; int class_; unsigned long red_mask, green_mask, blue_mask;
                  int bits_per_rgb, map_entries; } Visual;
@@ -916,6 +917,9 @@ static void poll_keys_locked(void) {
    press/release and motion while held. Qt on MeeGo (Angry Birds) reads only these; SDL games read
    the touch from shm themselves */
 static int g_tdown, g_tx = -1, g_ty = -1;
+#ifdef FAKEX11_XI2
+static int xi2_touch_locked(int down, int x, int y, Time now);
+#endif
 static void poll_pointer_locked(void) {
     if (!g_focus || !g_shm) return;
     int x = g_shm->touch_x, y = g_shm->touch_y, d = g_shm->touch_down ? 1 : 0;
@@ -923,6 +927,9 @@ static void poll_pointer_locked(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     Time now = (Time)(t.tv_sec * 1000L + t.tv_nsec / 1000000L);
     XEvent e;
+#ifdef FAKEX11_XI2
+    if (xi2_touch_locked(d, x, y, now)) { g_tdown = d; g_tx = x; g_ty = y; return; }
+#endif
     if (d && g_tdown) {   /* drag */
         ev_head(&e, MotionNotify, g_focus);
         XMotionEvent *m = (XMotionEvent *)&e;
@@ -1244,6 +1251,12 @@ void *XOpenIM(Display *d, void *db, char *rn, char *rc) { (void)d; (void)db; (vo
 Bool XQueryExtension(Display *d, const char *name, int *op, int *ev, int *err) {
     (void)d;
     Bool shm = name && !strcmp(name, "MIT-SHM");
+#ifdef FAKEX11_XI2
+    if (name && !strcmp(name, "XInputExtension")) {   /* the XI2 touchscreen below (MeeGo's Qt) */
+        if (op) *op = XI_OPCODE; if (ev) *ev = 66; if (err) *err = 129;
+        return True;
+    }
+#endif
     if (op) *op = shm ? 130 : 0; if (ev) *ev = shm ? 65 : 0; if (err) *err = shm ? 128 : 0;
     return shm;
 }
@@ -1670,8 +1683,164 @@ void *XInitExtension(Display *d, const char *name) { (void)d; (void)name; return
    (libXi, libXrender, libXfixes: their extensions are absent here, so they stay idle) link */
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display;
                  int extension, evtype; unsigned int cookie; void *data; } FakeXGenericEventCookie;
+#ifndef FAKEX11_XI2
 Bool XGetEventData(Display *d, FakeXGenericEventCookie *c) { (void)d; (void)c; return False; }
 void XFreeEventData(Display *d, FakeXGenericEventCookie *c) { (void)d; (void)c; }
+#else
+/* XInput 2 with the touchscreen as a multitouch device, the way the N9's X server presents it and
+   its Qt 4.7 reads it (libQtGui: translateXI2Event): the master pointer carries valuators labelled
+   "Abs MT Position X/Y" and "Abs MT Tracking ID" per contact, in that order (the tracking ID closes
+   a contact), and the slave's "Max Contacts" property (INTEGER, format 8) says how many there are.
+   Qt makes QTouchEvents only from these; Angry Birds reads nothing else, core clicks did nothing.
+   libXi.so.6 is an empty library beside this one, so these are the functions Qt gets. */
+typedef struct { int type, sourceid; } XIAnyClassInfo;
+typedef struct { int mask_len; unsigned char *mask; } XIButtonState;
+typedef struct { int type, sourceid, num_buttons; Atom *labels; XIButtonState state; } XIButtonClassInfo;
+typedef struct { int type, sourceid, number; Atom label; double min, max, value; int resolution, mode; }
+        XIValuatorClassInfo;
+typedef struct { int deviceid; char *name; int use, attachment; Bool enabled; int num_classes;
+                 XIAnyClassInfo **classes; } XIDeviceInfo;
+typedef struct { int mask_len; unsigned char *mask; double *values; } XIValuatorState;
+typedef struct { int base, latched, locked, effective; } XIModifierState;
+typedef XIModifierState XIGroupState;
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display; int extension, evtype;
+                 Time time; int deviceid, sourceid, detail; Window root, event, child;
+                 double root_x, root_y, event_x, event_y; int flags; XIButtonState buttons;
+                 XIValuatorState valuators; XIModifierState mods; XIGroupState group; } XIDeviceEvent;
+typedef struct { int deviceid, mask_len; unsigned char *mask; } XIEventMask;
+#define XI_CONTACTS 2
+#define XI_MASTER 2
+#define XI_MKBD 3
+#define XI_TOUCH 4
+static XIButtonClassInfo g_xi_btn;
+static Atom g_xi_btnlabel[1];
+static unsigned char g_xi_btnmask[1];
+static XIValuatorClassInfo g_xi_val[XI_CONTACTS * 3];
+static XIAnyClassInfo *g_xi_cls[1 + XI_CONTACTS * 3];
+static XIDeviceInfo g_xi_dev[3];
+static Window g_xi_win;   /* the last window that selected XI button events: touches go there */
+static void xi_init(Display *d) {
+    static int done;
+    if (done) return;
+    done = 1;
+    static const char *lab[3] = { "Abs MT Position X", "Abs MT Position Y", "Abs MT Tracking ID" };
+    g_xi_btnlabel[0] = XInternAtom(d, "Button Left", False);
+    g_xi_btn = (XIButtonClassInfo){ 1, XI_TOUCH, 1, g_xi_btnlabel, { 1, g_xi_btnmask } };
+    g_xi_cls[0] = (XIAnyClassInfo *)&g_xi_btn;
+    for (int i = 0; i < XI_CONTACTS * 3; i++) {
+        double mx = i % 3 == 0 ? SCR_W - 1 : i % 3 == 1 ? SCR_H - 1 : XI_CONTACTS - 1;
+        g_xi_val[i] = (XIValuatorClassInfo){ 2, XI_TOUCH, i, XInternAtom(d, lab[i % 3], False), 0, mx, 0, 0, 0 };
+        g_xi_cls[1 + i] = (XIAnyClassInfo *)&g_xi_val[i];
+    }
+    g_xi_dev[0] = (XIDeviceInfo){ XI_MASTER, "Virtual core pointer", 1, XI_MKBD, True, 1 + XI_CONTACTS * 3, g_xi_cls };
+    g_xi_dev[1] = (XIDeviceInfo){ XI_MKBD, "Virtual core keyboard", 2, XI_MASTER, True, 0, g_xi_cls };
+    g_xi_dev[2] = (XIDeviceInfo){ XI_TOUCH, "Touchscreen", 3, XI_MASTER, True, 1 + XI_CONTACTS * 3, g_xi_cls };
+}
+int XIQueryVersion(Display *d, int *major, int *minor) {
+    xi_init(d);
+    if (major) *major = 2; if (minor) *minor = 0;
+    return 0;
+}
+XIDeviceInfo *XIQueryDevice(Display *d, int id, int *n) {
+    xi_init(d);
+    /* 0 = all devices, 1 = all master devices; static tables, XIFreeDeviceInfo keeps them */
+    if (id == 0) { if (n) *n = 3; return g_xi_dev; }
+    if (id == 1) { if (n) *n = 2; return g_xi_dev; }
+    for (int i = 0; i < 3; i++) if (g_xi_dev[i].deviceid == id) { if (n) *n = 1; return &g_xi_dev[i]; }
+    if (n) *n = 0;
+    return NULL;
+}
+void XIFreeDeviceInfo(XIDeviceInfo *info) { (void)info; }
+int XISelectEvents(Display *d, Window w, XIEventMask *m, int n) {
+    (void)d;
+    for (int i = 0; i < n; i++)   /* XI_ButtonPress = 4 */
+        if (w != ROOT && m[i].mask_len > 0 && (m[i].mask[0] & (1 << 4))) {
+            qlock(); g_xi_win = w; qunlock();
+            if (xlog()) fprintf(stderr, "fakex11: XISelectEvents window %lx (touch)\n", w);
+        }
+    return 0;
+}
+int XIGetProperty(Display *d, int dev, Atom prop, long off, long len, Bool del, Atom type, Atom *type_ret,
+                  int *format, unsigned long *nitems, unsigned long *after, unsigned char **data) {
+    (void)dev; (void)off; (void)len; (void)del; (void)type;
+    char *nm = XGetAtomName(d, prop);
+    int mc = nm && !strcmp(nm, "Max Contacts");
+    free(nm);
+    if (type_ret) *type_ret = mc ? 19 : 0;   /* XA_INTEGER */
+    if (format) *format = mc ? 8 : 0;
+    if (nitems) *nitems = mc ? 1 : 0;
+    if (after) *after = 0;
+    if (data) { *data = NULL; if (mc && (*data = malloc(4))) (*data)[0] = XI_CONTACTS; }
+    return 0;
+}
+Bool XIQueryPointer(Display *d, int dev, Window w, Window *root, Window *child, double *rx, double *ry,
+                    double *wx, double *wy, XIButtonState *b, XIModifierState *mods, XIGroupState *grp) {
+    (void)d; (void)dev; (void)w;
+    if (root) *root = ROOT; if (child) *child = 0;
+    if (rx) *rx = g_tx; if (ry) *ry = g_ty; if (wx) *wx = g_tx; if (wy) *wy = g_ty;
+    if (b) { b->mask_len = 0; b->mask = NULL; }
+    if (mods) memset(mods, 0, sizeof *mods);
+    if (grp) memset(grp, 0, sizeof *grp);
+    return True;
+}
+int XIGrabDevice(Display *d, int dev, Window w, Time t, Cursor c, int gm, int pm, Bool oe, XIEventMask *m) {
+    (void)d; (void)dev; (void)w; (void)t; (void)c; (void)gm; (void)pm; (void)oe; (void)m; return 0;
+}
+int XIUngrabDevice(Display *d, int dev, Time t) { (void)d; (void)dev; (void)t; return 0; }
+int XIAllowEvents(Display *d, int dev, int mode, Time t) { (void)d; (void)dev; (void)mode; (void)t; return 0; }
+int XIGrabButton(Display *d, int dev, int btn, Window w, Cursor c, int gm, int pm, Bool oe, XIEventMask *m,
+                 int nmods, XIModifierState *mods) {
+    (void)d; (void)dev; (void)btn; (void)w; (void)c; (void)gm; (void)pm; (void)oe; (void)m; (void)nmods; (void)mods;
+    return 0;
+}
+int XIUngrabButton(Display *d, int dev, int btn, Window w, int nmods, XIModifierState *mods) {
+    (void)d; (void)dev; (void)btn; (void)w; (void)nmods; (void)mods; return 0;
+}
+int XIDefineCursor(Display *d, int dev, Window w, Cursor c) { (void)d; (void)dev; (void)w; (void)c; return 0; }
+int XIUndefineCursor(Display *d, int dev, Window w) { (void)d; (void)dev; (void)w; return 0; }
+Bool XIWarpPointer(Display *d, int dev, Window src, Window dst, double sx, double sy, unsigned sw, unsigned sh,
+                   double dx, double dy) {
+    (void)d; (void)dev; (void)src; (void)dst; (void)sx; (void)sy; (void)sw; (void)sh; (void)dx; (void)dy;
+    return True;
+}
+/* the event payloads: a ring, since Qt reads one, may put it back (XPutBackEvent) and read it again
+   after XFreeEventData; the queued cookie keeps the slot number in "cookie" */
+#define XI_RING 64
+static struct { XIDeviceEvent ev; unsigned char vmask[4], bmask[1]; double values[XI_CONTACTS * 3]; } g_xi_ring[XI_RING];
+static unsigned g_xi_next;
+static int xi2_touch_locked(int down, int x, int y, Time now) {
+    if (!g_xi_win) return 0;
+    int k = g_xi_next++ % XI_RING;
+    memset(&g_xi_ring[k], 0, sizeof g_xi_ring[k]);
+    XIDeviceEvent *v = &g_xi_ring[k].ev;
+    int evtype = down && g_tdown ? 6 : down ? 4 : 5;   /* XI_Motion, XI_ButtonPress, XI_ButtonRelease */
+    v->type = 35; v->serial = ++g_serial; v->display = g_dpy; v->extension = XI_OPCODE; v->evtype = evtype;
+    v->time = now; v->deviceid = XI_MASTER; v->sourceid = XI_TOUCH; v->detail = evtype == 6 ? 0 : 1;
+    v->root = ROOT; v->event = g_xi_win;
+    int ox = 0, oy = 0; win_origin(g_xi_win, &ox, &oy);
+    v->root_x = x; v->root_y = y; v->event_x = x - ox; v->event_y = y - oy;
+    v->buttons.mask_len = 1; v->buttons.mask = g_xi_ring[k].bmask;
+    if (down) g_xi_ring[k].bmask[0] = 1 << 1;
+    v->valuators.mask_len = 4; v->valuators.mask = g_xi_ring[k].vmask; v->valuators.values = g_xi_ring[k].values;
+    if (down) {   /* contact 0: valuators 0..2, the values packed in mask order */
+        g_xi_ring[k].vmask[0] = 7;
+        g_xi_ring[k].values[0] = x; g_xi_ring[k].values[1] = y; g_xi_ring[k].values[2] = 0;
+    }
+    XEvent e; memset(&e, 0, sizeof e);
+    FakeXGenericEventCookie *c = (FakeXGenericEventCookie *)&e;
+    c->type = 35; c->serial = v->serial; c->display = g_dpy; c->extension = XI_OPCODE; c->evtype = evtype;
+    c->cookie = (unsigned)k;
+    q_push_locked(&e, 0);
+    return 1;
+}
+Bool XGetEventData(Display *d, FakeXGenericEventCookie *c) {
+    (void)d;
+    if (!c || c->type != 35 || c->extension != XI_OPCODE || c->cookie >= XI_RING) return False;
+    c->data = &g_xi_ring[c->cookie].ev;
+    return True;
+}
+void XFreeEventData(Display *d, FakeXGenericEventCookie *c) { (void)d; if (c) c->data = NULL; }
+#endif
 Bool XkbLookupKeySym(Display *d, KeyCode k, unsigned int mods, unsigned int *mods_rtrn, KeySym *sym) {
     (void)mods; if (mods_rtrn) *mods_rtrn = 0;
     if (sym) *sym = XKeycodeToKeysym(d, k, 0);
