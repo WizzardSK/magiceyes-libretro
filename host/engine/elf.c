@@ -107,6 +107,7 @@ static uint32_t load_interp(const char *guest_interp) {
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
 int g_maemo = 0;
+int g_zaurus = 0;   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
 volatile int g_me_rotation = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
@@ -172,7 +173,7 @@ uint32_t load_elf(const char *path) {
         else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
-        else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200")) dev = 0;
+        else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200") || eq_ci(envdev, "zaurus")) dev = 0;
     }
     /* Miyoo (MiyooCFW: BittBoy, PocketGo, PowKiddy Q90/V90): ARM with the uClibc loader, which no
        GPH device or the Pandora (glibc) uses. A static EABI binary is a Miyoo build too: the GP2X
@@ -206,6 +207,7 @@ uint32_t load_elf(const char *path) {
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
     g_maemo = dev == 3 && envdev && eq_ci(envdev, "maemo");
+    g_zaurus = dev == 0 && envdev && eq_ci(envdev, "zaurus");
     g_me_rotation = 0;
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */

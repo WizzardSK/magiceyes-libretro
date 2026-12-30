@@ -424,6 +424,15 @@ int input_state_load(struct scur *c) {
    press and keycode|0x80 for a release. ---- */
 static uint32_t g_tty_last;
 static uint8_t tty_keycode(int bit) {
+    if (g_zaurus) switch (bit) {   /* Zaurus: PC set-1 scancodes (Qt/Embedded's PC101 handler in
+                                      K_RAW); the arrows are E0-prefixed (0x80 marks them here) */
+    case GP2X_UP: return 0x80 | 0x48;  case GP2X_DOWN: return 0x80 | 0x50;
+    case GP2X_LEFT: return 0x80 | 0x4b; case GP2X_RIGHT: return 0x80 | 0x4d;
+    case GP2X_A: return 0x39;    /* SPACE */      case GP2X_B: return 0x1c; /* ENTER */
+    case GP2X_X: return 0x0f;    /* TAB */        case GP2X_Y: return 0x2a; /* LSHIFT */
+    case GP2X_START: return 0x1c; /* ENTER */     case GP2X_SELECT: return 0x01; /* ESC */
+    default: return 0;
+    }
     if (g_device == 6) switch (bit) {   /* FunKey S: fkgpiod.conf maps each button to a letter key */
     case GP2X_UP: return 22;     /* U */          case GP2X_DOWN: return 32;  /* D */
     case GP2X_LEFT: return 38;   /* L */          case GP2X_RIGHT: return 19; /* R */
@@ -498,7 +507,11 @@ long tty_kbd_read(uint32_t gbuf, uint32_t n) {
     uint8_t out[32]; uint32_t k = 0;
     for (int i = 0; i < 32 && k < n && k < sizeof out; i++) {
         if (!(ch >> i & 1)) continue;
-        out[k++] = (uint8_t)(tty_keycode(i) | ((now >> i & 1) ? 0 : 0x80));
+        uint8_t kc = tty_keycode(i), up = (now >> i & 1) ? 0 : 0x80;
+        if (g_zaurus && (kc & 0x80)) {           /* an extended key: E0, then its code */
+            if (k + 2 > n || k + 2 > sizeof out) break;
+            out[k++] = 0xe0; out[k++] = (uint8_t)((kc & 0x7f) | up);
+        } else out[k++] = (uint8_t)(kc | up);
         g_tty_last ^= 1u << i;
     }
     if (!k) return -11;   /* EAGAIN */

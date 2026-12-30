@@ -1561,7 +1561,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             return r;
         }
         if (dev_type((int)a0) == DEV_TOUCH) return ts_read(a1, a2); /* F200 touchscreen samples */
-        if (dev_type((int)a0) == DEV_TTY && (g_device >= 4)) return tty_kbd_read(a1, a2);  /* Dingux keys */
+        if (dev_type((int)a0) == DEV_TTY && (g_device >= 4 || g_zaurus)) return tty_kbd_read(a1, a2);  /* Dingux, Zaurus keys */
         if (dev_type((int)a0)) return 0;   /* other stub devices: EOF (never host-read a fake fd) */
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
         uint8_t *tmp = malloc(a2 ? a2 : 1);
@@ -2331,7 +2331,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
                 else if (dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) r = input_pending(fd);
                 else if (dt == DEV_TOUCH) r = ts_pending();
-                else if (dt == DEV_TTY && (g_device >= 4)) r = tty_kbd_pending();
+                else if (dt == DEV_TTY && (g_device >= 4 || g_zaurus)) r = tty_kbd_pending();
                 if (dt && getenv("ME_INPUTLOG")) { static int ns = 0, nr = 0;
                     if (ns++ < 10 || (r && nr++ < 40))
                         fprintf(stderr, "[sel] watch fd=%x dt=%d ready=%d\n", fd, dt, r); }
@@ -2379,7 +2379,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             else if (dt == DEV_GPIO) { if (ev & 1) rev |= 1; }               /* button device: state always ready */
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
-            else if (dt == DEV_TTY && (g_device >= 4) && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
+            else if (dt == DEV_TTY && (g_device >= 4 || g_zaurus) && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
             if ((ev & 4) && !(dt == DEV_DSP && g_arch != ME_ARCH_MIPS && dsp_write_wait_us()))
                 rev |= 4;                       /* devices/files always writable; the dsp once a fragment is free */
             uc_mem_write(g_uc, a0 + i * 8 + 6, &rev, 2);
