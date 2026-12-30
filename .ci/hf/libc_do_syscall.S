@@ -13,3 +13,4 @@ __libc_do_syscall:
 	svc 0
 	pop {r7, pc}
 	.size __libc_do_syscall, .-__libc_do_syscall
+	.section .note.GNU-stack,"",%progbits

@@ -881,6 +881,7 @@ static int key_now(int i) {
     if (k && k < GP2XSHM_NKEYS && (g_shm->keys[k >> 3] & (1u << (k & 7)))) return 1;
     return key_down(g_shm->buttons, i);
 }
+static void poll_pointer_locked(void);
 static unsigned char g_keyprev[128];   /* each g_keytab key as last reported */
 /* the buttons' changes since the last look, as key events (only once a window is mapped) */
 static void poll_keys_locked(void) {
@@ -898,6 +899,32 @@ static void poll_keys_locked(void) {
         k->same_screen = True;
         q_push_locked(&e, 0);
     }
+    poll_pointer_locked();
+}
+/* the touchscreen (shm touch_x/y in window pixels + touch_down) as the core pointer: button 1
+   press/release and motion while held. Qt on MeeGo (Angry Birds) reads only these; SDL games read
+   the touch from shm themselves */
+static int g_tdown, g_tx = -1, g_ty = -1;
+static void poll_pointer_locked(void) {
+    if (!g_focus || !g_shm) return;
+    int x = g_shm->touch_x, y = g_shm->touch_y, d = g_shm->touch_down ? 1 : 0;
+    if (d == g_tdown && (!d || (x == g_tx && y == g_ty))) return;
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    Time now = (Time)(t.tv_sec * 1000L + t.tv_nsec / 1000000L);
+    XEvent e;
+    if (d && g_tdown) {   /* drag */
+        ev_head(&e, MotionNotify, g_focus);
+        XMotionEvent *m = (XMotionEvent *)&e;
+        m->root = ROOT; m->time = now; m->x = m->x_root = x; m->y = m->y_root = y;
+        m->state = Button1Mask; m->same_screen = True;
+    } else {
+        ev_head(&e, d ? ButtonPress : ButtonRelease, g_focus);
+        XButtonEvent *b = (XButtonEvent *)&e;
+        b->root = ROOT; b->time = now; b->x = b->x_root = x; b->y = b->y_root = y;
+        b->button = Button1; b->state = d ? 0 : Button1Mask; b->same_screen = True;
+    }
+    q_push_locked(&e, 0);
+    g_tdown = d; g_tx = x; g_ty = y;
 }
 static void *key_ticker(void *unused) {
     (void)unused;
@@ -921,6 +948,9 @@ static long type_mask(int type) {
     switch (type) {
     case KeyPress: return 1L << 0;
     case KeyRelease: return 1L << 1;
+    case ButtonPress: return 1L << 2;
+    case ButtonRelease: return 1L << 3;
+    case MotionNotify: return (1L << 6) | (1L << 8) | (1L << 13);   /* PointerMotion, Button1Motion, ButtonMotion */
     case Expose: return 1L << 15;
     case MapNotify: case UnmapNotify: case DestroyNotify: case ConfigureNotify: return (1L << 17) | (1L << 19);
     case FocusIn: return 1L << 21;

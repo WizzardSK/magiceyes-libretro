@@ -70,7 +70,7 @@ if command -v "$HCC" >/dev/null; then
      -march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16 -fno-stack-protector -D_FORTIFY_SOURCE=0 \
      --sysroot="$HSYS" -B "$HSYS/usr/lib/$HMA" -L "$HSYS/usr/lib/$HMA" -L "$HSYS/lib/$HMA" -L "$OUT/meego" \
      -nostdinc -I "$REPO/guest/src" -isystem "$HGCCINC" -isystem "$HSYS/usr/include/$HMA" \
-     -isystem "$HSYS/usr/include" "$@"; }
+     -isystem "$HSYS/usr/include" "$@" "$REPO/.ci/hf/libc_do_syscall.S"; }   # glibc 2.10 has no __libc_do_syscall
   hcc -Wl,-soname,libglpass.so -o "$OUT/meego/libglpass.so" "$REPO/guest/src/glpass.c"
   for so in libEGL.so libEGL.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 libGLESv2.so libGLESv2.so.2; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -lglpass
@@ -92,7 +92,7 @@ if command -v "$HCC" >/dev/null; then
   curl -sfL https://www.libsdl.org/projects/SDL_ttf/release/SDL_ttf-2.0.11.tar.gz | tar xz -C "$W"
   hcc -Wl,-soname,libSDL_ttf-2.0.so.0 -o "$OUT/meego/libSDL_ttf-2.0.so.0" \
      -I "$HSYS/usr/include/SDL" -I "$HSYS/usr/include/freetype2" \
-     "$W/SDL_ttf-2.0.11/SDL_ttf.c" "$REPO/.ci/hf/libc_do_syscall.S" \
+     "$W/SDL_ttf-2.0.11/SDL_ttf.c" \
      -L "$OUT/meego" -l:libSDL-1.2.so.0 -L "$HSYS/usr/lib/$HMA" -l:libfreetype.so.6
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0; do
