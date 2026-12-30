@@ -1298,7 +1298,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!deb_prepare(gpath, cache, content_path, sizeof content_path)) return false;
-        me_setenv("MAGICEYES_DEVICE", "maemo");
+        /* Maemo 5 packages put their menu entry in applications/hildon; MeeGo Harmattan's (N9)
+           have it in applications only, and run on the phone's own hard-float system */
+        char hd[PATH_MAX], ad[PATH_MAX]; struct stat hs;
+        snprintf(hd, sizeof hd, "%s", content_path);
+        { char *sl = strrchr(hd, '/'); if (sl) *sl = 0; }
+        snprintf(ad, sizeof ad, "%s/usr/share/applications", hd);
+        strncat(hd, "/usr/share/applications/hildon", sizeof hd - strlen(hd) - 1);
+        int harmattan = stat(hd, &hs) != 0 && stat(ad, &hs) == 0;
+        me_setenv("MAGICEYES_DEVICE", harmattan ? "meego" : "maemo");
         pnd_device_set = 1;
     }
     me_unsetenv("MAGICEYES_DIDJ_CART");

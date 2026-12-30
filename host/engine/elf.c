@@ -107,7 +107,8 @@ static uint32_t load_interp(const char *guest_interp) {
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
 int g_maemo = 0;
-int g_zaurus = 0;   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
+int g_zaurus = 0;
+int g_meego = 0;    /* MeeGo Harmattan (Nokia N9): Maemo's device on the phone's own hard-float rootfs (fw/meego) */   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
 volatile int g_me_rotation = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
@@ -170,7 +171,7 @@ uint32_t load_elf(const char *path) {
     if (envdev) {
         if (eq_ci(envdev, "funkey")) dev = 6;
         else if (eq_ci(envdev, "miyoo") || eq_ci(envdev, "didj") || eq_ci(envdev, "lexplorer") || eq_ci(envdev, "lgs") || eq_ci(envdev, "lpad2") || eq_ci(envdev, "lpad")) dev = 5;   /* the Didj: Miyoo's model, its own fw dir */
-        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo")) dev = 3;
+        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200") || eq_ci(envdev, "zaurus")) dev = 0;
@@ -206,7 +207,8 @@ uint32_t load_elf(const char *path) {
     }
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
-    g_maemo = dev == 3 && envdev && eq_ci(envdev, "maemo");
+    g_meego = dev == 3 && envdev && eq_ci(envdev, "meego");
+    g_maemo = dev == 3 && envdev && (eq_ci(envdev, "maemo") || g_meego);   /* MeeGo: Maemo's D-Bus, paths, X11 */
     g_zaurus = dev == 0 && envdev && eq_ci(envdev, "zaurus");
     g_me_rotation = 0;
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */

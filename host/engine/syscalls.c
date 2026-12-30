@@ -131,6 +131,11 @@ void me_rootfs_set(const char *dir) {
    Odonata...), while CodeSourcery-built homebrew (Patissier/rg_ura) is EABI with
    ld-linux.so.3 + a newer glibc (assets/rootfs-eabi). We can't merge them (conflicting
    libc.so.6), so we keep them side by side and SELECT one per title by its PT_INTERP. */
+#ifdef _WIN32
+#define PIPE_BLKSIZE(st) ((void)0)              /* MinGW's struct stat has no st_blksize */
+#else
+#define PIPE_BLKSIZE(st) ((st).st_blksize = 4096)
+#endif
 static char g_cands[32][PATH_MAX]; static int g_ncand = -1;   /* 2 env + 12 by the exe + 3 + 10 fw dirs = 27 */
 #define NCAND ((int)(sizeof g_cands / sizeof g_cands[0]))
 static int cand_has(int i, const char *suffix) {
@@ -163,7 +168,7 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2" };
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2", "meego" };
         for (int d = 0; d < (int)(sizeof dev / sizeof dev[0]); d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
@@ -206,6 +211,8 @@ static int cand_device_mismatch(int i) {
         return strstr(p, "/fw/miyoo") != NULL || strstr(p, "/fw/didj") != NULL || strstr(p, "/fw/lexplorer") != NULL ||
                strstr(p, "/fw/lpad") != NULL || strstr(p, "/fw/lgs") != NULL || strstr(p, "/fw/lpad2") != NULL;
     }
+    /* MeeGo Harmattan runs on the N9's own root filesystem (hard float), nothing else does */
+    if (g_meego != (strstr(p, "/fw/meego") != NULL)) return 1;
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */
@@ -383,8 +390,18 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         const char *dv = getenv("MAGICEYES_DEVICE");
         if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
     }
-    if (g_device == 3 && !g_webos && pandora_fonts_conf(guest, out, cap)) return 1;
-    if (g_device == 3 && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
+    if (g_device == 3 && !g_webos && !g_meego && pandora_fonts_conf(guest, out, cap)) return 1;
+    if (g_meego && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
+        /* MeeGo Harmattan (N9): the rootfs is the phone's own (hard-float glibc 2.10); our
+           hard-float stand-ins (X11, EGL/GLES passed to the host) from rootfs-eabi/meego win */
+        const char *b = strrchr(guest, '/') + 1;
+        for (int i = 0; *b && i < g_ncand; i++) {
+            if (!strstr(g_cands[i], "rootfs-eabi")) continue;
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/meego/%s", g_cands[i], b);
+            if (stat(pp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", pp); return 1; }
+        }
+    }
+    if (g_device == 3 && !g_meego && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* OpenPandora: our libraries in rootfs-eabi/pandora (from the core's release) win over
            the Wiz/Caanoo shim and the firmware's own: the SDL shim built against stock SDL 1.2
            headers with the Pandora keys, EGL/GLES passed to the host GPU, the X11 stand-in. */
@@ -399,7 +416,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
             static const char *const dirs[] = { "usr/lib", "lib" };   /* by name: ld.so tries /lib first */
             for (int k = 0; k < 2; k++) {
-                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : g_maemo ? "maemo" : "pandora", dirs[k], b);
+                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", dirs[k], b);
                 if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
             }
         }
@@ -433,7 +450,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
                                 strncmp(guest, "/sys/", 5) && strncmp(guest, "/tmp", 4))) ||
             !me_writable_root(wr, sizeof wr))
             return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
-        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : g_maemo ? "maemo" : "pandora", guest);
+        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", guest);
         if (stat(hp, &s) != 0) return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
         /* ALSA's configuration never comes from the host: a newer alsa.conf than the guest's
            alsa-lib reads ("id of field is not and integer") broke its parser, and libbass then
@@ -2640,7 +2657,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (dirfd_get((int)a0)) { struct stat ds; memset(&ds, 0, sizeof ds);
             ds.st_mode = S_IFDIR | 0755; ds.st_ino = 2; fill_oabi_stat(a1, &ds); return 0; }
         if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) { struct stat ps; memset(&ps, 0, sizeof ps);
-            ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; ps.st_blksize = 4096; fill_oabi_stat(a1, &ps); return 0; }
+            ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; PIPE_BLKSIZE(ps); fill_oabi_stat(a1, &ps); return 0; }
         struct memfile *mf = memfd_get((int)a0);
         if (mf) { struct stat ms; memset(&ms, 0, sizeof ms); ms.st_mode = S_IFREG | 0644;
                   ms.st_size = mf->len; fill_oabi_stat(a1, &ms); return 0; }
@@ -2655,7 +2672,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             /* the in-engine pipe is a FIFO: glibc's stdio fstats a stream's fd for its buffer and
                seeks it on close; EBADF there made a popen()ed stream close unread (N900 Tower Bloxx) */
             if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) { struct stat ps; memset(&ps, 0, sizeof ps);
-                ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; ps.st_blksize = 4096; fill_stat64(a1, &ps); return 0; }
+                ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; PIPE_BLKSIZE(ps); fill_stat64(a1, &ps); return 0; }
             struct memfile *mf = memfd_get((int)a0);
             if (mf) { struct stat ms; memset(&ms, 0, sizeof ms); ms.st_mode = S_IFREG | 0644;
                       ms.st_size = mf->len; fill_stat64(a1, &ms); return 0; }
