@@ -193,7 +193,9 @@ int ubifs_mem(const unsigned char *buf, size_t len, tar_cb cb, void *ud) {
     size_t peb = 0;
     size_t cands[] = { 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152 };
     for (unsigned i = 0; i < sizeof cands/sizeof cands[0]; i++)
-        if (len % cands[i] == 0 && len > cands[i] && !memcmp(buf + cands[i], "UBI#", 4)) { peb = cands[i]; break; }
+        /* not len % peb: the N900's firmware ends its UBI image off a block boundary; the
+           partial last block is left out (npeb rounds down) */
+        if (len > cands[i] && !memcmp(buf + cands[i], "UBI#", 4)) { peb = cands[i]; break; }
     if (!peb) { for (unsigned i = 0; i < sizeof cands/sizeof cands[0]; i++) if (len % cands[i] == 0) { peb = cands[i]; break; } }
     if (!peb) return -1;
     uint32_t vid_off = be32(buf + 16), data_off = be32(buf + 20);
