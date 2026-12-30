@@ -1448,8 +1448,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (armed < 0) armed = atoi(getenv("ME_TRACE_FROMFRAME"));
         if (g_shm && (int)g_shm->frame_seq >= armed) g_trace = 1; }
     if (g_trace)
-        fprintf(stderr, "  [t%d] sc %u pc=%08x (%08x,%08x,%08x,%08x)\n",
-                g_self ? g_self->tid : -1, nr, g_self ? g_self->last_pc : 0, a0, a1, a2, a3);
+        fprintf(stderr, "  [t%d] sc %u pc=%08x (%08x,%08x,%08x,%08x) lr=%08x\n",
+                g_self ? g_self->tid : -1, nr, g_self ? g_self->last_pc : 0, a0, a1, a2, a3, gread(UC_ARM_REG_LR));
     /* refresh fb periodically — only until the game drives present via OADR (frame-synced) */
     { static unsigned c = 0; if (g_fb_guest && !g_oadr_driven && (++c & 63) == 0) present_active(); }
     switch (nr) {
