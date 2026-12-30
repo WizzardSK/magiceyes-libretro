@@ -633,7 +633,7 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
                them (Images: "Can't open user's Images folder") */
             static char made[PATH_MAX];   /* once per game (its unpack dir) */
             if (strcmp(made, root)) {
-                static const char *const dirs[] = { "/home/user", "/home/user/MyDocs", "/home/user/MyDocs/.images",
+                static const char *const dirs[] = { "/home", "/home/user", "/home/user/MyDocs", "/home/user/MyDocs/.images",
                     "/home/user/MyDocs/.sounds", "/home/user/MyDocs/.videos", "/home/user/MyDocs/.documents",
                     "/home/user/MyDocs/.games", NULL };
                 char d[PATH_MAX];
