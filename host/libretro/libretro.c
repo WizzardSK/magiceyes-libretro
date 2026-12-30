@@ -1145,22 +1145,26 @@ static int opk_prepare(const char *opk, const char *cache_root, char *out, size_
 }
 
 static int has_ext(const char *p, const char *ext);
-/* A zip holding a .pnd (how TOSEC ships every OpenPandora package): the .pnd is taken out into
-   cache/pnd once (again when the zip changes) and loaded like a bare one. out = its path. */
-static int zip_pnd(const char *zip, const char *cache_root, char *out, size_t cap) {
+/* A zip holding a .pnd (how TOSEC ships every OpenPandora package), or holding nothing but one
+   .bin (a LeapFrog cartridge's dump, as archive.org's set ships them): the file is taken out into
+   cache/<ext> once (again when the zip changes) and loaded like a bare one. out = its path. */
+static int zip_member(const char *zip, const char *ext, const char *cache_root, char *out, size_t cap) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, zip, 0)) return 0;
-    int found = -1, gpe = 0;
+    int found = -1, gpe = 0, files = 0;
     mz_zip_archive_file_stat fs;
     for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
         if (!mz_zip_reader_file_stat(&z, i, &fs) || fs.m_is_directory) continue;
+        files++;
         if (has_ext(fs.m_filename, "gpe")) gpe = 1;   /* a GPH release that also ships a .pnd */
-        else if (found < 0 && has_ext(fs.m_filename, "pnd")) found = (int)i;
+        else if (found < 0 && has_ext(fs.m_filename, ext)) found = (int)i;
     }
-    if (found < 0 || gpe || !mz_zip_reader_file_stat(&z, (mz_uint)found, &fs)) { mz_zip_reader_end(&z); return 0; }
+    /* a .bin only alone: a GP2X game's zip may carry data files named so */
+    if (found < 0 || gpe || (!strcmp(ext, "bin") && files != 1) ||
+        !mz_zip_reader_file_stat(&z, (mz_uint)found, &fs)) { mz_zip_reader_end(&z); return 0; }
     const char *base = strrchr(fs.m_filename, '/');
     base = base ? base + 1 : fs.m_filename;
-    char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s/pnd", cache_root);
+    char dir[PATH_MAX]; snprintf(dir, sizeof dir, "%s/%s", cache_root, ext);
     me_mkdirs(dir);
     snprintf(out, cap, "%s/%s", dir, base);
     struct stat st;
@@ -1245,7 +1249,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (has_ext(gpath, "zip")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!zip_pnd(gpath, cache, pnd_in_zip, sizeof pnd_in_zip)) pnd_in_zip[0] = 0;
+        if (!zip_member(gpath, "pnd", cache, pnd_in_zip, sizeof pnd_in_zip)) pnd_in_zip[0] = 0;
+        static char cart_in_zip[PATH_MAX];
+        if (!pnd_in_zip[0] && zip_member(gpath, "bin", cache, cart_in_zip, sizeof cart_in_zip) &&
+            didj_is_cart(cart_in_zip)) {
+            gpath = cart_in_zip;
+            snprintf(content_path, sizeof content_path, "%s", gpath);
+        }
     }
     if (has_ext(gpath, "pnd") || pnd_in_zip[0]) {
         char cache[PATH_MAX];
