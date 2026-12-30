@@ -1063,6 +1063,24 @@ static void stage_maemo_debs(const char *sysroot) {
     }
     if (fd) closedir(fd);
     maemo_postinst(dest);
+    /* MeeGo Harmattan: an official Nokia N9 firmware (DFL61_*.bin) in firmware/ becomes the
+       phone's root filesystem in fw/meego (its libraries, /etc, /usr/share), once */
+    char mdest[PATH_MAX], mstamp[PATH_MAX];
+    join_path(mdest, sizeof mdest, sysroot, "firmware/fw/meego");
+    snprintf(mstamp, sizeof mstamp, "%s/.firmware", mdest);
+    fd = stat(mstamp, &fs) ? opendir(fwdir) : NULL;
+    for (struct dirent *fe; fd && (fe = readdir(fd)) != NULL; ) {
+        if (strncmp(fe->d_name, "DFL61", 5)) continue;
+        char f[PATH_MAX]; snprintf(f, sizeof f, "%s/%s", fwdir, fe->d_name);
+        if (!fw_is_meego(f)) continue;
+        core_log(RETRO_LOG_INFO, "portux: installing the N9 system from %s\n", f);
+        if (fw_stage_meego(f, mdest) == 0) {
+            FILE *o = fopen(mstamp, "w"); if (o) fclose(o);
+            core_log(RETRO_LOG_INFO, "portux: N9 firmware ready\n");
+        } else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        break;
+    }
+    if (fd) closedir(fd);
 }
 
 /* ---- GCW Zero and RetroFW .opk ----

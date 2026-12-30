@@ -82,5 +82,7 @@ int fw_is_webos(const char *file);
 int fw_stage_webos(const char *file, const char *destdir);
 int fw_is_maemo(const char *file);
 int fw_stage_maemo(const char *file, const char *destdir);
+int fw_is_meego(const char *file);
+int fw_stage_meego(const char *file, const char *destdir);
 
 #endif

@@ -12,6 +12,8 @@
 #include "extract/romfs.h"
 #include "extract/iso9660.h"
 #include "extract/jffs2.h"
+#include "extract/ext4.h"
+#include "extract/minilzo.h"
 #define XZ_USE_CRC64   /* as in extract/xz_config.h: xz_crc64_init is declared only then */
 #include "extract/xz.h"
 #include "extract/bzlib.h"
@@ -1149,6 +1151,225 @@ int fw_stage_maemo(const char *file, const char *destdir) {
         collect_free(&c);
     }
     free(buf);
+    return rc;
+}
+
+/* Nokia N9 (MeeGo Harmattan): an official firmware image (DFL61_HARMATTAN_*.bin, FIASCO). Its
+   "rootfs" image is a stream of blocks: [u32 0xb8c3b410][u32 0][u32 type][u32 clen][u32 ulen]
+   then clen bytes, type 1 LZO1X, type 0 stored, 64 KiB each once decoded. The decoded stream
+   starts with an 8 KiB header (u32 0xadaea9a1, u32 extent count, "rootfs", at 0x40 the extents:
+   u32 start sector, u32 sectors) and then the extents' data back to back: a sparse ext4 image.
+   It is read in place, each block decoded when the ext4 reader asks for it. */
+#ifdef _WIN32
+#define FW_SEEK(f, o) _fseeki64(f, (long long)(o), SEEK_SET)
+#else
+#define FW_SEEK(f, o) fseeko(f, (off_t)(o), SEEK_SET)
+#endif
+struct n9blk { uint64_t foff; uint64_t uoff; uint32_t clen, ulen, type; };
+struct n9img {
+    FILE *f; struct n9blk *b; int nb;
+    uint32_t next; uint32_t ext[64][2];
+    int cidx[4]; unsigned char *cbuf[4]; int cnext;
+    unsigned char *in;
+};
+static int fiasco_find(FILE *f, const char *want, uint64_t *off, uint64_t *size) {
+    unsigned char h[5];
+    if (FW_SEEK(f, 0) || fread(h, 1, 5, f) != 5 || h[0] != 0xb4) return -1;
+    uint64_t pos = 5 + ((uint32_t)h[1] << 24 | h[2] << 16 | h[3] << 8 | h[4]);
+    for (int guard = 0; guard < 4096; guard++) {
+        int c;
+        if (FW_SEEK(f, pos)) return -1;
+        while ((c = fgetc(f)) == 0xff) pos++;
+        if (c != 0x54) return -1;
+        int n = fgetc(f), t = fgetc(f), l = fgetc(f);
+        unsigned char body[256];
+        if (n < 1 || t < 0 || l < 21 || fread(body, 1, (size_t)l, f) != (size_t)l) return -1;
+        uint32_t sz = (uint32_t)body[17] << 24 | body[18] << 16 | body[19] << 8 | body[20];
+        for (int i = 0; i < n - 1; i++) { int st = fgetc(f), sl = fgetc(f); if (st < 0 || sl < 0) return -1;
+                                          unsigned char sk[256]; if (fread(sk, 1, (size_t)sl, f) != (size_t)sl) return -1; }
+        /* the image's data follows its subsections */
+#ifdef _WIN32
+        uint64_t data = (uint64_t)_ftelli64(f);
+#else
+        uint64_t data = (uint64_t)ftello(f);
+#endif
+        char name[16]; memcpy(name, body + 4, 13); name[13] = 0;
+        if (strstr(name, want)) { *off = data; *size = sz; return 0; }
+        pos = data + sz;
+    }
+    return -1;
+}
+static int n9_index(struct n9img *im, uint64_t off, uint64_t size) {
+    uint64_t pos = off, end = off + size, uo = 0;
+    /* the block headers start right after the image's leading byte(s) */
+    unsigned char h[20];
+    for (int skip = 0; skip < 8; skip++) {
+        if (FW_SEEK(im->f, pos) || fread(h, 1, 4, im->f) != 4) return -1;
+        if (h[0] == 0x10 && h[1] == 0xb4 && h[2] == 0xc3 && h[3] == 0xb8) break;
+        pos++;
+    }
+    int cap = 0;
+    while (pos + 20 <= end) {
+        if (FW_SEEK(im->f, pos) || fread(h, 1, 20, im->f) != 20) break;
+        if (!(h[0] == 0x10 && h[1] == 0xb4 && h[2] == 0xc3 && h[3] == 0xb8)) break;
+        uint32_t type = h[8] | h[9] << 8 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 24;
+        uint32_t cl = h[12] | h[13] << 8 | (uint32_t)h[14] << 16 | (uint32_t)h[15] << 24;
+        uint32_t ul = h[16] | h[17] << 8 | (uint32_t)h[18] << 16 | (uint32_t)h[19] << 24;
+        if (ul > (1u << 20) || cl > (1u << 20) || (type != 0 && type != 1)) return -1;
+        if (im->nb == cap) {
+            cap = cap ? cap * 2 : 4096;
+            struct n9blk *nb = realloc(im->b, (size_t)cap * sizeof *nb);
+            if (!nb) return -1;
+            im->b = nb;
+        }
+        im->b[im->nb++] = (struct n9blk){ pos + 20, uo, cl, ul, type };
+        uo += ul; pos += 20 + cl;
+    }
+    return im->nb ? 0 : -1;
+}
+static const unsigned char *n9_block(struct n9img *im, int i) {
+    for (int k = 0; k < 4; k++) if (im->cbuf[k] && im->cidx[k] == i) return im->cbuf[k];
+    int k = im->cnext; im->cnext = (im->cnext + 1) & 3;
+    const struct n9blk *b = &im->b[i];
+    if (!im->cbuf[k] && !(im->cbuf[k] = malloc(1u << 20))) return NULL;
+    im->cidx[k] = -1;
+    if (FW_SEEK(im->f, b->foff) || fread(im->in, 1, b->clen, im->f) != b->clen) return NULL;
+    if (b->type == 1) {
+        lzo_uint ol = b->ulen;
+        if (lzo1x_decompress_safe(im->in, b->clen, im->cbuf[k], &ol, NULL) != LZO_E_OK || ol != b->ulen) return NULL;
+    } else memcpy(im->cbuf[k], im->in, b->clen);
+    im->cidx[k] = i;
+    return im->cbuf[k];
+}
+static int n9_stream(struct n9img *im, uint64_t off, unsigned char *buf, size_t len) {
+    while (len) {
+        int lo = 0, hi = im->nb - 1;
+        while (lo < hi) { int m = (lo + hi + 1) / 2; if (im->b[m].uoff <= off) lo = m; else hi = m - 1; }
+        const struct n9blk *b = &im->b[lo];
+        if (off < b->uoff || off >= b->uoff + b->ulen) return -1;
+        const unsigned char *d = n9_block(im, lo);
+        if (!d) return -1;
+        size_t take = (size_t)(b->uoff + b->ulen - off); if (take > len) take = len;
+        memcpy(buf, d + (off - b->uoff), take);
+        buf += take; off += take; len -= take;
+    }
+    return 0;
+}
+static int n9_read(void *ud, uint64_t off, void *vbuf, size_t len) {
+    struct n9img *im = ud; unsigned char *buf = vbuf;
+    memset(buf, 0, len);
+    uint64_t data = 8192;   /* where the first extent's data sits in the stream */
+    for (uint32_t i = 0; i < im->next; i++) {
+        uint64_t s = (uint64_t)im->ext[i][0] * 512, t = s + (uint64_t)im->ext[i][1] * 512;
+        if (t > off && s < off + len) {
+            uint64_t a = s > off ? s : off, z = t < off + len ? t : off + len;
+            if (n9_stream(im, data + (a - s), buf + (a - off), (size_t)(z - a))) return -1;
+        }
+        data += t - s;
+    }
+    return 0;
+}
+int fw_is_meego(const char *file) {
+    FILE *f = fopen(file, "rb"); if (!f) return 0;
+    unsigned char h[256]; size_t n = fread(h, 1, sizeof h, f); fclose(f);
+    if (n < 64 || h[0] != 0xb4) return 0;
+    for (size_t i = 0; i + 15 < n; i++) if (!memcmp(h + i, "DFL61_HARMATTAN", 15)) return 1;
+    return 0;
+}
+struct n9out { const char *dest; int files, fail; unsigned char *buf;
+               char (*links)[2][1024]; int nl, cl; };
+/* what a game needs of the phone: its libraries (Qt, MeeGo Touch, QML imports, plugins), /etc
+   and /usr/share (themes, fonts, translations) without the big documentation and input data */
+static int n9_want(void *ud, const char *p, int is_dir) {
+    (void)ud;
+    static const char *const keep[] = { "lib", "usr", "usr/lib", "usr/share", "etc", NULL };
+    static const char *const drop[] = { "usr/share/userguide", "usr/share/swype", "usr/share/aceso",
+        "usr/share/doc", "usr/share/man", "usr/share/info", "usr/share/perl", NULL };
+    for (int i = 0; drop[i]; i++) { size_t n = strlen(drop[i]); if (!strncmp(p, drop[i], n) && (!p[n] || p[n] == '/')) return 0; }
+    if (!strcmp(p, "usr")) return is_dir;
+    for (int i = 0; keep[i]; i++) {
+        if (!strcmp(keep[i], "usr")) continue;
+        size_t n = strlen(keep[i]); if (!strncmp(p, keep[i], n) && (!p[n] || p[n] == '/')) return 1;
+    }
+    return 0;
+}
+static int n9_emit(void *ud, struct ext4 *fs, const char *path, int type, uint32_t ino, uint64_t size,
+                   unsigned mode, const char *link) {
+    struct n9out *o = ud; (void)mode;
+    char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s/%s", o->dest, path);
+    if (type == EXT4_DIR) { mkdirs(hp); return 0; }
+    if (type == EXT4_SYMLINK) {
+        if (o->nl == o->cl) {
+            int nc = o->cl ? o->cl * 2 : 4096;
+            void *nl = realloc(o->links, (size_t)nc * sizeof *o->links);
+            if (!nl) return -1;
+            o->links = nl; o->cl = nc;
+        }
+        snprintf(o->links[o->nl][0], 1024, "%s", path); snprintf(o->links[o->nl][1], 1024, "%s", link);
+        o->nl++;
+        return 0;
+    }
+    mkparent(hp);
+    FILE *w = fopen(hp, "wb");
+    if (!w) { o->fail++; return 0; }
+    for (uint64_t off = 0; off < size; ) {
+        size_t want = size - off > (1u << 20) ? (1u << 20) : (size_t)(size - off);
+        long got = ext4_file_read(fs, ino, off, o->buf, want);
+        if (got <= 0 || fwrite(o->buf, 1, (size_t)got, w) != (size_t)got) { o->fail++; break; }
+        off += (uint64_t)got;
+    }
+    fclose(w); o->files++;
+    return 0;
+}
+int fw_stage_meego(const char *file, const char *destdir) {
+    struct n9img im; memset(&im, 0, sizeof im);
+    for (int k = 0; k < 4; k++) im.cidx[k] = -1;
+    if (lzo_init() != LZO_E_OK || !(im.f = fopen(file, "rb"))) return -1;
+    int rc = -1;
+    uint64_t off = 0, size = 0;
+    struct n9out o; memset(&o, 0, sizeof o);
+    im.in = malloc(1u << 20); o.buf = malloc(1u << 20);
+    unsigned char hdr[8192];
+    if (im.in && o.buf && fiasco_find(im.f, "rootfs", &off, &size) == 0 && n9_index(&im, off, size) == 0 &&
+        n9_stream(&im, 0, hdr, sizeof hdr) == 0 &&
+        hdr[0] == 0xa1 && hdr[1] == 0xa9 && hdr[2] == 0xae && hdr[3] == 0xad) {
+        im.next = hdr[4] | hdr[5] << 8 | (uint32_t)hdr[6] << 16 | (uint32_t)hdr[7] << 24;
+        if (im.next > 64) im.next = 0;
+        for (uint32_t i = 0; i < im.next; i++)
+            for (int j = 0; j < 2; j++) { const unsigned char *q = hdr + 0x40 + i * 8 + j * 4;
+                im.ext[i][j] = q[0] | q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24; }
+        struct ext4 *fs = im.next ? ext4_open(n9_read, &im) : NULL;
+        if (fs) {
+            mkdirs(destdir);
+            o.dest = destdir;
+            if (ext4_walk(fs, n9_want, n9_emit, &o) == 0 && o.files > 0 && o.fail * 20 < o.files) rc = 0;
+            ext4_close(fs);
+        }
+    }
+    /* the links once every file is there: kept as links (absolute ones made relative to the
+       tree), or on Windows a copy of what they point at */
+    for (int i = 0; rc == 0 && i < o.nl; i++) {
+        const char *p = o.links[i][0], *l = o.links[i][1];
+        char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s/%s", destdir, p);
+        char rel[2048] = "";
+        if (l[0] == '/') {
+            for (const char *q = strchr(p, '/'); q; q = strchr(q + 1, '/')) strncat(rel, "../", sizeof rel - strlen(rel) - 1);
+            strncat(rel, l + 1, sizeof rel - strlen(rel) - 1);
+        } else snprintf(rel, sizeof rel, "%s", l);
+        mkparent(hp); remove(hp);
+#ifndef _WIN32
+        if (symlink(rel, hp) != 0) o.fail++;
+#else
+        char tp[PATH_MAX];
+        if (l[0] == '/') snprintf(tp, sizeof tp, "%s%s", destdir, l);
+        else { snprintf(tp, sizeof tp, "%s", hp); char *sl = strrchr(tp, '/'); if (sl) snprintf(sl + 1, sizeof tp - (size_t)(sl + 1 - tp), "%s", l); }
+        size_t n = 0; unsigned char *d = slurp(tp, &n);
+        if (d) { write_file(hp, d, n); free(d); }
+#endif
+    }
+    free(o.links); free(o.buf); free(im.in);
+    for (int k = 0; k < 4; k++) free(im.cbuf[k]);
+    free(im.b); fclose(im.f);
     return rc;
 }
 
