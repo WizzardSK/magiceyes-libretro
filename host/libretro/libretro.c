@@ -901,8 +901,16 @@ static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
        desktop field codes (%U...) */
     char out[1024] = ""; size_t o = 0; int lead = 1;
     char tmp[1024]; snprintf(tmp, sizeof tmp, "%s", cmd);
+    int skipnext = 0;
     for (char *t = strtok(tmp, " \t"); t; t = strtok(NULL, " \t")) {
         const char *b = strrchr(t, '/'); b = b ? b + 1 : t;
+        if (skipnext) { skipnext = 0; continue; }
+        /* invoker's options that take a value (Harmattan: "-S <splash.png>", "-d <secs>", "-t e") */
+        if (lead && o == 0 && (!strcmp(t, "-S") || !strcmp(t, "-L") || !strcmp(t, "-d") || !strcmp(t, "-r") ||
+                               !strcmp(t, "-t") || !strcmp(t, "--splash") || !strcmp(t, "--splash-landscape") ||
+                               !strcmp(t, "--delay") || !strcmp(t, "--respawn") || !strcmp(t, "--type"))) {
+            skipnext = 1; continue;
+        }
         if (lead && (!strcmp(b, "run-standalone.sh") || !strcmp(b, "maemo-invoker") || !strcmp(b, "invoker") ||
                      (t[0] == '-' && o == 0))) continue;
         if (t[0] == '%' && t[1] && !t[2]) continue;

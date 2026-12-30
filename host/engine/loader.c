@@ -440,8 +440,8 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                         snprintf(cwd, PATH_MAX, "%s", cand);
                     continue;
                 }
-                /* Maemo: the .deb is unpacked at the launcher's dir, so "cd /opt/hexen2" is there */
-                if (*tok == '/' && dv && !strcasecmp(dv, "maemo") && g_launcher_dir[0]) {
+                /* Maemo/MeeGo: the .deb is unpacked at the launcher's dir, so "cd /opt/hexen2" is there */
+                if (*tok == '/' && dv && (!strcasecmp(dv, "maemo") || !strcasecmp(dv, "meego")) && g_launcher_dir[0]) {
                     char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s%s", g_launcher_dir, tok);
                     struct stat st;
                     if (!stat(cand, &st) && S_ISDIR(st.st_mode)) snprintf(cwd, PATH_MAX, "%s", cand);
@@ -498,7 +498,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, name);
             /* Maemo: an absolute path names a file of the package, unpacked at the launcher's dir
                (Maelstrom's "/opt/maelstrom/bin/Maelstrom", scummvm's "[ -x /opt/scummvm/bin/scummvm ]") */
-            if (*tok == '/' && dv && !strcasecmp(dv, "maemo") && g_launcher_dir[0]) {
+            if (*tok == '/' && dv && (!strcasecmp(dv, "maemo") || !strcasecmp(dv, "meego")) && g_launcher_dir[0]) {
                 char pk[PATH_MAX]; snprintf(pk, sizeof pk, "%s%s", g_launcher_dir, tok);
                 struct stat st; if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk);
             }

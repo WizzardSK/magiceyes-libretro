@@ -96,8 +96,13 @@ if command -v "$HCC" >/dev/null; then
      -I "$HSYS/usr/include/SDL" -I "$HSYS/usr/include/freetype2" \
      "$W/SDL_ttf-2.0.11/SDL_ttf.c" \
      -L "$OUT/meego" -l:libSDL-1.2.so.0 -L "$HSYS/usr/lib/$HMA" -l:libfreetype.so.6
+  # SDL_net 1.2.8 from source (Doom's prboom links it)
+  curl -sfL https://www.libsdl.org/projects/SDL_net/release/SDL_net-1.2.8.tar.gz | tar xz -C "$W"
+  hcc -Wl,-soname,libSDL_net-1.2.so.0 -o "$OUT/meego/libSDL_net-1.2.so.0" -I "$HSYS/usr/include/SDL" \
+     "$W/SDL_net-1.2.8/SDLnet.c" "$W/SDL_net-1.2.8/SDLnetTCP.c" "$W/SDL_net-1.2.8/SDLnetUDP.c" \
+     "$W/SDL_net-1.2.8/SDLnetselect.c" -L "$OUT/meego" -l:libSDL-1.2.so.0
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
-           "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0; do
+           "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0; do
     bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
