@@ -772,6 +772,13 @@ char *XGetAtomName(Display *d, Atom a) {
    from a background thread while its main thread waits for Expose, so a spinlock guards it. */
 #define KeyPress 2
 #define KeyRelease 3
+#ifndef ButtonPress
+#define ButtonPress 4
+#endif
+#define ButtonRelease 5
+#define MotionNotify 6
+#define Button1 1
+#define Button1Mask (1 << 8)
 #define FocusIn 9
 #define Expose 12
 #define MapNotify 19
@@ -789,6 +796,10 @@ typedef struct { int type; unsigned long serial; Bool send_event; Display *displ
                  int state; } XVisibilityEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window, root, subwindow;
                  Time time; int x, y, x_root, y_root; unsigned state, keycode; Bool same_screen; } XKeyEvent;
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window, root, subwindow;
+                 Time time; int x, y, x_root, y_root; unsigned state, button; Bool same_screen; } XButtonEvent;
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window, root, subwindow;
+                 Time time; int x, y, x_root, y_root; unsigned state; char is_hint; Bool same_screen; } XMotionEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window;
                  int x, y, width, height, count; } XExposeEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window event, window;
