@@ -209,6 +209,7 @@ Window XCreateWindow(Display *d, Window parent, int x, int y, unsigned w, unsign
                      unsigned cls, Visual *vis, unsigned long mask, void *attrs) {
     (void)d; (void)bw; (void)depth; (void)cls; (void)vis;
     Window id = win_new(parent, x, y, w, h);
+    if (xlog()) fprintf(stderr, "fakex11: XCreateWindow %lx parent %lx %ux%u\n", id, parent, w, h);
     if ((mask & 2) && attrs) { int i = win_find(id); if (i >= 0) g_win[i].bg = (long)((const unsigned long *)attrs)[1]; }
     return id;
 }
@@ -1131,6 +1132,7 @@ int XMoveResizeWindow(Display *d, Window w, int x, int y, unsigned width, unsign
 }
 int XMoveWindow(Display *d, Window w, int x, int y) { (void)d; win_move(w, x, y); return 1; }
 int XReparentWindow(Display *d, Window w, Window parent, int x, int y) {
+    if (xlog()) fprintf(stderr, "fakex11: XReparentWindow %lx -> %lx at %d,%d\n", w, parent, x, y);
     (void)d; int i = win_find(w); if (i >= 0) { g_win[i].parent = parent; g_win[i].x = x; g_win[i].y = y; } return 1;
 }
 typedef struct { int x, y, width, height, border_width; Window sibling; int stack_mode; } FakeXWindowChanges;
@@ -1145,7 +1147,18 @@ int XConfigureWindow(Display *d, Window w, unsigned mask, FakeXWindowChanges *c)
     return resize_window(w, (mask & 4) ? c->width : (int)cw, (mask & 8) ? c->height : (int)ch);
 }
 int XMapWindow(Display *d, Window w) { if (xlog()) fprintf(stderr, "fakex11: XMapWindow %lx\n", w); return map_window(d, w); }
-int XMapRaised(Display *d, Window w) { return map_window(d, w); }
+int XMapRaised(Display *d, Window w) { if (xlog()) fprintf(stderr, "fakex11: XMapRaised %lx\n", w); return map_window(d, w); }
+/* a window's children that are not mapped yet, each as XMapWindow would (Qt 4 maps a native
+   child such as a QGLWidget's this way; as a no-op the child never got its MapNotify and Qt never
+   painted it: MeeGo Flappy Bird, Doodle Jump) */
+int XMapSubwindows(Display *d, Window w) {
+    if (xlog()) fprintf(stderr, "fakex11: XMapSubwindows %lx\n", w);
+    Window kids[64]; int n = 0;
+    for (int i = 0; i < g_nwin && n < 64; i++)
+        if (g_win[i].id && g_win[i].parent == w && !g_win[i].mapped) kids[n++] = g_win[i].id;
+    for (int k = 0; k < n; k++) map_window(d, kids[k]);
+    return 1;
+}
 /* Allegro's set_gfx_mode destroys its window before making the next one and waits for the
    notify (White Butterfly hung there after its loading screen) */
 static int notify(Window w, int type) {
@@ -1546,7 +1559,7 @@ int XDeleteProperty(Display *d, Window w, Atom property) {
 #define NOP(name) int name() { return 1; }
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
-NOP(XMapSubwindows) NOP(XRaiseWindow)
+NOP(XRaiseWindow)
 NOP(XLowerWindow)
 NOP(XSetWindowBorder)
 NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
