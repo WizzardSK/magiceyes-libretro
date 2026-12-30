@@ -280,6 +280,11 @@ uint32_t setup_stack(int argc, char **argv) {
         }
         if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : "HOME=/tmp";   /* N900: the user's home */
     }
+    {   /* testing: ME_GUEST_ENV="A=1;B=2" adds variables to the guest's environment */
+        static char gev[1024]; const char *g = getenv("ME_GUEST_ENV");
+        if (g && *g) { snprintf(gev, sizeof gev, "%s", g);
+            for (char *t = strtok(gev, ";"); t && nenv < 18; t = strtok(NULL, ";")) envs[nenv++] = t; }
+    }
     envs[nenv++] = "PWD=.";
     envs[nenv++] = "TERM=linux";
     envs[nenv++] = g_maemo ? "USER=user" : "USER=root";
