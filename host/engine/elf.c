@@ -286,6 +286,10 @@ uint32_t setup_stack(int argc, char **argv) {
     envs[nenv++] = g_maemo ? "LOGNAME=user" : "LOGNAME=root";
     envs[nenv++] = "LANG=C";
     envs[nenv++] = "TMPDIR=/tmp";
+    /* N900: the session bus's address, as Maemo's session sets it (our bus answers that socket,
+       dbus.c). Without it libdbus failed the session bus with an error of no message, and
+       dbus-glib's dbus_set_g_error read that NULL: Angry Birds quit after its first textures. */
+    if (g_maemo) envs[nenv++] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/session_bus_socket";
     /* Dingux: SDL's fbcon takes the one LCD mode as its mode list instead of probing modes */
     if (g_device == 4 && !(getenv("MAGICEYES_DEVICE") && !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
         envs[nenv++] = "SDL_FB_BROKEN_MODES=1";   /* RetroFW: several modes (devices.c fb_retrofw) */
