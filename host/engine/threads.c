@@ -27,6 +27,7 @@ static pthread_cond_t  g_sigc;
 
 /* process-wide signal disposition (shared across threads) */
 struct sigact g_sigact[65];
+int g_send_code;
 
 /* ---- temporary: watch writes to up to 4 guest addresses (ME_WATCH=0xA,0xB,..) ---- */
 static uint32_t g_watch[4]; static int g_nwatch = 0;
@@ -333,6 +334,7 @@ long send_sig(int pid, int sig) {
     for (int i = 0; i < g_nth; i++) {
         if (g_th[i].tid != pid || g_th[i].state == TH_DEAD) continue;
         g_th[i].sig_pending |= (1ULL << (sig - 1));
+        g_th[i].sig_code[sig] = g_send_code;
         if (g_siglog) fprintf(stderr, "SIG send sig=%d -> tid=%d (from t%d) state=%d "
             "pend=%llx blk=%llx deliverable=%d\n", sig, pid, g_self ? g_self->tid : -1,
             g_th[i].state, (unsigned long long)g_th[i].sig_pending,
@@ -419,6 +421,20 @@ void deliver_signals(void) {
     if (g_arch == ME_ARCH_MIPS) mips_enter_handler(h, sig);
     else {
         gwrite(UC_ARM_REG_R0, (uint32_t)sig);
+        if (g_sigact[sig].flags & 4 /* SA_SIGINFO */) {
+            /* handler(sig, siginfo_t *, ucontext *): a siginfo (who sent it, how) and an empty
+               ucontext on the stack below the interrupted frame; sigreturn restores sp. glibc's
+               setxid handler acts only on SI_TKILL from its own process. */
+            uint32_t sp = gread(UC_ARM_REG_SP);
+            sp = (sp - 1024 - 128) & ~7u;
+            uint8_t z[1152] = { 0 };
+            int32_t si[5] = { sig, 0, t->sig_code[sig], g_nth ? g_th[0].tid : 100, 0 };
+            memcpy(z, si, sizeof si);
+            uc_mem_write(g_uc, sp, z, sizeof z);
+            gwrite(UC_ARM_REG_R1, sp);
+            gwrite(UC_ARM_REG_R2, sp + 128);
+            gwrite(UC_ARM_REG_SP, sp);
+        }
         gwrite(UC_ARM_REG_LR, SIG_TRAMP);
         gwrite(UC_ARM_REG_PC, h);
     }

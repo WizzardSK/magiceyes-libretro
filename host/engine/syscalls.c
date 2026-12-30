@@ -2272,8 +2272,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return 0;
     }
     case 37:   return send_sig((int)a0, (int)a1);  /* kill(pid, sig) */
-    case 238:  return send_sig((int)a0, (int)a1);  /* tkill(tid, sig) */
-    case 268:  return send_sig((int)a1, (int)a2);  /* tgkill(tgid, tid, sig) */
+    case 238: case 268: {                          /* tkill(tid, sig) / tgkill(tgid, tid, sig) */
+        g_send_code = -6;                          /* SI_TKILL */
+        long r = nr == 238 ? send_sig((int)a0, (int)a1) : send_sig((int)a1, (int)a2);
+        g_send_code = 0;
+        return r;
+    }
     case 119:  /* sigreturn */
     case 173: { /* rt_sigreturn: restore the pre-handler register state */
         struct thread *t = g_self;

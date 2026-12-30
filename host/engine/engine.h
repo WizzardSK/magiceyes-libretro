@@ -346,6 +346,7 @@ struct thread {
     int susp_active, has_sigsave;
     uint64_t sigwait_set;   /* the signals it waits for in rt_sigtimedwait (0 = none) */
     uint32_t fx_wait;       /* the futex word it is blocked on in FUTEX_WAIT (0 = none) */
+    int32_t  sig_code[65];  /* si_code of each pending signal: SI_USER (kill) or SI_TKILL (tkill/tgkill) */
     uint32_t sigsave[40];   /* g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
     int enoent_streak;      /* consecutive failed opens -> back off (music worker) */
     uint32_t last_pc;       /* diagnostics */
@@ -377,6 +378,7 @@ extern __thread struct thread *g_self;   /* the calling host thread's guest-thre
 extern struct thread g_th[MAXTH];
 extern int g_nth, g_next_tid;
 extern struct sigact g_sigact[65];
+extern int g_send_code;     /* si_code the next send_sig gives its signal (0 = SI_USER) */
 #include "arch.h"   /* g_sregs, g_nsregs */
 extern int g_threaddump;
 void uc_hook_std(uc_engine *u);
