@@ -387,6 +387,13 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
         /* fb1 flipped as a 2D layer with no 3D frame between (the LeapPad2 bundle picker after
            AppManager's GL menu): the 3D frame that stood in for it is stale, show the layer */
         if (n == 1 && g_glf && ++g_glf_pans >= 2) { free(g_glf); g_glf = NULL; }
+        if (getenv("ME_LFLOG")) {   /* what the pan shows: the layer's place and whether its pixels are set */
+            uint32_t sum = 0, nz = 0;
+            const uint8_t *q = g_lfb_guest && l->addr >= FB_PHYS ? guest_to_host(g_lfb_guest + (l->addr - FB_PHYS)) : NULL;
+            for (uint32_t i = 0; q && i < LF2K_W * LF2K_H * 4; i += 4) { sum += q[i] + q[i + 1] + q[i + 2]; nz += q[i + 3] != 0; }
+            fprintf(stderr, "LF2000 fb%d pan %u,%u addr=%08x en=%d set=%d glf=%d rgb=%u alpha>0=%u\n", n, v[4], v[5],
+                    l->addr, l->en, l->set_en, g_glf != NULL, sum, nz);
+        }
         lf_present(); return 0; }
     case 0x4611:                                                     /* FBIOBLANK */
         l->en = arg == 0; l->set_en = 1; lf_present(); return 0;
