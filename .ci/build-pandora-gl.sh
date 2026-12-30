@@ -101,8 +101,15 @@ if command -v "$HCC" >/dev/null; then
   hcc -Wl,-soname,libSDL_net-1.2.so.0 -o "$OUT/meego/libSDL_net-1.2.so.0" -I "$HSYS/usr/include/SDL" \
      "$W/SDL_net-1.2.8/SDLnet.c" "$W/SDL_net-1.2.8/SDLnetTCP.c" "$W/SDL_net-1.2.8/SDLnetUDP.c" \
      "$W/SDL_net-1.2.8/SDLnetselect.c" -L "$OUT/meego" -l:libSDL-1.2.so.0
+  # SDL_mixer 1.2.12 from source, WAV only (Doom's prboom links it; its music it synthesizes itself)
+  curl -sfL https://www.libsdl.org/projects/SDL_mixer/release/SDL_mixer-1.2.12.tar.gz | tar xz -C "$W"
+  M="$W/SDL_mixer-1.2.12"
+  hcc -Wl,-soname,libSDL_mixer-1.2.so.0 -o "$OUT/meego/libSDL_mixer-1.2.so.0" -DWAV_MUSIC -I "$HSYS/usr/include/SDL" -I "$M" \
+     "$M/mixer.c" "$M/music.c" "$M/effects_internal.c" "$M/effect_position.c" "$M/effect_stereoreverse.c" \
+     "$M/load_aiff.c" "$M/load_voc.c" "$M/wavestream.c" -L "$OUT/meego" -l:libSDL-1.2.so.0
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
-           "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0; do
+           "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
+           "$OUT"/meego/libSDL_mixer-1.2.so.0; do
     bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
