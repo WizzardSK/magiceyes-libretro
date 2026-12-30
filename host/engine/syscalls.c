@@ -2827,6 +2827,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 293: return 0;                              /* shutdown */
     case 113:  /* OABI sys_syscall: indirect syscall(nr, ...) -- args shift left one */
         return sys_dispatch(a0, a1, a2, a3, a4, a5, 0);
+    case 143:  /* flock: one guest process holds the files, nothing to exclude (Qt/Embedded
+                  locks /dev/fb0 before it draws, Zaurus) */
+        return 0;
     case 241:  /* sched_setaffinity: single CPU, accept */
         return 0;
     case 117: { /* SysV ipc multiplexer: minimal SHM so single-process users work.
