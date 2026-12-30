@@ -2476,6 +2476,44 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             if (w2) n += futex_wake(a4, (int)a3);
             return n;
         }
+        /* priority-inheritance mutexes (PulseAudio's): LOCK_PI(6)/TRYLOCK_PI(8) take the futex
+           word for the caller's tid, waiting while another thread owns it; UNLOCK_PI(7) frees it
+           and wakes a waiter, which takes it itself. Returning 0 without taking it let two threads
+           hold one mutex, and the second unlock failed (EPERM: pa_mutex_unlock's assert). */
+        if (op == 6 || op == 8) {
+            uint32_t me = g_self ? (uint32_t)g_self->tid : 1;
+            struct timespec abst; int have = 0;
+            if (op == 6 && a3) {                        /* absolute CLOCK_REALTIME deadline */
+                uint32_t gt[2] = {0, 0}; uc_mem_read(g_uc, a3, gt, 8);
+                long long rel_ns = (long long)gt[0] * 1000000000LL + gt[1] - (long long)(guest_now() * 1000000000.0);
+                if (rel_ns < 0) rel_ns = 0;
+                rel_ns = (long long)((double)rel_ns / guest_clock_rate());
+                struct timespec now; clock_gettime(CLOCK_REALTIME, &now);
+                long long t = (long long)now.tv_sec * 1000000000LL + now.tv_nsec + rel_ns;
+                abst.tv_sec = (time_t)(t / 1000000000LL); abst.tv_nsec = (long)(t % 1000000000LL);
+                have = 1;
+            }
+            for (;;) {
+                uint32_t v = 0; uc_mem_read(g_uc, a0, &v, 4);
+                uint32_t owner = v & 0x3fffffffu;
+                if (!owner) { uint32_t nv = me | (v & 0x80000000u); uc_mem_write(g_uc, a0, &nv, 4); return 0; }
+                if (owner == me) return -35 /*EDEADLK*/;
+                if (op == 8) return -11 /*EAGAIN*/;
+                uint32_t wv = v | 0x80000000u;          /* FUTEX_WAITERS: the owner's unlock comes here */
+                if (wv != v) uc_mem_write(g_uc, a0, &wv, 4);
+                long fr = futex_wait(a0, wv, have ? &abst : NULL);
+                if (fr == -110 /*ETIMEDOUT*/) return fr;
+            }
+        }
+        if (op == 7) {
+            uint32_t me = g_self ? (uint32_t)g_self->tid : 1, v = 0;
+            uc_mem_read(g_uc, a0, &v, 4);
+            if ((v & 0x3fffffffu) != me) return -1 /*EPERM*/;
+            uint32_t z = 0; uc_mem_write(g_uc, a0, &z, 4);
+            futex_wake(a0, INT_MAX);   /* all: the one that takes it clears FUTEX_WAITERS, the
+                                          others set it again before they sleep */
+            return 0;
+        }
         return 0;
     }
     case 120: { /* clone(flags, child_stack, ptid, tls, ctid) -> a native host thread */
