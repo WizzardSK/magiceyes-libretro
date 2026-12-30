@@ -10,6 +10,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "${HF:-0}" = 1 ]; then
   CC="${CC:-arm-linux-gnueabihf-gcc}"; MA=arm-linux-gnueabihf; DARCH=armhf
   ARCHF="-march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16"; NEWEST='1[1-9]|[2-9][0-9]'
+  EXTRA="$REPO/.ci/hf/libc_do_syscall.S"
 else
   CC="${CC:-arm-linux-gnueabi-gcc}"; MA=arm-linux-gnueabi; DARCH=armel
   ARCHF="-march=armv5te -marm -mfloat-abi=soft"; NEWEST='1[4-9]|[2-9][0-9]'
@@ -31,9 +32,9 @@ $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE -DME_STOCK_S
    -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" \
    -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,-soname,libSDL-1.2.so.0 -o "$OUT" \
-   "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" -lpthread -lrt
+   "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" ${EXTRA:-} -lpthread -lrt
 bad=$(readelf -W --dyn-syms "$OUT" | awk '$7=="UND"{print $8}' \
-      | grep -E "__gettimeofday64|__nanosleep64|__dlopen|GLIBC_2\.($NEWEST)" || true)
+      | grep -E "__gettimeofday64|__nanosleep64|__dlopen|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.($NEWEST)" || true)
 [ -z "$bad" ] || { echo "shim has too-new refs: $bad"; exit 1; }
 readelf -d "$OUT" | grep -E "NEEDED|SONAME"
 ls -la "$OUT"

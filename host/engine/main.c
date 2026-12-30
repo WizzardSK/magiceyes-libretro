@@ -478,6 +478,17 @@ static uint32_t engine_load_game(const char *path) {
     char av0[PATH_MAX];   /* the binary as the device names it (/mnt/sd/...): see guest_view */
     char *av[1 + 8]; int ac = 0; av[ac++] = (char *)guest_view(path, av0, sizeof av0);   /* + launcher-script args (BermudaSyndrome) */
     for (int i = 0; i < g_launch_nargs && ac < 1 + 8; i++) av[ac++] = g_launch_args[i];
+    if (g_meego && ac < 1 + 8) {   /* MeeGo Touch asks a theme daemon we don't run, once a second, forever:
+                                      -local-theme makes it read the theme itself (only for apps that link it) */
+        static char lt[] = "-local-theme";
+        FILE *ef = fopen(path, "rb");
+        if (ef) {
+            static char eb[1 << 20]; size_t en = fread(eb, 1, sizeof eb, ef); fclose(ef);
+            static const char nd[] = "libmeegotouchcore.so";
+            for (size_t i = 0; i + sizeof nd - 1 <= en; i++)
+                if (eb[i] == 'l' && !memcmp(eb + i, nd, sizeof nd - 1)) { av[ac++] = lt; break; }
+        }
+    }
     uint32_t sp = setup_stack(ac, av);
     gwrite(g_reg_sp, sp);
     memset(&g_th[0], 0, sizeof g_th[0]);
