@@ -276,6 +276,7 @@ void uc_map_all(uc_engine *u) {
  * must alias the SAME bytes. Back the whole upper region with one host allocation; every /dev/mem
  * mmap of it becomes a window. (Previously each mmap got its own anon pages, so a second mapping
  * of the same phys saw different memory — the DangerMouse double-map / 940-share bug.) */
+static uint32_t mmap_bump(uint32_t l, uint32_t align);
 uint8_t *g_pram = NULL;
 static void ensure_pram(void) {
     if (g_pram) return;
@@ -302,8 +303,7 @@ long pram_map(uint32_t phys, uint32_t len, uint32_t hint) {
     else {
         uint32_t align = PAGE;
         if (l > PAGE && (l & (l - 1)) == 0) align = l > 0x200000u ? 0x200000u : l;
-        g_mmap_next = (g_mmap_next + align - 1) & ~(align - 1);
-        at = g_mmap_next; g_mmap_next += l;
+        at = mmap_bump(l, align);
     }
     void *host = g_pram + (phys - PRAM_BASE);
     int perms = UC_PROT_READ | UC_PROT_WRITE | UC_PROT_EXEC;
@@ -337,6 +337,25 @@ static int range_free(uint32_t addr, uint32_t len) {
     }
     REGLOCK_UNLOCK();
     return ok;
+}
+
+/* The next free address for a mapping with no usable hint. The bump pointer alone is not
+   enough: a hinted mapping can sit above it (the Nokia N9's libraries are prelinked: ld.so asks
+   for libc at 0x41030000 and gets it), and a later mapping from the pointer landed on its code,
+   and its munmap took libc's first pages away. Step past every region in the way. */
+static uint32_t mmap_bump(uint32_t l, uint32_t align) {
+    for (int guard = 0; guard < 4096; guard++) {
+        uint32_t at = (g_mmap_next + align - 1) & ~(align - 1), end = at + l, past = 0;
+        REGLOCK_LOCK();
+        for (int i = 0; i < g_nreg; i++) {
+            uint32_t a = g_reg[i].addr, e = a + g_reg[i].len;
+            if (at < e && a < end && e > past) past = e;
+        }
+        REGLOCK_UNLOCK();
+        if (!past || end < at) { g_mmap_next = at + l; return at; }
+        g_mmap_next = past;
+    }
+    uint32_t at = (g_mmap_next + align - 1) & ~(align - 1); g_mmap_next = at + l; return at;
 }
 
 /* unified mmap for old_mmap(90) and mmap2(192); file-backed reads via pread. */
@@ -387,8 +406,7 @@ long do_mmap(uint32_t addr, uint32_t len, uint32_t flags, int fd, uint64_t off) 
                    2MB-aligned so sp&~(size-1) finds the LinuxThreads descriptor). */
                 uint32_t align = PAGE;
                 if (l > PAGE && (l & (l - 1)) == 0) align = l > 0x200000u ? 0x200000u : l;
-                g_mmap_next = (g_mmap_next + align - 1) & ~(align - 1);
-                at = g_mmap_next; g_mmap_next += l;
+                at = mmap_bump(l, align);
                 map_region(at, l, UC_PROT_READ | UC_PROT_WRITE | UC_PROT_EXEC);
             }
         }
