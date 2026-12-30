@@ -119,8 +119,11 @@ void shm_shutdown(void) {
 #define SHMFB_BASE 0x72000000u
 long shmfb_mmap(uint32_t len) {
     if (!g_shm) return -12 /*ENOMEM*/;
-    uint32_t l = ALIGN_UP(len ? len : sizeof(gp2x_shm_t));
-    if (l > ALIGN_UP(sizeof(gp2x_shm_t))) l = ALIGN_UP(sizeof(gp2x_shm_t));
+    /* the whole block, whatever this caller asked for: the first mapper fixes the region, and
+       glpass maps only the picture, so the X11 shim's keyboard bitmap at the end (keys[]) lay
+       outside it and its key thread faulted there (N900 Angry Birds, Bounce, Galaga) */
+    (void)len;
+    uint32_t l = ALIGN_UP(sizeof(gp2x_shm_t));
     mem_register_external(SHMFB_BASE, l, g_shm);
     if (g_trace) fprintf(stderr, "  [shmfb] mmap len=%u -> guest=%08x (g_shm)\n", len, SHMFB_BASE);
     return SHMFB_BASE;
