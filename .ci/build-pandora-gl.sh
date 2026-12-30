@@ -113,7 +113,7 @@ if command -v "$HCC" >/dev/null; then
   dpkg-deb -x "$W/hlibpulse-dev.deb" "$W/pulsedev"
   printf 'PULSE_0 { global: pa_*; local: *; };\n' > "$W/pulse.map"
   hcc -Wl,-soname,libpulse.so.0 -Wl,--version-script="$W/pulse.map" -fvisibility=hidden -I "$W/pulsedev/usr/include" \
-     -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -lrt -lm
+     -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -lrt -l:libm.so.6
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do
