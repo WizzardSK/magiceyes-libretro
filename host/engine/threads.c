@@ -271,11 +271,26 @@ int futex_wait(uint32_t uaddr, uint32_t val, const struct timespec *abstime) {
     pthread_mutex_lock(&q->m);
     uint32_t cur = 0; uc_mem_read(g_uc, uaddr, &cur, 4);
     if (cur != val) { pthread_mutex_unlock(&q->m); return -11; /* EAGAIN */ }
+    /* A signal that can be delivered interrupts the wait (-EINTR), as in the kernel: glibc's
+       setxid (setuid/setgid in a threaded program) signals every thread and waits until each has
+       run the handler; a thread left asleep in a futex never did (N900 Tower Bloxx hung there). */
+    struct thread *t = g_self;
+    if (t && (t->sig_pending & ~t->sig_blocked)) { pthread_mutex_unlock(&q->m); return -4; }
+    if (t) t->fx_wait = uaddr;
     BIGLOCK_UNLOCK();                           /* let others run while we block */
     int r = abstime ? pthread_cond_timedwait(&q->c, &q->m, abstime)
                     : pthread_cond_wait(&q->c, &q->m);   /* atomically releases q->m */
     pthread_mutex_unlock(&q->m);
     BIGLOCK_LOCK();
+    if (t) {
+        t->fx_wait = 0;
+        if (r != ETIMEDOUT && (t->sig_pending & ~t->sig_blocked)) {
+            /* woken for the signal, or a wake-up and a signal together: report the wake-up (0)
+               when the word changed, so it is not lost; else EINTR */
+            uint32_t now = 0; uc_mem_read(g_uc, uaddr, &now, 4);
+            if (now == val) return -4;
+        }
+    }
     return (r == ETIMEDOUT) ? -110 /* -ETIMEDOUT: guest re-checks + re-polls */ : 0;
 }
 int futex_wake(uint32_t uaddr, int n) {
@@ -326,6 +341,8 @@ long send_sig(int pid, int sig) {
         pthread_mutex_lock(&g_sigm);
         pthread_cond_broadcast(&g_sigc);    /* wake any sigsuspended thread to re-check */
         pthread_mutex_unlock(&g_sigm);
+        uint32_t fw = g_th[i].fx_wait;       /* and one blocked in FUTEX_WAIT (it returns EINTR) */
+        if (fw && !(g_th[i].sig_blocked & (1ULL << (sig - 1)))) futex_wake(fw, INT_MAX);
         return 0;
     }
     if (g_siglog) fprintf(stderr, "SIG send sig=%d -> tid=%d (from t%d): NO MATCH/dead\n",

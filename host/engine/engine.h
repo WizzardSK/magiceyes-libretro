@@ -345,6 +345,7 @@ struct thread {
     uint64_t sig_pending, sig_blocked, susp_oldmask;
     int susp_active, has_sigsave;
     uint64_t sigwait_set;   /* the signals it waits for in rt_sigtimedwait (0 = none) */
+    uint32_t fx_wait;       /* the futex word it is blocked on in FUTEX_WAIT (0 = none) */
     uint32_t sigsave[40];   /* g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
     int enoent_streak;      /* consecutive failed opens -> back off (music worker) */
     uint32_t last_pc;       /* diagnostics */
