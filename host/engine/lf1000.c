@@ -429,6 +429,7 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
 long lf_fb_mmap(int n, uint32_t len, uint64_t off) {
     if (n < 0 || n >= NLAYER || off >= LF2K_LEN(n)) return -22L;
     if (off + len > LF2K_LEN(n)) len = (uint32_t)(LF2K_LEN(n) - off);
+    if (getenv("ME_LFLOG")) fprintf(stderr, "LF2000 fb%d mmap off=%llx len=%x\n", n, (unsigned long long)off, len);
     return lf_mmap(0, len, 0, FB_PHYS + lf2k_off[n] + off);
 }
 
@@ -529,6 +530,7 @@ static void ga3d_idle(void) {
 long lf_mmap(uint32_t addr, uint32_t len, uint32_t flags, uint64_t off) {
     (void)addr; (void)flags;
     if (g_trace) fprintf(stderr, "  [lf1000] mmap off=%08llx len=%x\n", (unsigned long long)off, len);
+    if (getenv("ME_LFLOG")) fprintf(stderr, "LF mmap phys=%llx len=%x\n", (unsigned long long)off, len);
     if (off < 0x30000000u) off = lf_phys((uint32_t)off);
     if (off < FB_PHYS || off >= (uint64_t)FB_PHYS + FB_SIZE) {   /* /dev/ga3d: plain memory for its registers */
         long at = do_mmap(0, len, GMAP_ANON | 0x02, -1, 0);
