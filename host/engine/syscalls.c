@@ -641,6 +641,16 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
                 snprintf(made, sizeof made, "%s", root);
             }
         }
+        /* /var/opt/<package>: Harmattan's writable app dir, made by the package's install script
+           (Angry Birds' settings.lua, written or the game quits): in the save overlay, parents made */
+        else if (!strncmp(guest, "/var/opt/", 9) && guest[9]) {
+            pkg = 1;
+            char d[PATH_MAX]; int n = snprintf(d, sizeof d, "%s", root);
+            for (const char *q = guest; *q && n < (int)sizeof d - 1; q++) {
+                if (*q == '/' && q != guest) { d[n] = 0; ME_MKDIR(d); }
+                d[n++] = *q;
+            }
+        }
         /* root's home from /etc/passwd (getpwuid(0)->pw_dir): the same home */
         else if (!strncmp(guest, "/root", 5) && (guest[5] == 0 || guest[5] == '/')) {
             snprintf(buf, cap, "%s/home/user%s", root, guest + 5);
