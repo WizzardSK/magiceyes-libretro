@@ -61,9 +61,11 @@ static int lf2k(void) { const char *d = getenv("MAGICEYES_DEVICE"); return d && 
 #define LF2K_W (lf2k_pad2() ? 480 : 320)
 #define LF2K_H (lf2k_pad2() ? 272 : 240)
 static const uint32_t lf2k_off[NLAYER] = { 0, 0x500000, 0xa00000 };   /* room for 480x272x4, 8 screens */
-/* ME_LF2K_SHARED=1 (test): fb1 on fb0's memory, as the LeapPad2 bundle picker seems to expect
-   (it draws into fb0's mapping and pans fb1 to the same offset) */
-static uint32_t lf2k_base(int n) { static int sh = -1; if (sh < 0) sh = getenv("ME_LF2K_SHARED") ? 1 : 0;
+/* The LeapPad2's two RGB layers share one memory: its bundle picker (Paw Patrol Collection!)
+   draws into fb0's mapping and pans fb1 to the same offset, so with fb1 on memory of its own the
+   screen stayed black. The Leapster GS keeps them apart (ME_LF2K_SHARED=0/1 overrides). */
+static uint32_t lf2k_base(int n) { static int sh = -1;
+                                   if (sh < 0) { const char *e = getenv("ME_LF2K_SHARED"); sh = e ? *e == '1' : lf2k_pad2(); }
                                    return n == 1 && sh ? lf2k_off[0] : lf2k_off[n]; }
 #define LF2K_LEN(n) ((n) == 2 ? 4096u * 512u : (uint32_t)(LF2K_W * LF2K_H * 8 * 4))
 struct lf2kfb { uint32_t xres, yres, bpp, xoff, yoff, nonstd; };
