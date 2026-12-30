@@ -8,6 +8,7 @@
 #define ME_MKDIR(p) _mkdir(p)
 #else
 #define ME_MKDIR(p) mkdir(p, 0777)
+#include <poll.h>     /* pipe2's host pipes in poll/select */
 #endif
 #include <dirent.h>   /* portable directory enumeration (Linux + MinGW-w64) for getdents */
 #include "glcmd.h"     /* GL render-offload syscall numbers + descriptor */
@@ -1233,6 +1234,23 @@ static int guest_fd_band(int fd) {
     return fd;
 }
 
+/* pipe2's pipes are real host pipes in the guest band. Their host ends are always non-blocking, so
+   a guest read on an empty pipe never holds the engine lock in the kernel: a read the guest made
+   blocking waits here with the lock released. PulseAudio's mainloop wakes itself through one; with
+   pipe2 missing pa_context_connect failed and its caller waited for the context for good (MeeGo
+   Duck Hunt, FruitGo). bit 0: a pipe, bit 1: the guest set O_NONBLOCK. */
+static uint8_t g_ispipe[ME_FD_GUEST_END];
+static int pipefd_is(int fd) { return fd >= 0 && fd < ME_FD_GUEST_END && g_ispipe[fd]; }
+static int pipefd_ready(int fd, short ev) {
+#ifndef _WIN32
+    struct pollfd p = { fd, ev, 0 };
+    if (poll(&p, 1, 0) <= 0) return 0;
+    return p.revents;
+#else
+    (void)fd; (void)ev; return 0;
+#endif
+}
+
 /* fopen() whose underlying descriptor is parked out of the guest fd range (see above). The
    engine's own long-lived diagnostic sinks (ME_LOGFILE, ME_AUDIO_DUMP) open before any game
    loads, so without this they take fd 3, 4, ... -- precisely the low numbers the guest allocates
@@ -1615,6 +1633,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (!hostfd_guest_owned((int)a0)) return LERR(EBADF);
         uint8_t *tmp = malloc(a2 ? a2 : 1);
         long r = read((int)a0, tmp, a2);
+        while (r < 0 && errno == EAGAIN && pipefd_is((int)a0) && !(g_ispipe[a0] & 2) && !g_exit && !g_shutdown) {
+            BIGLOCK_UNLOCK(); me_guest_usleep(2000); BIGLOCK_LOCK();
+            r = read((int)a0, tmp, a2);
+        }
         if (r > 0) uc_mem_write(g_uc, a1, tmp, r);
         free(tmp); return r < 0 ? -errno : r;
     }
@@ -1751,6 +1773,23 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         uint32_t fds[2] = { PIPEFD_R, PIPEFD_W };
         uc_mem_write(g_uc, a0, fds, 8); return 0;
     }
+    case 359: { /* pipe2(fds[2], flags): a real host pipe in the guest band (see g_ispipe) */
+#ifndef _WIN32
+        int p[2]; if (pipe(p) < 0) return LERR(errno);
+        for (int k = 0; k < 2; k++) {
+            p[k] = guest_fd_band(p[k]);
+            fcntl(p[k], F_SETFL, fcntl(p[k], F_GETFL) | O_NONBLOCK);
+            fcntl(p[k], F_SETFD, FD_CLOEXEC);
+            if (p[k] < ME_FD_GUEST_END) g_ispipe[p[k]] = 1 | ((a1 & 04000) ? 2 : 0);
+            hostfd_track_path(p[k], 1u, NULL);
+        }
+        uint32_t fds[2] = { (uint32_t)p[0], (uint32_t)p[1] };
+        uc_mem_write(g_uc, a0, fds, 8); return 0;
+#else
+        return LERR(ENOSYS);
+#endif
+    }
+    case 172: return 0;   /* prctl: PR_SET_NAME and the like, nothing the engine keeps */
     case 7: case 114: /* waitpid/wait4: the synchronous child already exited */
         if (a1) { uint32_t z = 0; uc_mem_write(g_uc, a1, &z, 4); }
         return g_child_pid;
@@ -1930,6 +1969,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (dev_type((int)a0) == DEV_DSP && g_arch != ME_ARCH_MIPS) {   /* ARM: the DSP's O_NONBLOCK is honoured (see write) */
             if (a1 == 3) return 1 | (g_dsp_nonblock ? 04000 : 0);   /* F_GETFL: O_WRONLY */
             if (a1 == 4) { g_dsp_nonblock = (a2 & 04000) != 0; return 0; }   /* F_SETFL */
+        }
+        if (pipefd_is((int)a0)) {                    /* pipe2's pipes: the guest's O_NONBLOCK */
+            if (a1 == 3) return 2 | ((g_ispipe[a0] & 2) ? 04000 : 0);    /* F_GETFL: O_RDWR */
+            if (a1 == 4) { g_ispipe[a0] = 1 | ((a2 & 04000) ? 2 : 0); return 0; }
         }
         return 0;        /* other fds: accepted, O_NONBLOCK not honoured */
     case 141:  return dir_getdents((int)a0, a1, a2, 0);  /* getdents   (linux_dirent)   */
@@ -2143,6 +2186,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (dev_type((int)a0)) { dev_close((int)a0); return 0; }  /* free the device slot */
         if ((int)a0 > 2 && !hostfd_guest_owned((int)a0)) return LERR(EBADF);  /* stale/engine fd */
         hostfd_untrack((int)a0);
+        if (pipefd_is((int)a0)) g_ispipe[a0] = 0;
         return close((int)a0) < 0 ? LERR(errno) : 0;
     case 19: { /* lseek: the offset is a signed 32-bit long (zero-extended, a seek back of -4 went 4 GiB forward) */
         if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) return LERR(ESPIPE);   /* a pipe */
@@ -2403,6 +2447,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 int b = __builtin_ctz(w); w &= w - 1;
                 int fd = i * 32 + b, dt = dev_type(fd), r = 0;
                 if (fd == PIPEFD_R) r = g_pipe_w > g_pipe_r;
+                else if (pipefd_is(fd)) r = (pipefd_ready(fd, 1) & 0x11) != 0;
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
                 else if (dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) r = input_pending(fd);
                 else if (dt == DEV_TOUCH) r = ts_pending();
@@ -2451,6 +2496,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             int dt = dev_type((int)fd);
             if ((int)fd == PIPEFD_R) { if (g_pipe_w > g_pipe_r) rev |= 1; }  /* POLLIN */
             else if (dbus_is_fd((int)fd)) { if ((ev & 1) && dbus_readable((int)fd)) rev |= 1; }
+            else if (pipefd_is((int)fd)) { int pr = pipefd_ready((int)fd, (short)(ev & 5));
+                                           rev |= (uint16_t)(pr & 0x1d); }
             else if (dt == DEV_GPIO) { if (ev & 1) rev |= 1; }               /* button device: state always ready */
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
