@@ -1426,6 +1426,7 @@ static int      g_alarm_tid = 0;
 static int g_nl_open, g_nl_pending;
 static uint32_t g_nl_seq;
 
+static __thread int g_ipc_direct;   /* the direct semctl/shmat calls (see case 300) */
 long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                          uint32_t a3, uint32_t a4, uint32_t a5) {
     ptimers_poll();
@@ -2910,6 +2911,20 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         return 0;
     case 241:  /* sched_setaffinity: single CPU, accept */
         return 0;
+    /* the SysV IPC calls on their own (EABI glibc, the N9's): through ipc() below. semctl passes
+       its argument by value and shmat returns the address, so those two say so (g_ipc_direct) */
+    case 298: return sys_dispatch(117, 1, a0, a2, 0, a1, 0);          /* semop(id, sops, nsops) */
+    case 312: return sys_dispatch(117, 4, a0, a2, 0, a1, 0);          /* semtimedop */
+    case 299: return sys_dispatch(117, 2, a0, a1, a2, 0, 0);          /* semget(key, nsems, flg) */
+    case 307: return sys_dispatch(117, 23, a0, a1, a2, 0, 0);         /* shmget(key, size, flg) */
+    case 308: return sys_dispatch(117, 24, a0, a1, 0, a2, 0);         /* shmctl(id, cmd, buf) */
+    case 306: return 0;                                               /* shmdt(addr) */
+    case 300: case 305: {                                             /* semctl(id, num, cmd, arg) / shmat(id, addr, flg) */
+        g_ipc_direct = 1;
+        long r = nr == 300 ? sys_dispatch(117, 3, a0, a1, a2, a3, 0) : sys_dispatch(117, 21, a0, a2, 0, a1, 0);
+        g_ipc_direct = 0;
+        return r;
+    }
     case 117: { /* SysV ipc multiplexer: minimal SHM so single-process users work.
                    ipc(call, first, second, third, ptr, fifth); SHMAT=21 SHMDT=22 SHMGET=23
                    SHMCTL=24. The GP2X titles that touch this attach a private segment in one
@@ -2945,6 +2960,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 if (g <= 0) return LERR(ENOMEM);
                 seg[i].guest = (uint32_t)g;
             }
+            if (g_ipc_direct) return seg[i].guest;
             if (a3) uc_mem_write(g_uc, a3, &seg[i].guest, 4);
             return 0; }
         case 22:    /* shmdt(ptr): keep the mapping (cheap, and re-attach reuses it) */
@@ -3005,7 +3021,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         case 3: {   /* semctl(id=first, semnum=second, cmd=third, &arg=ptr) */
             int i = (int)a1 - 1, cmd = (int)(a3 & 0xff);
             if (i < 0 || i >= 16 || !sems[i].used) return LERR(EINVAL);
-            uint32_t arg = 0; if (a4) uc_mem_read(g_uc, a4, &arg, 4);
+            uint32_t arg = 0; if (g_ipc_direct) arg = a4; else if (a4) uc_mem_read(g_uc, a4, &arg, 4);
             switch (cmd) {
             case 0:  sems[i].used = 0; return 0;                                  /* IPC_RMID */
             case 12: return (int)a2 < sems[i].n ? sems[i].v[a2] : LERR(EINVAL);   /* GETVAL */

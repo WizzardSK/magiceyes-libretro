@@ -79,7 +79,8 @@ if command -v "$HCC" >/dev/null; then
   for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -L "$OUT/meego" -l:libX11.so.6
   done
-  for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6; do
+  HF=1 CC="$HCC" bash "$REPO/.ci/build-pandora-shim.sh" "$OUT/meego/libSDL-1.2.so.0"
+  for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0; do
     bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }

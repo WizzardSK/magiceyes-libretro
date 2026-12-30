@@ -6,12 +6,18 @@
 set -eu
 OUT="${1:-libSDL-1.2.so.0}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-CC="${CC:-arm-linux-gnueabi-gcc}"
+# HF=1: the hard-float build for MeeGo Harmattan (the Nokia N9: armv7, glibc 2.10)
+if [ "${HF:-0}" = 1 ]; then
+  CC="${CC:-arm-linux-gnueabihf-gcc}"; MA=arm-linux-gnueabihf; DARCH=armhf
+  ARCHF="-march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16"; NEWEST='1[1-9]|[2-9][0-9]'
+else
+  CC="${CC:-arm-linux-gnueabi-gcc}"; MA=arm-linux-gnueabi; DARCH=armel
+  ARCHF="-march=armv5te -marm -mfloat-abi=soft"; NEWEST='1[4-9]|[2-9][0-9]'
+fi
 BASE="${DEBIAN_MIRROR:-http://archive.debian.org/debian}"
-MA=arm-linux-gnueabi
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 command -v "$CC" >/dev/null || { echo "need $CC (apt install gcc-arm-linux-gnueabi)"; exit 1; }
-curl -sfL "$BASE/dists/wheezy/main/binary-armel/Packages.gz" -o "$W/P.gz"
+curl -sfL "$BASE/dists/wheezy/main/binary-$DARCH/Packages.gz" -o "$W/P.gz"
 deb_path(){ zcat "$W/P.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
 SYS="$W/sys"; mkdir -p "$SYS"
 for p in libc6 libc6-dev linux-libc-dev libsdl1.2-dev; do
@@ -20,14 +26,14 @@ for p in libc6 libc6-dev linux-libc-dev libsdl1.2-dev; do
 done
 GCCINC="$($CC -print-file-name=include)"
 $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE -DME_STOCK_SDL \
-   -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector -D_FORTIFY_SOURCE=0 \
+   $ARCHF -fno-stack-protector -D_FORTIFY_SOURCE=0 \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" \
    -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" \
    -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,-soname,libSDL-1.2.so.0 -o "$OUT" \
    "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" -lpthread -lrt
 bad=$(readelf -W --dyn-syms "$OUT" | awk '$7=="UND"{print $8}' \
-      | grep -E '__gettimeofday64|__nanosleep64|__dlopen|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
+      | grep -E "__gettimeofday64|__nanosleep64|__dlopen|GLIBC_2\.($NEWEST)" || true)
 [ -z "$bad" ] || { echo "shim has too-new refs: $bad"; exit 1; }
 readelf -d "$OUT" | grep -E "NEEDED|SONAME"
 ls -la "$OUT"
