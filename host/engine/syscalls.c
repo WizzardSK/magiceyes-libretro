@@ -2417,7 +2417,15 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 for (int k = 0, shown = 0; k < 256 && shown < 24; k++) { uint32_t w = 0; uc_mem_read(g_uc, sp + k * 4, &w, 4);
                     if ((w >= 0x8000 && w < 0x100000) || (w >= 0x40000000 && w < 0x41000000) || (w >= 0x71000000 && w < 0x71100000)) { fprintf(stderr, " %08x", w); shown++; } }
                 fprintf(stderr, "\n"); } }
-            return futex_wait(a0, a2, have ? &abst : NULL);          /* FUTEX_WAIT[_BITSET] */
+            long fr = futex_wait(a0, a2, have ? &abst : NULL);      /* FUTEX_WAIT[_BITSET] */
+            if (fr == -4 && g_self && !g_self->has_sigsave) {
+                /* interrupted by a signal (futex_wait): run its handler now, returning EINTR
+                   to the wait once it is done, as the kernel does on the way out of the syscall */
+                if (g_arch == ME_ARCH_MIPS) mips_set_sysret(-4); else gwrite(UC_ARM_REG_R0, (uint32_t)-4);
+                deliver_signals();
+                if (g_self->has_sigsave) { g_setpc = 1; return 0; }
+            }
+            return fr;
         }
         if (op == 1 || op == 10) { if (getenv("ME_FUTEXLOG")) { static int w=0; if(w++<40)
                 fprintf(stderr,"FUTEX wake addr=%08x n=%d\n", a0, (int)a2); }
