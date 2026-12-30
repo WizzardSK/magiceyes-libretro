@@ -387,6 +387,12 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
     case 0x4611:                                                     /* FBIOBLANK */
         l->en = arg == 0; l->set_en = 1; lf_present(); return 0;
     case 0x4620: return 0;                                           /* FBIO_WAITFORVSYNC: the dirty flag, clear */
+    case 0x40044620: {   /* _IOW('F', 0x20, u32) FBIO_WAITFORVSYNC, which the LeapPad2's cartLauncher bundle picker
+                            (Paw Patrol Collection!) loops on: ENOTTY made it spin forever and draw nothing.
+                            Waits for the next 60 Hz tick of the guest clock. */
+        double now = guest_now(), next = ((long long)(now * 60.0) + 1) / 60.0;
+        if (next > now) me_usleep((unsigned)((next - now) * 1e6) + 1);
+        return 0; }
     case 0x4604: case 0x4605: return 0;                              /* colour maps */
     }
     if (((cmd >> 8) & 0xff) != 'm') return -25;
