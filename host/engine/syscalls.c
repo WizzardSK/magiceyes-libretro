@@ -1760,6 +1760,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 94:   /* fchmod: the GPEComp stub +x's its temp; we load it via fopen, so just accept */
         return 0;
     case 140: { /* _llseek(fd, off_hi, off_lo, result64*, whence) */
+        if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) return LERR(ESPIPE);   /* a pipe */
         int64_t off = ((int64_t)(uint32_t)a1 << 32) | (uint32_t)a2;
         struct memfile *mf = memfd_get((int)a0);
         if (mf) { uint32_t base = ((int)a4 == 1) ? mf->pos : ((int)a4 == 2) ? mf->len : 0;
@@ -2086,6 +2087,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         hostfd_untrack((int)a0);
         return close((int)a0) < 0 ? LERR(errno) : 0;
     case 19: { /* lseek: the offset is a signed 32-bit long (zero-extended, a seek back of -4 went 4 GiB forward) */
+        if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) return LERR(ESPIPE);   /* a pipe */
         struct dirhandle *dh = dirfd_get((int)a0);
         if (dh) { if ((int)a2 == 0 && a1 == 0) dh->pos = 0; return 0; }   /* rewinddir */
         struct memfile *mf = memfd_get((int)a0);
@@ -2593,6 +2595,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         /* an opened directory (uClibc 0.9.29's opendir fstats it: the Didj's module scan) */
         if (dirfd_get((int)a0)) { struct stat ds; memset(&ds, 0, sizeof ds);
             ds.st_mode = S_IFDIR | 0755; ds.st_ino = 2; fill_oabi_stat(a1, &ds); return 0; }
+        if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) { struct stat ps; memset(&ps, 0, sizeof ps);
+            ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; ps.st_blksize = 4096; fill_oabi_stat(a1, &ps); return 0; }
         struct memfile *mf = memfd_get((int)a0);
         if (mf) { struct stat ms; memset(&ms, 0, sizeof ms); ms.st_mode = S_IFREG | 0644;
                   ms.st_size = mf->len; fill_oabi_stat(a1, &ms); return 0; }
@@ -2604,6 +2608,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (nr == 197) {
             if (dirfd_get((int)a0)) { struct stat ds; memset(&ds, 0, sizeof ds);
                 ds.st_mode = S_IFDIR | 0755; ds.st_ino = 2; fill_stat64(a1, &ds); return 0; }
+            /* the in-engine pipe is a FIFO: glibc's stdio fstats a stream's fd for its buffer and
+               seeks it on close; EBADF there made a popen()ed stream close unread (N900 Tower Bloxx) */
+            if ((int)a0 == PIPEFD_R || (int)a0 == PIPEFD_W) { struct stat ps; memset(&ps, 0, sizeof ps);
+                ps.st_mode = S_IFIFO | 0600; ps.st_ino = 3; ps.st_blksize = 4096; fill_stat64(a1, &ps); return 0; }
             struct memfile *mf = memfd_get((int)a0);
             if (mf) { struct stat ms; memset(&ms, 0, sizeof ms); ms.st_mode = S_IFREG | 0644;
                       ms.st_size = mf->len; fill_stat64(a1, &ms); return 0; }
