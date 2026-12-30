@@ -912,6 +912,7 @@ static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
             skipnext = 1; continue;
         }
         if (lead && (!strcmp(b, "run-standalone.sh") || !strcmp(b, "maemo-invoker") || !strcmp(b, "invoker") ||
+                     !strcmp(b, "single-instance") ||   /* Harmattan: "single-instance /opt/x/bin/x" (MicroRace, SmashMania) */
                      (t[0] == '-' && o == 0))) continue;
         if (t[0] == '%' && t[1] && !t[2]) continue;
         lead = 0;
