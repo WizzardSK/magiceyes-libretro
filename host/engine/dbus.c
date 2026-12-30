@@ -116,6 +116,26 @@ static void reply(struct conn *c, int type, uint32_t reply_serial, const char *d
     if (body && body->n) out_put(c, body->b, body->n);
 }
 
+/* a signal (type 4) from `sender`, as a service of the device would send it */
+static void send_signal(struct conn *c, const char *sender, const char *path, const char *iface,
+                        const char *member, const char *sig, const struct mb *body) {
+    struct mb h; h.n = 0;
+    mb_u8(&h, 'l'); mb_u8(&h, 4); mb_u8(&h, 1 /* no reply expected */); mb_u8(&h, 1);
+    mb_u32(&h, body ? (uint32_t)body->n : 0);
+    mb_u32(&h, ++c->serial);
+    size_t fl_at = h.n; mb_u32(&h, 0);
+    size_t fl_start = h.n;
+    mb_field(&h, 1, "o", path, 0);
+    mb_field(&h, 2, "s", iface, 0);
+    mb_field(&h, 3, "s", member, 0);
+    mb_field(&h, 7, "s", sender, 0);
+    if (sig && sig[0]) mb_field(&h, 8, "g", sig, 0);
+    uint32_t fl = (uint32_t)(h.n - fl_start); memcpy(h.b + fl_at, &fl, 4);
+    mb_pad(&h, 8);
+    out_put(c, h.b, h.n);
+    if (body && body->n) out_put(c, body->b, body->n);
+}
+
 /* ---- message parsing ---- */
 static uint32_t rd32(const uint8_t *p, int be) {
     uint32_t v; memcpy(&v, p, 4);
@@ -123,7 +143,7 @@ static uint32_t rd32(const uint8_t *p, int be) {
 }
 static size_t al(size_t x, size_t a) { return (x + a - 1) / a * a; }
 
-static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, int be) {
+static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, size_t msg_len, int be) {
     int type = m[1], flags = m[2];
     uint32_t serial = rd32(m + 8, be), flen = rd32(m + 12, be);
     char member[128] = "", dest[128] = "", iface[128] = "";
@@ -141,7 +161,6 @@ static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, int be)
         else if (sig[0] == 'g') { uint8_t gl = m[p]; p += 1u + gl + 1u; }
         else break;
     }
-    (void)hdr_end;
     if (g_trace) fprintf(stderr, "  [dbus] type %d %s.%s -> %s\n", type, iface, member, dest);
     if (type != 1 || (flags & 1)) return;   /* only method calls that want a reply */
     struct mb b; b.n = 0;
@@ -166,7 +185,23 @@ static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, int be)
             reply(c, 2, serial, c->name, NULL, "as", &b);
         } else if (!strcmp(member, "GetId")) {
             mb_str(&b, "0123456789abcdef0123456789abcdef"); reply(c, 2, serial, c->name, NULL, "s", &b);
-        } else reply(c, 2, serial, c->name, NULL, NULL, NULL);   /* AddMatch, RemoveMatch, ... */
+        } else {
+            reply(c, 2, serial, c->name, NULL, NULL, NULL);   /* AddMatch, RemoveMatch, ... */
+            /* N900: a program that listens to MCE's display signal is told the display is on, as
+               MCE says when the screen lights. Angry Birds waits for it before it draws. */
+            size_t bo = hdr_end;
+            if (!strcmp(member, "AddMatch") && bo + 4 <= msg_len) {
+                uint32_t rl = rd32(m + bo, be);
+                char rule[256]; size_t n = rl < sizeof rule - 1 ? rl : sizeof rule - 1;
+                if (bo + 4 + n <= msg_len) { memcpy(rule, m + bo + 4, n); rule[n] = 0; } else rule[0] = 0;
+                if (strstr(rule, "com.nokia.mce")) {
+                    struct mb sb; sb.n = 0; mb_str(&sb, "on");
+                    send_signal(c, "com.nokia.mce", "/com/nokia/mce/signal", "com.nokia.mce.signal",
+                                "display_status_ind", "s", &sb);
+                    if (g_trace) fprintf(stderr, "  [dbus] display_status_ind on, for %s\n", rule);
+                }
+            }
+        }
         return;
     }
     char msg[200]; snprintf(msg, sizeof msg, "The name %s was not provided by any .service files", dest);
@@ -201,7 +236,7 @@ static void process(struct conn *c) {
         size_t hdr_end = al(16 + flen, 8), total = hdr_end + body;
         if (flen > (1u << 20) || body > (1u << 26)) { c->in_len = 0; return; }   /* garbage: drop */
         if (c->in_len - p < total) break;
-        handle_msg(c, m, hdr_end, be);
+        handle_msg(c, m, hdr_end, total, be);
         p += total;
     }
     if (p) { memmove(c->in, c->in + p, c->in_len - p); c->in_len -= p; }
