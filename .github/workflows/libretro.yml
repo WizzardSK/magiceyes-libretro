@@ -119,6 +119,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          # the cores and the smoke harnesses, not guest-gl (a folder tree the upload can't take)
+          pattern: '{portux,smoke}-*'
           merge-multiple: true
       - name: OpenPandora SDL shim
         run: |
