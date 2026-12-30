@@ -53,4 +53,39 @@ for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so; do
   [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
 done
 readelf -d "$OUT/libGLESv2.so.2" | grep -E "NEEDED|SONAME"
-ls -la "$OUT"
+# MeeGo Harmattan (Nokia N9): the same X11 stand-in and EGL/GLES passthrough for the phone's own
+# hard-float system (glibc 2.10, so no symbol newer than GLIBC_2.10), built against Wheezy armhf.
+# The engine serves them from rootfs-eabi/meego.
+HCC="${HCC:-arm-linux-gnueabihf-gcc}"
+if command -v "$HCC" >/dev/null; then
+  HMA=arm-linux-gnueabihf; HSYS="$W/hsys"; mkdir -p "$HSYS" "$OUT/meego"
+  curl -sfL "$BASE/dists/wheezy/main/binary-armhf/Packages.gz" -o "$W/HP.gz"
+  hdeb_path(){ zcat "$W/HP.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
+  for p in libc6 libc6-dev linux-libc-dev; do
+    curl -sfL "$BASE/$(hdeb_path $p)" -o "$W/h$p.deb"
+    dpkg-deb -x "$W/h$p.deb" "$HSYS"
+  done
+  HGCCINC="$($HCC -print-file-name=include)"
+  hcc(){ $HCC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE \
+     -march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16 -fno-stack-protector -D_FORTIFY_SOURCE=0 \
+     --sysroot="$HSYS" -B "$HSYS/usr/lib/$HMA" -L "$HSYS/usr/lib/$HMA" -L "$HSYS/lib/$HMA" -L "$OUT/meego" \
+     -nostdinc -I "$REPO/guest/src" -isystem "$HGCCINC" -isystem "$HSYS/usr/include/$HMA" \
+     -isystem "$HSYS/usr/include" "$@"; }
+  hcc -Wl,-soname,libglpass.so -o "$OUT/meego/libglpass.so" "$REPO/guest/src/glpass.c"
+  for so in libEGL.so libEGL.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 libGLESv2.so libGLESv2.so.2; do
+    hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -lglpass
+  done
+  hcc -Wl,-soname,libX11.so.6 -o "$OUT/meego/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
+  for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
+    hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -L "$OUT/meego" -l:libX11.so.6
+  done
+  for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6; do
+    bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
+          | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
+    [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
+    readelf -A "$f" | grep -q "Tag_ABI_VFP_args: VFP registers" || { echo "$f is not hard-float"; exit 1; }
+  done
+else
+  echo "no $HCC: the MeeGo (hard-float) stand-ins are not built"
+fi
+ls -la "$OUT" "$OUT/meego" 2>/dev/null

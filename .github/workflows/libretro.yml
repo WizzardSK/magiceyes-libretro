@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf
           bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
       - uses: actions/upload-artifact@v4
         with:
@@ -124,7 +124,7 @@ jobs:
           merge-multiple: true
       - name: OpenPandora SDL shim
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf
           bash .ci/build-pandora-shim.sh "$PWD/pandora-libSDL-1.2.so.0"
           bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
       - name: libretro-latest
@@ -142,6 +142,8 @@ jobs:
           cp pandora-gl/lib* eabi/rootfs-eabi/pandora/
           # LeapFrog Didj: its GLES library as glpass (engine: rootfs-eabi/didj)
           mkdir -p eabi/rootfs-eabi/didj && cp pandora-gl/didj/* eabi/rootfs-eabi/didj/
+          # MeeGo Harmattan (N9): the hard-float X11 stand-in and EGL/GLES (engine: rootfs-eabi/meego)
+          mkdir -p eabi/rootfs-eabi/meego && cp pandora-gl/meego/* eabi/rootfs-eabi/meego/
           (cd eabi && zip -qr9 ../dist/portux_rootfs-eabi.zip rootfs-eabi)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \
