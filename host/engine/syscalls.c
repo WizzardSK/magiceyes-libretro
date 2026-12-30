@@ -1586,6 +1586,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (r > 0) uc_mem_write(g_uc, a1, tmp, r);
         free(tmp); return r < 0 ? -errno : r;
     }
+    case 270: return 0;   /* arm_fadvise64_64: only advice (the N9's glibc reads files with it) */
     case 45: { /* brk(addr) */
         if (a0 == 0) return g_brk;
         uint32_t na = ALIGN_UP(a0);

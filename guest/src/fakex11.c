@@ -1466,6 +1466,29 @@ Status XGetRGBColormaps(Display *d, unsigned long w, void **maps, int *n, unsign
     (void)d; (void)w; (void)prop; if (maps) *maps = NULL; if (n) *n = 0; return 0;
 }
 /* everything else that only talks to the server: succeeds, has no effect */
+/* a property change is announced with PropertyNotify, as the server does: Qt 4.7 (MeeGo
+   Harmattan) changes a property on its own window and waits for that event to learn the server
+   time before it maps anything. The properties themselves are not kept. */
+static long now_ms(void);
+static void prop_notify(Window w, Atom atom, int state) {
+    XEvent e;
+    qlock();
+    ev_head(&e, PropertyNotify, w);
+    { XPropertyEvent *p = (XPropertyEvent *)&e; p->atom = atom; p->time = (Time)now_ms(); p->state = state; }
+    q_push_locked(&e, 0);
+    qunlock();
+}
+int XChangeProperty(Display *d, Window w, Atom property, Atom type, int format, int mode,
+                    const unsigned char *data, int n) {
+    (void)d; (void)type; (void)format; (void)mode; (void)data; (void)n;
+    prop_notify(w, property, 0);   /* PropertyNewValue */
+    return 1;
+}
+int XDeleteProperty(Display *d, Window w, Atom property) {
+    (void)d;
+    prop_notify(w, property, 1);   /* PropertyDelete */
+    return 1;
+}
 #define NOP(name) int name() { return 1; }
 NOP(XChangeKeyboardControl) NOP(XChangePointerControl) NOP(XMissingExtension) NOP(XSetWindowColormap)
 NOP(XStoreColor) NOP(XUninstallColormap) NOP(XAddConnectionWatch)
@@ -1475,7 +1498,7 @@ NOP(XSetWindowBorder)
 NOP(XSelectInput) NOP(XStoreName) NOP(XSetIconName) NOP(XSetStandardProperties)
 NOP(XSetWMProperties) NOP(XSetWMHints) NOP(XSetWMNormalHints) NOP(XSetNormalHints) NOP(XSetSizeHints)
 NOP(XSetWMName) NOP(XSetWMIconName) NOP(XSetTextProperty) NOP(XSetCommand) NOP(XSetWMSizeHints) NOP(XSetWMColormapWindows)   /* Tubularix */
-NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint) NOP(XChangeProperty) NOP(XDeleteProperty)
+NOP(XSetClassHint) NOP(XSetWMProtocols) NOP(XSetTransientForHint)
 NOP(XSetSelectionOwner) NOP(XConvertSelection) NOP(XFlush) NOP(XSync) NOP(XBell) NOP(XAutoRepeatOn)
 NOP(XAutoRepeatOff) NOP(XUngrabPointer) NOP(XUngrabKeyboard) NOP(XUngrabServer) NOP(XGrabServer)
 NOP(XWarpPointer) NOP(XDefineCursor) NOP(XUndefineCursor) NOP(XFreeCursor)
