@@ -1814,7 +1814,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 39: { /* mkdir(path, mode): game save/config dirs land in the per-game overlay */
         char p[1024]; read_cstr(a0, p, sizeof p);
         char hp[PATH_MAX]; resolve_io(p, 1, hp, sizeof hp);
+        /* the guest's permission bits, owner rwx kept: Qt/Embedded (Zaurus) refuses its
+           /tmp/qtembedded-root unless it is exactly 0700 */
+#ifdef _WIN32
         int r = ME_MKDIR(hp); (void)a1;
+#else
+        int r = mkdir(hp, (a1 & 0777) | 0700);
+#endif
         return (r == 0 || errno == EEXIST) ? 0 : LERR(errno);
     }
     case 40: { /* rmdir(path) */
