@@ -1405,6 +1405,10 @@ static uint64_t g_alarm_at = 0;
 static int      g_alarm_tid = 0;
 
 
+/* the fake socket was last opened as AF_NETLINK; a dump request is waiting for its NLMSG_DONE */
+static int g_nl_open, g_nl_pending;
+static uint32_t g_nl_seq;
+
 long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                          uint32_t a3, uint32_t a4, uint32_t a5) {
     (void)a5;
@@ -2713,6 +2717,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
        titles (Abbaye) open a socket at init and abort if it fails. */
     case 281: /* socket: AF_UNIX stream ones may be D-Bus connections (dbus.c) */
         if (a0 == 1 && (a1 & 0xf) == 1) return dbus_socket();
+        g_nl_open = a0 == 16; g_nl_pending = 0;     /* AF_NETLINK: see recvmsg below */
         return FAKESOCK_FD;
     case 283:                                        /* connect */
         if (dbus_is_fd((int)a0)) {
@@ -2739,6 +2744,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             return tot;
         }
         /* fall through: other sockets */
+        if ((int)a0 == FAKESOCK_FD && g_nl_open) {   /* a netlink request: keep its sequence number */
+            uint32_t hdr[4] = { 0 }, buf = a1;
+            if (nr == 296) { uint32_t mh[7], io[2]; uc_mem_read(g_uc, a1, mh, sizeof mh);
+                             if (mh[3]) { uc_mem_read(g_uc, mh[2], io, 8); buf = io[0]; } else buf = 0; }
+            if (buf) { uc_mem_read(g_uc, buf, hdr, sizeof hdr); g_nl_seq = hdr[2]; g_nl_pending = 1; }
+        }
     {                                                /* send/sendto/sendmsg: claim sent */
         if (getenv("ME_SYSLOG") && nr != 296 && a1 && a2) {   /* glibc abort()/syslog messages */
             uint32_t len = a2 > 512 ? 512 : a2; char m[513];
@@ -2765,6 +2776,24 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             }
             uint32_t z = 0; uc_mem_write(g_uc, a1 + 20, &z, 4); uc_mem_write(g_uc, a1 + 24, &z, 4);   /* no control data, no flags */
             return tot;
+        }
+        /* A netlink dump (glibc getifaddrs/if_nameindex, N900 Angry Birds) reads until NLMSG_DONE:
+           a read that gives 0 made it spin forever. The answer is "no interfaces". */
+        if ((int)a0 == FAKESOCK_FD && g_nl_open && nr == 297) {
+            if (!g_nl_pending) return LERR(EAGAIN);
+            g_nl_pending = 0;
+            uint32_t mh[7]; uc_mem_read(g_uc, a1, mh, sizeof mh);
+            uint32_t done[5] = { 20, 3 /* NLMSG_DONE */ | (2u /* NLM_F_MULTI */ << 16), g_nl_seq, 0, 0 };
+            uint32_t io[2] = { 0, 0 };
+            if (mh[3]) uc_mem_read(g_uc, mh[2], io, 8);
+            if (io[1] < sizeof done) return LERR(EINVAL);
+            uc_mem_write(g_uc, io[0], done, sizeof done);
+            if (mh[0] && mh[1] >= 12) {                       /* from the kernel: sockaddr_nl, pid 0 */
+                uint32_t nl[3] = { 16, 0, 0 }; uc_mem_write(g_uc, mh[0], nl, sizeof nl);
+                uint32_t l = 12; uc_mem_write(g_uc, a1 + 4, &l, 4);
+            }
+            uint32_t z = 0; uc_mem_write(g_uc, a1 + 20, &z, 4); uc_mem_write(g_uc, a1 + 24, &z, 4);
+            return (long)sizeof done;
         }
         return 0;                                    /* nothing */
     case 285: return LERR(EAGAIN);                   /* accept: never a peer */
