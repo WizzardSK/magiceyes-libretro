@@ -780,7 +780,13 @@ char *XGetAtomName(Display *d, Atom a) {
 #define UnmapNotify 18
 #endif
 #define ConfigureNotify 22
+#define VisibilityNotify 15
+#define PropertyNotify 28
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window; } XAnyEvent;
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window;
+                 Atom atom; Time time; int state; } XPropertyEvent;
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window;
+                 int state; } XVisibilityEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window, root, subwindow;
                  Time time; int x, y, x_root, y_root; unsigned state, keycode; Bool same_screen; } XKeyEvent;
 typedef struct { int type; unsigned long serial; Bool send_event; Display *display; Window window;
@@ -918,6 +924,8 @@ static long type_mask(int type) {
     case Expose: return 1L << 15;
     case MapNotify: case UnmapNotify: case DestroyNotify: case ConfigureNotify: return (1L << 17) | (1L << 19);
     case FocusIn: return 1L << 21;
+    case VisibilityNotify: return 1L << 16;
+    case PropertyNotify: return 1L << 22;
     default: return 0;
     }
 }
@@ -1029,7 +1037,6 @@ int XClearArea(Display *d, Window w, int x, int y, unsigned width, unsigned heig
 int XClearWindow(Display *d, Window w) { (void)d; win_clear(w, 0, 0, 0, 0); return 1; }
 /* mapping a window: what a window manager and the server would send */
 static int map_window(Display *d, Window w) {
-    (void)d;
     unsigned ww, wh; win_size(w, &ww, &wh);
     XEvent e;
     win_clear(w, 0, 0, 0, 0);   /* a mapped window shows its background until it draws */
@@ -1039,6 +1046,11 @@ static int map_window(Display *d, Window w) {
     { XConfigureEvent *c = (XConfigureEvent *)&e; c->window = w; c->width = (int)ww; c->height = (int)wh; }
     q_push_locked(&e, 0);
     ev_head(&e, FocusIn, w); ((XFocusChangeEvent *)&e)->detail = 3; q_push_locked(&e, 0);
+    /* the window manager makes it the active window and nothing covers it (N900 Angry Birds
+       waits until _NET_ACTIVE_WINDOW names its window) */
+    ev_head(&e, VisibilityNotify, w); ((XVisibilityEvent *)&e)->state = 0; q_push_locked(&e, 0);
+    ev_head(&e, PropertyNotify, ROOT); ((XPropertyEvent *)&e)->atom = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
+    q_push_locked(&e, 0);
     ev_head(&e, Expose, w);
     { XExposeEvent *x = (XExposeEvent *)&e; x->width = (int)ww; x->height = (int)wh; }
     q_push_locked(&e, 0);
@@ -1129,8 +1141,16 @@ int XDestroyWindow(Display *d, Window w) {
 /* properties: nothing is stored, nothing is found */
 int XGetWindowProperty(Display *d, Window w, Atom p, long off, long len, Bool del, Atom req, Atom *type,
                        int *fmt, unsigned long *n, unsigned long *after, unsigned char **prop) {
-    (void)d; (void)w; (void)p; (void)off; (void)len; (void)del; (void)req;
+    (void)w; (void)off; (void)len; (void)del; (void)req;
     if (type) *type = 0; if (fmt) *fmt = 0; if (n) *n = 0; if (after) *after = 0; if (prop) *prop = NULL;
+    /* the window manager's active window: the mapped one that has the focus */
+    if (g_focus && p == XInternAtom(d, "_NET_ACTIVE_WINDOW", False)) {
+        long *v = malloc(sizeof *v); if (!v) return 0;
+        *v = (long)g_focus;
+        if (type) *type = 33;   /* XA_WINDOW */
+        if (fmt) *fmt = 32; if (n) *n = 1;
+        if (prop) *prop = (unsigned char *)v; else free(v);
+    }
     return 0;
 }
 Window XGetSelectionOwner(Display *d, Atom s) { (void)d; (void)s; return 0; }
