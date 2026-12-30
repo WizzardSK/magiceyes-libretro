@@ -201,6 +201,7 @@ static int layer_has_picture(const struct layer *l) {
    straight to the screen instead fought the compositor's own refresh (the copyright screen left
    in the 2D layer's memory) and the menu blinked. */
 static uint16_t *g_glf; static int g_glw, g_glh, g_glvp[4];
+static int g_glf_pans;   /* LF2000: fb1 pans since the last 3D frame */
 static void ga3d_idle(void);
 static void lf_present(void);
 void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp) {   /* bottom row first, as glReadPixels */
@@ -217,7 +218,7 @@ void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp) {   /* botto
     }
     if (getenv("ME_LFLOG") && (w != g_glw || h != g_glh || vp[0] != g_glvp[0] || vp[1] != g_glvp[1] || vp[2] != g_glvp[2] || vp[3] != g_glvp[3]))
         fprintf(stderr, "LF gl frame %dx%d viewport %d,%d %dx%d\n", w, h, vp[0], vp[1], vp[2], vp[3]);
-    g_glw = w; g_glh = h; g_lf_used = 1;
+    g_glw = w; g_glh = h; g_lf_used = 1; g_glf_pans = 0;
     memcpy(g_glvp, vp, sizeof g_glvp);
     lf_present();
 }
@@ -383,6 +384,9 @@ static long lf2k_ioctl(int n, uint32_t cmd, uint32_t arg) {
     case 0x4606: {                                                   /* FBIOPAN_DISPLAY */
         uint32_t v[6]; rd(arg, v, sizeof v);
         f->xoff = v[4]; f->yoff = v[5]; lf2k_place(n);
+        /* fb1 flipped as a 2D layer with no 3D frame between (the LeapPad2 bundle picker after
+           AppManager's GL menu): the 3D frame that stood in for it is stale, show the layer */
+        if (n == 1 && g_glf && ++g_glf_pans >= 2) { free(g_glf); g_glf = NULL; }
         lf_present(); return 0; }
     case 0x4611:                                                     /* FBIOBLANK */
         l->en = arg == 0; l->set_en = 1; lf_present(); return 0;
