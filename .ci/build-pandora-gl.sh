@@ -20,7 +20,7 @@ for p in libc6 libc6-dev linux-libc-dev; do
   dpkg-deb -x "$W/$p.deb" "$SYS"
 done
 GCCINC="$($CC -print-file-name=include)"
-cc(){ $CC -shared -fPIC -O2 -std=gnu99 -D_GNU_SOURCE \
+cc(){ $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE \
    -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector -D_FORTIFY_SOURCE=0 \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" -L "$OUT" \
    -nostdinc -I "$REPO/guest/src" -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" \

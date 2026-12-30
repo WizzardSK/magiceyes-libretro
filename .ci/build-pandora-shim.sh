@@ -19,7 +19,7 @@ for p in libc6 libc6-dev linux-libc-dev libsdl1.2-dev; do
   dpkg-deb -x "$W/$p.deb" "$SYS"
 done
 GCCINC="$($CC -print-file-name=include)"
-$CC -shared -fPIC -O2 -std=gnu99 -D_GNU_SOURCE -DME_STOCK_SDL \
+$CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE -DME_STOCK_SDL \
    -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector -D_FORTIFY_SOURCE=0 \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" \
    -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" \
