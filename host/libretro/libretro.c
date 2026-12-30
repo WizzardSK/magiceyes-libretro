@@ -462,7 +462,9 @@ static void stage_device_firmware(const char *sysroot) {
             core_log(RETRO_LOG_INFO, "portux: installing the LeapPad2 firmware from %s\n", f);
             int r = fw_stage_lpad2(f, dest);
             if (r == 0) core_log(RETRO_LOG_INFO, "portux: lpad2 firmware ready\n");
-            else if (r == -3) core_log(RETRO_LOG_WARN, "portux: the LeapPad2 firmware needs Language Pack.lf2 and Language Pack EN.lf2 beside %s\n", f);
+            /* no language packs: none for the LeapPad2 is known, and the folders its firmware checks
+               for are made at load (lex_critical_folders) */
+            else if (r == -3) core_log(RETRO_LOG_INFO, "portux: lpad2 firmware ready (no language packs beside it)\n");
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
         }
     }
