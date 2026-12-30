@@ -39,7 +39,7 @@ for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so li
           libGLESv2.so libGLESv2.so.2; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -lglpass
 done
-cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread -ldl
+cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
 # webOS PDK games: the Palm Development Library (guest/src/fakepdl.c)
 cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would

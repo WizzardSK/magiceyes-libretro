@@ -1893,7 +1893,7 @@ ZERO(XAllocStandardColormap) ZERO(XSetRGBColormaps)
    pointer). Those commands are answered here, from a pipe this process fills itself, as the
    tool would print; any other command goes to the real popen. Our libX11 is in every Maemo and
    Pandora X11 game's global scope ahead of libc, so these definitions are the ones bound. */
-#include <dlfcn.h>
+extern FILE *_IO_popen(const char *, const char *);   /* glibc's own popen */
 static const char *device_answer(const char *cmd) {
     if (!cmd || !strstr(cmd, "osso-product-info")) return NULL;
     if (strstr(cmd, "OSSO_PRODUCT_HARDWARE")) return "RX-51\n";
@@ -1921,11 +1921,10 @@ FILE *popen(const char *cmd, const char *mode) {
             close(p[0]);
         }
     }
-    FILE *(*real)(const char *, const char *) = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "popen");
-    return real ? real(cmd, mode) : NULL;
+    return _IO_popen(cmd, mode);   /* no dlsym: libdl's static stub wants __dlsym, which older
+                                      glibcs (Maemo's games' own) lack */
 }
 int pclose(FILE *f) {
     for (int i = 0; i < NOWN; i++) if (f && g_own[i] == f) { g_own[i] = NULL; fclose(f); return 0; }
-    int (*real)(FILE *) = (int (*)(FILE *))dlsym(RTLD_NEXT, "pclose");
-    return real ? real(f) : -1;
+    return fclose(f);   /* glibc's pclose is its fclose: the stream's close hook reaps the child */
 }
