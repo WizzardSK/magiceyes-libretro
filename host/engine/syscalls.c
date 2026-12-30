@@ -2487,6 +2487,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         BIGLOCK_UNLOCK(); me_guest_usleep((unsigned)(dur * 1e6)); BIGLOCK_LOCK();
         return 0;
     }
+    case 336:   /* ppoll(fds, nfds, timespec, sigmask): poll with the timespec in milliseconds
+                   (the signal mask is not applied). ENOSYS left MeeGo Flappy Bird black. */
+        if (a2) { uint32_t ts[2] = {0, 0}; uc_mem_read(g_uc, a2, ts, 8);
+                  a2 = (uint32_t)(ts[0] > 2000000u ? 2000000000u : ts[0] * 1000u + ts[1] / 1000000u); }
+        else a2 = (uint32_t)-1;
+        /* fall through */
     case 168: { /* poll(fds, nfds, timeout): pipe check, else a real (lock-free) sleep */
         int ready = 0;
         for (uint32_t i = 0; i < a1; i++) {
