@@ -1925,6 +1925,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (t == DEV_GPIO) return gpio_ioctl(a1, a2);   /* GPH SDL_OpenGPIO button-query ioctls */
         if (t == DEV_INPUT_EV || t == DEV_INPUT_JS) return input_ioctl((int)a0, a1, a2);
         if (t == DEV_I2C) return i2c_ioctl(a1, a2);
+        if (t == DEV_TTY && a1 == 0x4b46 && a2) return tty_kbent(a2);   /* KDGKBENT: the console keymap */
         /* terminal ioctls (TCGETS, TCGETA, TIOCGWINSZ) on a plain file: not a terminal. isatty()
            of every file was true, and Python ran a script file as an interactive session, which
            reads its lines from stdin (the GP2X Python games sat at ">>>") */

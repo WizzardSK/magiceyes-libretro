@@ -302,6 +302,7 @@ struct stat;
 int  input_fake_node(const char *path, struct stat *s); /* stat() event0/js0 as char devs (SDL scan) */
 int  tty_kbd_pending(void);                      /* Dingux console keyboard (MEDIUMRAW) */
 long tty_kbd_read(uint32_t gbuf, uint32_t n);
+long tty_kbent(uint32_t arg);
 void input_open(int fd, int type);                   /* seed per-fd state at open */
 long input_read(int fd, uint32_t gbuf, uint32_t n);  /* emit evdev/js events for state changes */
 long input_ioctl(int fd, uint32_t cmd, uint32_t arg);/* EVIOCG / JSIOCG capability queries */
