@@ -2832,9 +2832,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 117: { /* SysV ipc multiplexer: minimal SHM so single-process users work.
                    ipc(call, first, second, third, ptr, fifth); SHMAT=21 SHMDT=22 SHMGET=23
                    SHMCTL=24. The GP2X titles that touch this attach a private segment in one
-                   process only, so segments are plain anon guest memory; semaphores/messages
-                   stay unimplemented. */
+                   process only, so segments are plain anon guest memory; semaphores below,
+                   messages unimplemented. */
         static struct { int used; uint32_t key, size, guest; } seg[8];
+        static struct { int used, n; uint32_t key; int v[32]; } sems[16];
         switch (a0) {
         case 23: {  /* shmget(key, size, flg) */
             if (a1 != 0 /*IPC_PRIVATE*/)
@@ -2859,6 +2860,51 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         case 22:    /* shmdt(ptr): keep the mapping (cheap, and re-attach reuses it) */
         case 24:    /* shmctl: accept IPC_RMID/IPC_STAT-ish calls */
             return 0;
+        /* semaphores, within one process: Qt/Embedded (Zaurus) guards its display with them
+           and needs semget to work before it draws. Values are kept; an operation that would
+           wait is applied at once (nothing else could release it). */
+        case 2: {   /* semget(key=first, nsems=second, flg=third) */
+            if (a1 != 0 /*IPC_PRIVATE*/)
+                for (int i = 0; i < 16; i++)
+                    if (sems[i].used && sems[i].key == a1) return i + 1;
+            if (a2 > 32) return LERR(EINVAL);
+            for (int i = 0; i < 16; i++)
+                if (!sems[i].used) {
+                    memset(&sems[i], 0, sizeof sems[i]);
+                    sems[i].used = 1; sems[i].key = a1; sems[i].n = a2 ? (int)a2 : 1;
+                    return i + 1;
+                }
+            return LERR(ENOSPC); }
+        case 1: case 4: {   /* semop / semtimedop(id=first, nsops=second, sops=ptr) */
+            int i = (int)a1 - 1;
+            if (i < 0 || i >= 16 || !sems[i].used) return LERR(EINVAL);
+            for (uint32_t k = 0; k < a2 && k < 64; k++) {
+                uint8_t sb[6]; if (uc_mem_read(g_uc, a4 + k * 6, sb, 6)) return LERR(EFAULT);
+                unsigned num = sb[0] | sb[1] << 8; int16_t op = (int16_t)(sb[2] | sb[3] << 8);
+                int16_t flg = (int16_t)(sb[4] | sb[5] << 8);
+                if ((int)num >= sems[i].n) return LERR(EFBIG);
+                if (op < 0 && sems[i].v[num] + op < 0) {
+                    if (flg & 04000 /*IPC_NOWAIT*/) return LERR(EAGAIN);
+                    sems[i].v[num] = 0;
+                } else sems[i].v[num] += op;
+            }
+            return 0; }
+        case 3: {   /* semctl(id=first, semnum=second, cmd=third, &arg=ptr) */
+            int i = (int)a1 - 1, cmd = (int)(a3 & 0xff);
+            if (i < 0 || i >= 16 || !sems[i].used) return LERR(EINVAL);
+            uint32_t arg = 0; if (a4) uc_mem_read(g_uc, a4, &arg, 4);
+            switch (cmd) {
+            case 0:  sems[i].used = 0; return 0;                                  /* IPC_RMID */
+            case 12: return (int)a2 < sems[i].n ? sems[i].v[a2] : LERR(EINVAL);   /* GETVAL */
+            case 16: if ((int)a2 >= sems[i].n) return LERR(EINVAL);              /* SETVAL */
+                     sems[i].v[a2] = (int)arg; return 0;
+            case 13: for (int k = 0; k < sems[i].n; k++) { uint16_t v = (uint16_t)sems[i].v[k];   /* GETALL */
+                         uc_mem_write(g_uc, arg + k * 2, &v, 2); } return 0;
+            case 17: for (int k = 0; k < sems[i].n; k++) { uint16_t v = 0;                       /* SETALL */
+                         uc_mem_read(g_uc, arg + k * 2, &v, 2); sems[i].v[k] = v; } return 0;
+            case 11: return 1;                                                    /* GETPID */
+            default: return 0;                                                    /* IPC_STAT, GETNCNT... */
+            } }
         default:
             me_report(MR_UNIMPL_SYSCALL, (long)(11700 + a0), NULL, g_self ? g_self->last_pc : 0);
             return LERR(ENOSYS);
