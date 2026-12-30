@@ -1625,6 +1625,36 @@ NOP(XIntersectRegion) NOP(XUnionRegion) NOP(XSetRegion) NOP(XOffsetRegion)
 
 /* XInitExtension: no extension here (libXfixes and the like ask for theirs; Golly) */
 void *XInitExtension(Display *d, const char *name) { (void)d; (void)name; return NULL; }
+/* libX11 1.4 functions that Qt 4.7.4 (MeeGo Harmattan) and the extension libraries beside it
+   (libXi, libXrender, libXfixes: their extensions are absent here, so they stay idle) link */
+typedef struct { int type; unsigned long serial; Bool send_event; Display *display;
+                 int extension, evtype; unsigned int cookie; void *data; } FakeXGenericEventCookie;
+Bool XGetEventData(Display *d, FakeXGenericEventCookie *c) { (void)d; (void)c; return False; }
+void XFreeEventData(Display *d, FakeXGenericEventCookie *c) { (void)d; (void)c; }
+Bool XkbLookupKeySym(Display *d, KeyCode k, unsigned int mods, unsigned int *mods_rtrn, KeySym *sym) {
+    (void)mods; if (mods_rtrn) *mods_rtrn = 0;
+    if (sym) *sym = XKeycodeToKeysym(d, k, 0);
+    return sym && *sym != 0;
+}
+unsigned int XkbSetPerClientControls(Display *d, unsigned int change, unsigned int *values) {
+    (void)d; (void)change; return values ? *values : 0;
+}
+typedef int (*FakeXEProc)();
+FakeXEProc XESetCopyGC(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+FakeXEProc XESetCreateFont(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+FakeXEProc XESetCreateGC(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+FakeXEProc XESetFlushGC(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+FakeXEProc XESetFreeFont(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+FakeXEProc XESetFreeGC(Display *d, int e, FakeXEProc p) { (void)d; (void)e; (void)p; return NULL; }
+char *_XAllocScratch(Display *d, unsigned long n) {
+    static char *buf; static unsigned long cap; (void)d;
+    if (n > cap) { char *nb = realloc(buf, n); if (!nb) return buf; buf = nb; cap = n; }
+    return buf;
+}
+void _XFlushGCCache(Display *d, void *gc) { (void)d; (void)gc; }
+int _XGetBitsPerPixel(Display *d, int depth) { (void)d; return depth > 16 ? 32 : depth > 8 ? 16 : depth > 4 ? 8 : depth > 1 ? 4 : 1; }
+int _XGetScanlinePad(Display *d, int depth) { (void)d; (void)depth; return 32; }
+int _XInitImageFuncPtrs(XImage *img) { (void)img; return 0; }
 /* the SYNC extension's value helpers (libXext): Qt 4 links them even with no SYNC server */
 typedef struct { int hi; unsigned int lo; } FakeXSyncValue;
 void XSyncIntToValue(FakeXSyncValue *v, int i) { v->hi = i < 0 ? -1 : 0; v->lo = (unsigned)i; }
