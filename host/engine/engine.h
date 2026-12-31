@@ -335,7 +335,11 @@ enum { BLK_NONE = 0, BLK_FUTEX, BLK_SIG };
 #define SIG_TRAMP 0xffff0f00u   /* restorer trampoline in the kuser page */
 #define PIPEFD_R 964
 #define PIPEFD_W 965
-#define DBUSFD_BASE 1040         /* dbus.c: AF_UNIX stream sockets, 1040..1055 (past mqueue.c's 1001..1032) */
+/* dbus.c: AF_UNIX stream sockets, 880..895: below FD_SETSIZE like DEVFD_BASE, and above the guest
+   file band (256 + HOSTFD_MAX). At 1040 they sat past every fd_set: Qt's select on the MeeGo
+   Touch theme daemon (fd 1043) set a bit 4 words past its fd_set, never saw the reply, and Duck
+   Hunt waited forever. */
+#define DBUSFD_BASE 880
 #define FAKESOCK_FD 1000         /* glibc syslog's AF_UNIX socket (datagrams discarded).
                                     (Also un-aliases it from the dirfd range: it used to be
                                     0x30000001 = DIRFD_BASE+1.) */
