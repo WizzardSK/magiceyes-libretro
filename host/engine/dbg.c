@@ -186,7 +186,7 @@ int dbg_park(void *ucv, uint32_t *pc) {
                so the park must reassert ownership of it below, or the next step is rejected as
                "not parked" and stepping silently stops working after the first syscall. */
             uc_emu_start(uc, *pc, 0, 0, 1);
-            uc_reg_read(uc, g_reg_pc, pc);
+            *pc = me_resume_pc(uc);
             pthread_mutex_lock(&g_dbg_lock);
             g_state[i] = DTH_PARKED;
             if (g_last.reason != DBG_BP) {

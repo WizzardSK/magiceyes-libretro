@@ -34,6 +34,22 @@ static __thread volatile int g_armed = 0;
    Unicorn stops emulation when an invalid-instruction hook reports "handled" (it can't resume
    in place), so the hook advances PC + sets g_fpa_resume and we re-enter from the new PC. A
    real return (game exit, uc_emu_stop, or a genuine invalid insn) leaves g_fpa_resume clear. */
+/* The PC to resume at. Unicorn's uc_emu_start takes the Thumb state from bit 0 of the start
+   address, and reading PC never sets it: a yield inside Thumb code (the libgcc division helpers
+   the stand-ins link, Thumb-2 in an ARM library) came back in ARM state and ran Thumb bytes as
+   ARM -- the MeeGo PulseAudio stand-in's mainloop thread died in __udivmoddi4 holding its lock,
+   and Duck Hunt waited for that lock forever. */
+uint32_t me_resume_pc(uc_engine *uc) {
+    uint32_t pc = 0;
+    uc_reg_read(uc, g_reg_pc, &pc);
+    if (g_arch == ME_ARCH_ARM) {
+        uint32_t cpsr = 0;
+        uc_reg_read(uc, UC_ARM_REG_CPSR, &cpsr);
+        if (cpsr & 0x20u) pc |= 1u;
+    }
+    return pc;
+}
+
 static int emu_run(uc_engine *uc, uint32_t entry) {
     uint32_t pc = entry;
     int e;
@@ -68,19 +84,19 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
            NPTL thread spinning on its exit, so its tid was never cleared and pthread_join
            waited for ever (White Butterfly) */
         if (g_self && g_self->state == TH_DEAD) break;
-        if (g_fpa_resume && e == UC_ERR_OK) { uc_reg_read(uc, g_reg_pc, &pc); continue; }
+        if (g_fpa_resume && e == UC_ERR_OK) { pc = me_resume_pc(uc); continue; }
         if (e != UC_ERR_OK) break;
         if (quantum) {
             /* An instruction-count yield is not the end of the guest. A pause request is
                noticed at the park point at the top of the loop; otherwise resume at this PC. */
-            uc_reg_read(uc, g_reg_pc, &pc);
+            pc = me_resume_pc(uc);
             continue;
         }
         if (!pause_stop && (!g_dbg_armed || !dbg_stop_pending())) {
             break;
         }
         /* Stopped by a breakpoint/watchpoint/pause: re-enter where we left off after parking. */
-        uc_reg_read(uc, g_reg_pc, &pc);
+        pc = me_resume_pc(uc);
     }
     return e;
 }

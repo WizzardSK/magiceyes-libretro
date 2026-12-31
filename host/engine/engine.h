@@ -286,6 +286,7 @@ long dbus_write(int fd, const uint8_t *buf, size_t len);
 long dbus_read(int fd, uint8_t *buf, size_t len);
 int dbus_readable(int fd);
 int dbus_pending(int fd);
+uint32_t me_resume_pc(uc_engine *uc);   /* guard.c: PC with the Thumb bit, for uc_emu_start */
 void dbus_close(int fd);
 void dbus_reset(void);
 int lf_mem_is_fb(uint64_t off, uint32_t len);
