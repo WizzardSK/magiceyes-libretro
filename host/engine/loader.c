@@ -42,7 +42,8 @@ char g_script_libdirs[512] = {0};
 char g_script_env[1024] = {0};
 static void note_env_assign(const char *tok) {
     static const char *const vars[] = { "HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=",
-                                        "PYTHONHOME=", "PYTHONPATH=" };   /* GP2X Python games */
+                                        "PYTHONHOME=", "PYTHONPATH=",     /* GP2X Python games */
+                                        "M_FORCE_LOCAL_THEME=" };         /* MeeGo Qt Components */
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
         size_t n = strlen(vars[i]);
         if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;

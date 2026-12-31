@@ -1004,7 +1004,8 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     *slash = 0;
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
     if (!(f = fopen(out, "w"))) return 0;
-    fprintf(f, "#!/bin/sh\nexport HOME=/home/user\ncd %s\n./%s%s%s\n", prog[0] ? prog + 1 : ".", slash + 1,
+    /* M_FORCE_LOCAL_THEME: Qt Components (libmeegoplugin) load the theme themselves too */
+    fprintf(f, "#!/bin/sh\nexport HOME=/home/user\nexport M_FORCE_LOCAL_THEME=1\ncd %s\n./%s%s%s\n", prog[0] ? prog + 1 : ".", slash + 1,
             args[0] ? " " : "", args);
     fclose(f);
     core_log(RETRO_LOG_INFO, "portux: %s runs %s%s %s\n", deb, prog, "/", slash + 1);
