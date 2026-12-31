@@ -801,16 +801,29 @@ int SDL_SoftStretch(SDL_Surface *src, SDL_Rect *srcrect, SDL_Surface *dst, SDL_R
     else { dr.x = 0; dr.y = 0; dr.w = (Uint16)dst->w; dr.h = (Uint16)dst->h; }
     bpp = src->format->BytesPerPixel;
     if (bpp != dst->format->BytesPerPixel || !sr.w || !sr.h || !dr.w || !dr.h) return -1;
-    for (y = 0; y < dr.h; y++) {
-        int sy = sr.y + (int)((long)y * sr.h / dr.h);
+    /* 16.16 steps, no division or memcpy per pixel: Wizznic stretches its 320x240 frame to the
+       Miyoo Mini's 640x480 screen every frame, and the per-pixel version ran it at 2 fps */
+    const Uint32 xstep = ((Uint32)sr.w << 16) / dr.w, ystep = ((Uint32)sr.h << 16) / dr.h;
+    Uint32 yacc = 0;
+    for (y = 0; y < dr.h; y++, yacc += ystep) {
+        int sy = sr.y + (int)(yacc >> 16);
         Uint8 *srow, *drow;
         if (sy < 0 || sy >= src->h || dr.y + y < 0 || dr.y + y >= dst->h) continue;
         srow = (Uint8 *)src->pixels + (long)sy * src->pitch;
         drow = (Uint8 *)dst->pixels + (long)(dr.y + y) * dst->pitch;
-        for (x = 0; x < dr.w; x++) {
-            int sx = sr.x + (int)((long)x * sr.w / dr.w);
-            if (sx < 0 || sx >= src->w || dr.x + x < 0 || dr.x + x >= dst->w) continue;
-            memcpy(drow + (long)(dr.x + x) * bpp, srow + (long)sx * bpp, bpp);
+        int x0 = 0, x1 = dr.w;
+        if (dr.x + x0 < 0) x0 = -dr.x;
+        if (dr.x + x1 > dst->w) x1 = dst->w - dr.x;
+        Uint32 xacc = (Uint32)x0 * xstep;
+        for (x = x0; x < x1; x++, xacc += xstep) {
+            int sx = sr.x + (int)(xacc >> 16);
+            if (sx < 0 || sx >= src->w) continue;
+            switch (bpp) {
+            case 4: ((Uint32 *)drow)[dr.x + x] = ((const Uint32 *)srow)[sx]; break;
+            case 2: ((Uint16 *)drow)[dr.x + x] = ((const Uint16 *)srow)[sx]; break;
+            case 1: drow[dr.x + x] = srow[sx]; break;
+            default: memcpy(drow + (long)(dr.x + x) * bpp, srow + (long)sx * bpp, bpp);
+            }
         }
     }
     return 0;
