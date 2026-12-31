@@ -64,6 +64,7 @@ long dbus_connect(int fd, const uint8_t *sa, uint32_t len) {
         if (g_trace) fprintf(stderr, "  [dbus] fd %d connects to %s\n", fd, path);
         return 0;
     }
+    if (g_trace) fprintf(stderr, "  [unix] fd %d connect to %s refused\n", fd, path);
     return LERR(ECONNREFUSED);
 }
 
