@@ -333,6 +333,18 @@ static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
             ME_MKDIR(dir);
             snprintf(dir, sizeof dir, "%s/fw/pandora-fonts/fonts", wr);
             ME_MKDIR(dir);
+            /* with no font at all Pango drew no text and GTK programs stayed blank (Golly): the
+               one TrueType font a firmware without /usr/share/fonts still carries, pygame's */
+            char src[PATH_MAX], dst[PATH_MAX];
+            snprintf(src, sizeof src, "%s/fw/pandora/usr/lib/python2.7/site-packages/pygame/freesansbold.ttf", wr);
+            snprintf(dst, sizeof dst, "%s/freesansbold.ttf", dir);
+            if (stat(dst, &fs) != 0 && stat(src, &fs) == 0) {
+                FILE *a = fopen(src, "rb"), *b = a ? fopen(dst, "wb") : NULL;
+                char buf[65536]; size_t k;
+                if (b) while ((k = fread(buf, 1, sizeof buf, a)) > 0) fwrite(buf, 1, k, b);
+                if (b) fclose(b);
+                if (a) fclose(a);
+            }
         }
         snprintf(out, cap, "%s%s", dir, guest + 16);
         return 1;
