@@ -610,6 +610,15 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 char pk[PATH_MAX]; snprintf(pk, sizeof pk, "%s%s", g_launcher_dir, tok);
                 struct stat st; if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk);
             }
+            /* Zaurus: an absolute path is the package's (unpacked at its cache dir) or the firmware's
+               (Java apps' "/home/QtPalmtop/bin/evm", Jeode's VM) */
+            if (*tok == '/' && dv && !strcasecmp(dv, "zaurus")) {
+                const char *zr = getenv("MAGICEYES_ZAURUS_ROOT");
+                char pk[PATH_MAX]; struct stat st;
+                snprintf(pk, sizeof pk, "%s%s", g_launcher_dir, tok);   /* the launcher sits at the package's root */
+                if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk);
+                else if (zr) { snprintf(pk, sizeof pk, "%s%s", zr, tok); if (!stat(pk, &st) && S_ISREG(st.st_mode)) snprintf(cand, sizeof cand, "%s", pk); }
+            }
             /* GP2X: a program on the SD card ("/mnt/sd/python/python", "$Q/bin/jamvm"): the game's
                folder or an installed runtime (me_sd_lookup) */
             if (!strncmp(tok, "/mnt/sd/", 8) && g_launcher_dir[0]) {

@@ -1440,6 +1440,29 @@ static void stage_maemo_debs(const char *sysroot) {
         break;
     }
     if (fd) closedir(fd);
+    /* Zaurus packages a game depends on (Jeode's Java VM, libSDL, libstdc++ 2.95): every .ipk in
+       <system>/portux/firmware/zaurus, which the launchers fill, goes over that root filesystem
+       once; a stamp per package in fw/zaurus/.ipks */
+    if (stat(zstamp, &fs) == 0) {
+        char zsrc[PATH_MAX], zst[PATH_MAX];
+        join_path(zsrc, sizeof zsrc, sysroot, "firmware/zaurus");
+        snprintf(zst, sizeof zst, "%s/.ipks", zdest);
+        DIR *zd = opendir(zsrc);
+        for (struct dirent *ze; zd && (ze = readdir(zd)) != NULL; ) {
+            size_t n = strlen(ze->d_name);
+            if (n < 5 || strcmp(ze->d_name + n - 4, ".ipk")) continue;
+            char f[PATH_MAX], st[PATH_MAX]; struct stat s;
+            snprintf(f, sizeof f, "%s/%s", zsrc, ze->d_name);
+            snprintf(st, sizeof st, "%s/%s", zst, ze->d_name);
+            if (stat(st, &s) == 0) continue;
+            me_mkdirs(zst);
+            if (fw_stage_ipk(f, zdest) == 0) {
+                FILE *o = fopen(st, "w"); if (o) fclose(o);
+                core_log(RETRO_LOG_INFO, "portux: installed the Zaurus package %s\n", ze->d_name);
+            } else core_log(RETRO_LOG_WARN, "portux: cannot unpack the Zaurus package %s\n", ze->d_name);
+        }
+        if (zd) closedir(zd);
+    }
 }
 
 /* ---- GCW Zero and RetroFW .opk ----
@@ -1674,7 +1697,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         join_path(cache, sizeof cache, saveroot, "cache");
         int zaurus = 0;
         if (!ipk_prepare(gpath, cache, content_path, sizeof content_path, &zaurus)) return false;
-        if (zaurus) me_setenv("MAGICEYES_DEVICE", "zaurus");
+        if (zaurus) {
+            me_setenv("MAGICEYES_DEVICE", "zaurus");
+            /* the launcher's absolute paths outside the package are the firmware's (Java apps' evm) */
+            char zr[PATH_MAX]; join_path(zr, sizeof zr, sysroot, "firmware/fw/zaurus");
+            me_setenv("MAGICEYES_ZAURUS_ROOT", zr);
+        }
         else {
             me_setenv("MAGICEYES_DEVICE", "webos");
             /* phone apps (Pre, Pixi) drew on a 320x480 screen and many rotate for themselves;
