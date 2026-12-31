@@ -1309,16 +1309,65 @@ Status XQueryTree(Display *d, Window w, Window *root, Window *parent, Window **c
     (void)d; (void)w; if (root) *root = ROOT; if (parent) *parent = ROOT; if (children) *children = NULL; if (n) *n = 0;
     return 1;
 }
-/* XFree86-VidModeExtension (libXxf86vm, which libXxf86vm.so.1 here points at): not there, so
-   Allegro keeps the one mode */
-Bool XF86VidModeQueryExtension(Display *d, int *ev, int *er) { (void)d; (void)ev; (void)er; return False; }
-Bool XF86VidModeQueryVersion(Display *d, int *ma, int *mi) { (void)d; if (ma) *ma = 0; if (mi) *mi = 0; return False; }
-Bool XF86VidModeGetAllModeLines(Display *d, int s, int *n, void ***modes) {
-    (void)d; (void)s; if (n) *n = 0; if (modes) *modes = NULL; return False;
+/* XFree86-VidModeExtension (libXxf86vm, which libXxf86vm.so.1 here points at): the screen's
+   mode and smaller ones a game may switch to. Switched, the frame is the mode's size from the
+   screen's corner, which the frontend scales: Open Sonic's fullscreen 320x240 Allegro window
+   (its window stays 800x480, the game draws in its corner), not stretched by the game itself */
+typedef struct { unsigned int dotclock; unsigned short hdisplay, hsyncstart, hsyncend, htotal, hskew,
+                 vdisplay, vsyncstart, vsyncend, vtotal; unsigned int flags; int privsize; int *private_; } VmMode;
+typedef struct { unsigned short hdisplay, hsyncstart, hsyncend, htotal, hskew,
+                 vdisplay, vsyncstart, vsyncend, vtotal; unsigned int flags; int privsize; int *private_; } VmLine;
+static const unsigned short g_vm[][2] = { { SCR_W, SCR_H }, { 640, 480 }, { 400, 240 }, { 320, 240 } };
+#define NVM (int)(sizeof g_vm / sizeof g_vm[0])
+static unsigned g_vm_w, g_vm_h;   /* 0: the screen's own mode */
+static void vm_fill(VmMode *m, int k) {
+    memset(m, 0, sizeof *m);
+    m->hdisplay = g_vm[k][0]; m->vdisplay = g_vm[k][1];
+    m->hsyncstart = m->hdisplay + 16; m->hsyncend = m->hdisplay + 48; m->htotal = m->hdisplay + 80;
+    m->vsyncstart = m->vdisplay + 3; m->vsyncend = m->vdisplay + 6; m->vtotal = m->vdisplay + 20;
+    m->dotclock = (unsigned)m->htotal * m->vtotal * 60 / 1000;
 }
-Bool XF86VidModeSwitchToMode(Display *d, int s, void *m) { (void)d; (void)s; (void)m; return False; }
-Bool XF86VidModeSetViewPort(Display *d, int s, int x, int y) { (void)d; (void)s; (void)x; (void)y; return False; }
-Bool XF86VidModeLockModeSwitch(Display *d, int s, int l) { (void)d; (void)s; (void)l; return False; }
+Bool XF86VidModeQueryExtension(Display *d, int *ev, int *er) { (void)d; if (ev) *ev = 0; if (er) *er = 0; return True; }
+Bool XF86VidModeQueryVersion(Display *d, int *ma, int *mi) { (void)d; if (ma) *ma = 2; if (mi) *mi = 2; return True; }
+Bool XF86VidModeGetAllModeLines(Display *d, int s, int *n, void ***modes) {
+    (void)d; (void)s;
+    /* one block, as the real library's: the caller frees it with one XFree */
+    void **p = malloc(NVM * sizeof(void *) + NVM * sizeof(VmMode));
+    if (!p) { if (n) *n = 0; if (modes) *modes = NULL; return False; }
+    VmMode *m = (VmMode *)(p + NVM);
+    int cur = 0;
+    for (int k = 0; k < NVM; k++) if (g_vm[k][0] == (g_vm_w ? g_vm_w : SCR_W) && g_vm[k][1] == (g_vm_h ? g_vm_h : SCR_H)) cur = k;
+    for (int k = 0, o = 1; k < NVM; k++) {   /* the current mode first */
+        int at = k == cur ? 0 : o++;
+        vm_fill(&m[at], k); p[at] = &m[at];
+    }
+    if (n) *n = NVM;
+    if (modes) *modes = p; else free(p);
+    return True;
+}
+Bool XF86VidModeGetModeLine(Display *d, int s, int *dotclock, void *line) {
+    (void)d; (void)s;
+    VmMode m; int k = 0;
+    for (int i = 0; i < NVM; i++) if (g_vm[i][0] == (g_vm_w ? g_vm_w : SCR_W) && g_vm[i][1] == (g_vm_h ? g_vm_h : SCR_H)) k = i;
+    vm_fill(&m, k);
+    if (dotclock) *dotclock = (int)m.dotclock;
+    if (line) { VmLine *l = line; memset(l, 0, sizeof *l);
+        l->hdisplay = m.hdisplay; l->hsyncstart = m.hsyncstart; l->hsyncend = m.hsyncend; l->htotal = m.htotal;
+        l->vdisplay = m.vdisplay; l->vsyncstart = m.vsyncstart; l->vsyncend = m.vsyncend; l->vtotal = m.vtotal; }
+    return True;
+}
+Bool XF86VidModeSwitchToMode(Display *d, int s, void *mp) {
+    (void)d; (void)s;
+    const VmMode *m = mp;
+    if (!m || !m->hdisplay || !m->vdisplay || m->hdisplay > SCR_W || m->vdisplay > SCR_H) return False;
+    if (m->hdisplay == SCR_W && m->vdisplay == SCR_H) g_vm_w = g_vm_h = 0;
+    else { g_vm_w = m->hdisplay; g_vm_h = m->vdisplay; }
+    if (xlog()) fprintf(stderr, "fakex11: mode %ux%u\n", (unsigned)m->hdisplay, (unsigned)m->vdisplay);
+    return True;
+}
+Bool XF86VidModeSetViewPort(Display *d, int s, int x, int y) { (void)d; (void)s; (void)x; (void)y; return True; }
+Bool XF86VidModeGetViewPort(Display *d, int s, int *x, int *y) { (void)d; (void)s; if (x) *x = 0; if (y) *y = 0; return True; }
+Bool XF86VidModeLockModeSwitch(Display *d, int s, int l) { (void)d; (void)s; (void)l; return True; }
 
 /* XParseColor: "#rgb" in 1-4 hex digits a channel, "rgb:r/g/b" and the common names; the
    colour goes back in 16-bit channels (Allegro, Excellent Bifurcation, White Butterfly) */
@@ -2084,6 +2133,7 @@ static int screen_changed(int big) {
     for (int i = 0; i < g_nwin; i++) if (g_win[i].id && g_win[i].mapped && g_win[i].parent == ROOT) { nt++; k = i; }
     if (nt == 1 && g_win[k].x == 0 && g_win[k].y == 0 && g_win[k].w >= 160 && g_win[k].h >= 120 &&
         g_win[k].w <= SCR_W && g_win[k].h <= SCR_H) { fw = g_win[k].w; fh = g_win[k].h; }
+    if (g_vm_w) { fw = g_vm_w; fh = g_vm_h; }   /* a smaller mode switched to (XF86VidMode) */
     g_shm->width = fw; g_shm->height = fh; g_shm->frame_seq++;
     if (!big) return 1;
     /* a frame a vsync, as the SDL shim's flip */
