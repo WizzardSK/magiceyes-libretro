@@ -499,6 +499,15 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             }
             char homed[PATH_MAX];
             if (expand_home(tok, homed, sizeof homed)) {   /* a sourced helper script: follow it */
+                /* a Python program by $HOME (Slingshot's "exec $HOME/slingshot/slingshot.py"),
+                   named to the interpreter relative to the package dir, which cwd still is */
+                size_t cl = strlen(cwd);
+                const char *rel = !strncmp(homed, cwd, cl) && homed[cl] == '/' ? homed + cl + 1 : NULL;
+                if (rel && dv && !strcasecmp(dv, "pandora") && pandora_python(homed, rel, out, cap)) {
+                    snprintf(g_launch_cwd, PATH_MAX, "%s", cwd);
+                    fclose(f);
+                    return out;
+                }
                 FILE *sf = depth > 0 ? fopen(homed, "rb") : NULL;
                 if (sf) {
                     char shebang[2] = {0, 0};
