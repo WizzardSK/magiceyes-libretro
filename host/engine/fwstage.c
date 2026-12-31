@@ -1801,7 +1801,7 @@ int fw_is_zaurus(const char *file) {
     unsigned char h[4] = {0};
     size_t k = fread(h, 1, 4, f);
     fclose(f);
-    if (k == 4 && h[0] == 0x85 && h[1] == 0x19) return 1;   /* a bare JFFS2 initrd.bin */
+    if (k == 4 && ((h[0] == 0x85 && h[1] == 0x19) || !memcmp(h, "SHAR", 4))) return 1;   /* a bare initrd.bin */
     if (k < 4 || memcmp(h, "PK\3\4", 4)) return 0;
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
@@ -1810,8 +1810,10 @@ int fw_is_zaurus(const char *file) {
     return ok;
 }
 int fw_stage_zaurus(const char *file, const char *destdir) {
-    size_t n = 0; unsigned char *img = zaurus_image(file, &n);
+    size_t n = 0; unsigned char *img0 = zaurus_image(file, &n), *img = img0;
     if (!img) return -1;
+    /* Sharp's updater image starts with a 16-byte "SHARP!<version>" header before the JFFS2 nodes */
+    if (n > 16 && !memcmp(img, "SHARP!", 6)) { img += 16; n -= 16; }
     struct collect c; memset(&c, 0, sizeof c);
     c.symlinks = 1;   /* its links (/opt/QtPalmtop -> ../home/QtPalmtop) are relative */
     int rc = -1;
@@ -1821,6 +1823,6 @@ int fw_stage_zaurus(const char *file, const char *destdir) {
         rc = stage_collect(&c, destdir, NULL, NULL);
     }
     collect_free(&c);
-    free(img);
+    free(img0);
     return rc;
 }
