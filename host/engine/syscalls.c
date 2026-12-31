@@ -215,6 +215,8 @@ static int cand_device_mismatch(int i) {
     }
     /* MeeGo Harmattan runs on the N9's own root filesystem (hard float), nothing else does */
     if (g_meego != (strstr(p, "/fw/meego") != NULL)) return 1;
+    /* rootfs-armhf (Debian armhf) is the Miyoo Mini's, and its alone (it has an ld-linux.so.3 too) */
+    if ((g_device == 7) != (strstr(p, "rootfs-armhf") != NULL)) return 1;
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
     if (strstr(p, "/fw/dingux") || strstr(p, "/fw/gcw0") || strstr(p, "/fw/retrofw") || strstr(p, "/fw/rs90")) return 1;
     {   /* the Didj's, the Leapster Explorer's and Miyoo's root filesystems: all ARM uClibc, so the device decides */

@@ -173,9 +173,16 @@ void intr_cb(uc_engine *uc, uint32_t intno, void *user) {
     (void)user;
     if (g_arch == ME_ARCH_MIPS) { mips_intr(uc, intno); return; }
     if (intno != 2) { fprintf(stderr, "me_unicorn: intr %u (not SWI)\n", intno); return; }
-    uint32_t pc = gread(UC_ARM_REG_PC), insn = 0;
-    uc_mem_read(uc, pc - 4, &insn, 4);
-    uint32_t imm = insn & 0x00ffffffu;
+    uint32_t pc = gread(UC_ARM_REG_PC), insn = 0, imm;
+    if (gread(UC_ARM_REG_CPSR) & 0x20u) {
+        /* Thumb (Debian armhf's Thumb-2 glibc: the Miyoo Mini's rootfs): svc #imm8 is 16 bits,
+           and only EABI (svc 0, the number in r7) has it */
+        uint16_t t16 = 0; uc_mem_read(uc, pc - 2, &t16, 2);
+        imm = t16 & 0xffu;
+    } else {
+        uc_mem_read(uc, pc - 4, &insn, 4);
+        imm = insn & 0x00ffffffu;
+    }
     uint32_t nr = (imm == 0) ? gread(UC_ARM_REG_R7)
                 : (imm >= 0x900000u) ? (imm - 0x900000u) : imm;
     /* svc #0 (imm==0) = EABI; swi #(0x900000+nr) = legacy OABI. The whole process is one ABI,
