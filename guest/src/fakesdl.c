@@ -230,14 +230,22 @@ static Uint32 rgb_to_raw(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b) {
 }
 
 /* ----------------------------------------------------------------- init */
+/* the subsystems asked for, as SDL keeps them: pygame's mixer opens the audio only when
+   SDL_WasInit(SDL_INIT_AUDIO) is 0, and "everything is up" after SDL_Init(VIDEO) left Wicket
+   with no mixer channels ("invalid channel index") */
+static Uint32 g_subsys;
 int SDL_Init(Uint32 flags) {
-    (void)flags;
     if (!g_inited) { shm_init(); g_start_ms = now_ms(); g_inited = 1; }
+    g_subsys |= flags & 0x0000FFFFu;
     return 0;
 }
 int SDL_InitSubSystem(Uint32 flags) { return SDL_Init(flags); }
-void SDL_QuitSubSystem(Uint32 flags) { (void)flags; }
-Uint32 SDL_WasInit(Uint32 flags) { (void)flags; return g_inited ? flags : 0; }
+void SDL_QuitSubSystem(Uint32 flags) { g_subsys &= ~flags; }
+Uint32 SDL_WasInit(Uint32 flags) {
+    if (!g_inited) return 0;
+    if (!flags) flags = 0x0000FFFFu;
+    return g_subsys & flags;
+}
 void SDL_Quit(void) { if (g_shm) g_shm->quit = 1; }
 
 char *SDL_GetError(void) { return g_err; }
@@ -313,7 +321,7 @@ void *SDL_GLES_GetProcAddress(const char *name) { return SDL_GL_GetProcAddress(n
 int SDL_GLES_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
-    if (!g_inited) SDL_Init(0);
+    SDL_Init(0x00000020u);   /* SDL_INIT_VIDEO: SDL_SetVideoMode brings the subsystem up itself */
     if (bpp <= 0) bpp = 16;
     if (w <= 0 || h <= 0) {
         /* 0x0 = the screen's size: webOS PDK games ask for it so (the TouchPad's 1024x768) */
@@ -1544,6 +1552,7 @@ char *SDL_AudioDriverName(char *namebuf, int maxlen) {
 }
 int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
     SDL_AudioSpec sp; memset(&sp, 0, sizeof(sp));
+    g_subsys |= 0x00000010u;   /* SDL_INIT_AUDIO: SDL_OpenAudio brings the subsystem up itself */
     if (desired)
         fprintf(stderr, "fakesdl: OpenAudio REQUESTED freq=%d fmt=%04x ch=%d samples=%d size=%u\n",
                 desired->freq, desired->format, desired->channels, desired->samples,
