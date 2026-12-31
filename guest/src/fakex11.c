@@ -1211,8 +1211,22 @@ int XDestroyWindow(Display *d, Window w) {
 /* properties: nothing is stored, nothing is found */
 int XGetWindowProperty(Display *d, Window w, Atom p, long off, long len, Bool del, Atom req, Atom *type,
                        int *fmt, unsigned long *n, unsigned long *after, unsigned char **prop) {
-    (void)w; (void)off; (void)len; (void)del; (void)req;
+    (void)del; (void)req;
     if (type) *type = 0; if (fmt) *fmt = 0; if (n) *n = 0; if (after) *after = 0; if (prop) *prop = NULL;
+    /* the window manager's _NET_SUPPORTED: without _NET_WM_STATE_FULLSCREEN in it Qt's showFullScreen()
+       re-made the window bypassing the manager, which hid it first (Unity 3.4 on MeeGo crashed on that Hide) */
+    if (w == ROOT && p == XInternAtom(d, "_NET_SUPPORTED", False)) {
+        static const char *const names[] = { "_NET_SUPPORTED", "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN",
+            "_NET_ACTIVE_WINDOW", "_NET_WM_NAME", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL" };
+        int cnt = (int)(sizeof names / sizeof names[0]);
+        long *v = malloc(sizeof *v * (size_t)cnt); if (!v) return 0;
+        int k = 0; for (int i = (int)(off > 0 ? off : 0); i < cnt && k < (len > 0 ? len : cnt); i++) v[k++] = (long)XInternAtom(d, names[i], False);
+        if (type) *type = 4;   /* XA_ATOM */
+        if (fmt) *fmt = 32; if (n) *n = (unsigned long)k;
+        if (after) { int left = cnt - (int)(off > 0 ? off : 0) - k; *after = left > 0 ? (unsigned long)left * 4 : 0; }
+        if (prop) *prop = (unsigned char *)v; else free(v);
+        return 0;
+    }
     /* the window manager's active window: the mapped one that has the focus */
     if (g_focus && p == XInternAtom(d, "_NET_ACTIVE_WINDOW", False)) {
         long *v = malloc(sizeof *v); if (!v) return 0;
