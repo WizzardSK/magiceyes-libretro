@@ -993,8 +993,10 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     }
     /* a MeeGo Touch program waits for the theme daemon (m.mthemedaemon, which nothing here
        serves) and retries forever: -local-theme makes libmeegotouch process the theme itself
-       (Duck Hunt). Only for a program that links it: other programs may refuse the option. */
-    if (file_holds(hostprog, "libmeegotouchcore.so") && !strstr(args, "-local-theme")) {
+       (Duck Hunt, whose Qt Components load it from QML). Only for a program that links it or
+       Qt Quick: other programs may refuse the option. */
+    if ((file_holds(hostprog, "libmeegotouchcore.so") || file_holds(hostprog, "libmdeclarativecache.so") ||
+         file_holds(hostprog, "libQtDeclarative.so")) && !strstr(args, "-local-theme")) {
         size_t al = strlen(args);
         snprintf(args + al, sizeof args - al, "%s-local-theme", al ? " " : "");
     }
