@@ -1980,7 +1980,9 @@ int XextRemoveDisplay(FakeXExtensionInfo *i, Display *d) {
 void *XAllocClassHint(void) { return calloc(1, 16); }
 void *XCreateIC(void *im, ...) { (void)im; return NULL; }
 void *XGetModifierMapping(Display *d) { (void)d; return calloc(1, 64); }
-Status XGetInputFocus(Display *d, Window *w, int *r) { (void)d; if (w) *w = ROOT; if (r) *r = 1; return 1; }
+/* the mapped window that got FocusIn: answering ROOT told Qt its window had lost the focus, and
+   Qt deactivated the application (Unity on MeeGo paused its player before it was made: crash) */
+Status XGetInputFocus(Display *d, Window *w, int *r) { (void)d; if (w) *w = g_focus ? g_focus : ROOT; if (r) *r = 1; return 1; }
 int XFlushGC(Display *d, void *gc) { (void)d; (void)gc; return 1; }
 unsigned long XNextRequest(Display *d) { (void)d; return 1; }
 unsigned long XLastKnownRequestProcessed(Display *d) { (void)d; return 1; }
