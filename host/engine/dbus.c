@@ -99,7 +99,7 @@ static void tb_qstr(struct tb *t, const char *s) {   /* QString: byte count, UTF
     tb_u32(t, (uint32_t)(n * 2));
     for (size_t i = 0; i < n; i++) { uint8_t u[2] = { 0, (uint8_t)s[i] }; tb_raw(t, u, 2); }
 }
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static uint32_t tbe32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static void theme_reply(struct conn *c, uint32_t type, const uint8_t *seq8, const struct tb *data) {
     struct tb t; t.n = 0;
     tb_u32(&t, (uint32_t)(4 + 8 + data->n));
@@ -109,12 +109,12 @@ static void theme_reply(struct conn *c, uint32_t type, const uint8_t *seq8, cons
 static void theme_in(struct conn *c) {
     for (;;) {
         if (c->in_len < 4) return;
-        uint32_t len = rd32(c->in);
+        uint32_t len = tbe32(c->in);
         if (len > (1u << 20)) { c->in_len = 0; return; }          /* garbage: drop it */
         if (c->in_len < 4 + (size_t)len) return;
         const uint8_t *p = c->in + 4;
         if (len >= 12) {
-            uint32_t type = rd32(p); const uint8_t *seq = p + 4;
+            uint32_t type = tbe32(p); const uint8_t *seq = p + 4;
             struct tb d; d.n = 0;
             if (g_trace) fprintf(stderr, "  [theme] packet %u (%u bytes)\n", type, len);
             if (type == 2) { tb_u32(&d, 1); theme_reply(c, 2, seq, &d); }
@@ -128,7 +128,7 @@ static void theme_in(struct conn *c) {
             } else if (type == 8 && len >= 12 + 4 + 4) {
                 /* qint32 priority, then the identifier: QString id, QSize -- echoed back */
                 const uint8_t *q = p + 12 + 4, *end = p + len;
-                uint32_t sl = rd32(q);
+                uint32_t sl = tbe32(q);
                 size_t idlen = 4 + (sl == 0xffffffffu ? 0 : sl) + 8;
                 if (q + idlen <= end) {
                     tb_raw(&d, q, idlen);
