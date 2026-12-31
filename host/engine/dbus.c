@@ -22,7 +22,7 @@
 #define DBUSFD_N 16
 struct conn {
     int used, bus;              /* bus: connected to a bus path */
-    int sink;                   /* a service that takes everything and never answers */
+    int sink;                   /* MeeGo Touch's theme daemon (theme_in below), not a bus */
     int binary;                 /* past BEGIN */
     int nonblock;
     uint8_t *in; size_t in_len, in_cap;     /* what the client sent, not yet handled */
@@ -67,8 +67,7 @@ long dbus_connect(int fd, const uint8_t *sa, uint32_t len) {
     }
     if (strstr(path, "m.mthemedaemon")) {
         /* MeeGo Touch's theme daemon: refused, libmeegotouch retried forever and the program
-           never showed a window (Duck Hunt); connected, it waits for pixmaps that never come and
-           draws its own (QML/GL) */
+           never showed a window (Duck Hunt). theme_in answers its handshake. */
         c->sink = 1;
         if (g_trace) fprintf(stderr, "  [unix] fd %d connects to %s (silent)\n", fd, path);
         return 0;
@@ -84,6 +83,69 @@ static void out_put(struct conn *c, const void *p, size_t n) {
         c->out = b; c->out_cap = cap;
     }
     memcpy(c->out + c->out_len, p, n); c->out_len += n;
+}
+
+/* ---- the theme daemon (libmeegotouch's MThemeDaemonProtocol, the framed 2011 form) ----
+   A packet is a QDataStream (big endian) byte array: u32 length, then u32 type, u64 sequence and
+   the data. The client blocks on two replies: the protocol version (it sends 2, gets 2 with
+   qint32 1) and its registration (1, answered by ThemeChanged 33: the theme chain and library
+   names, for its own style loading). A pixmap request (8) gets PixmapUpdated (10) with an empty
+   handle: no pixmap, the client draws without it. Everything else needs no reply. */
+struct tb { uint8_t b[4096]; size_t n; };
+static void tb_u32(struct tb *t, uint32_t v) { if (t->n + 4 <= sizeof t->b) { t->b[t->n] = v >> 24; t->b[t->n + 1] = v >> 16; t->b[t->n + 2] = v >> 8; t->b[t->n + 3] = v; t->n += 4; } }
+static void tb_raw(struct tb *t, const void *p, size_t n) { if (t->n + n <= sizeof t->b) { memcpy(t->b + t->n, p, n); t->n += n; } }
+static void tb_qstr(struct tb *t, const char *s) {   /* QString: byte count, UTF-16BE (ASCII here) */
+    size_t n = strlen(s);
+    tb_u32(t, (uint32_t)(n * 2));
+    for (size_t i = 0; i < n; i++) { uint8_t u[2] = { 0, (uint8_t)s[i] }; tb_raw(t, u, 2); }
+}
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void theme_reply(struct conn *c, uint32_t type, const uint8_t *seq8, const struct tb *data) {
+    struct tb t; t.n = 0;
+    tb_u32(&t, (uint32_t)(4 + 8 + data->n));
+    tb_u32(&t, type); tb_raw(&t, seq8, 8); tb_raw(&t, data->b, data->n);
+    out_put(c, t.b, t.n);
+}
+static void theme_in(struct conn *c) {
+    for (;;) {
+        if (c->in_len < 4) return;
+        uint32_t len = rd32(c->in);
+        if (len > (1u << 20)) { c->in_len = 0; return; }          /* garbage: drop it */
+        if (c->in_len < 4 + (size_t)len) return;
+        const uint8_t *p = c->in + 4;
+        if (len >= 12) {
+            uint32_t type = rd32(p); const uint8_t *seq = p + 4;
+            struct tb d; d.n = 0;
+            if (g_trace) fprintf(stderr, "  [theme] packet %u (%u bytes)\n", type, len);
+            if (type == 2) { tb_u32(&d, 1); theme_reply(c, 2, seq, &d); }
+            else if (type == 1) {
+                static const char *const libs[] = { "libmeegotouchcore", "libmeegotouchviews", "libmeegotouchextensions",
+                                                    "libmeegotouchsettings", NULL };
+                tb_u32(&d, 2); tb_qstr(&d, "/usr/share/themes/blanco/"); tb_qstr(&d, "/usr/share/themes/base/");
+                int n = 0; while (libs[n]) n++;
+                tb_u32(&d, (uint32_t)n); for (int i = 0; i < n; i++) tb_qstr(&d, libs[i]);
+                theme_reply(c, 33, seq, &d);
+            } else if (type == 8 && len >= 12 + 4 + 4) {
+                /* qint32 priority, then the identifier: QString id, QSize -- echoed back */
+                const uint8_t *q = p + 12 + 4, *end = p + len;
+                uint32_t sl = rd32(q);
+                size_t idlen = 4 + (sl == 0xffffffffu ? 0 : sl) + 8;
+                if (q + idlen <= end) {
+                    tb_raw(&d, q, idlen);
+                    static const uint8_t zero8[8] = { 0 };
+                    tb_raw(&d, zero8, 8); tb_raw(&d, zero8, 8);   /* X and EGL handles */
+                    tb_u32(&d, 0xffffffffu);                       /* shm handle: a null QByteArray */
+                    tb_raw(&d, q + idlen - 8, 8);                  /* size */
+                    tb_raw(&d, zero8, 8);                          /* format */
+                    tb_u32(&d, 0);                                 /* numBytes */
+                    uint8_t f = 0; tb_raw(&d, &f, 1);              /* directMap */
+                    theme_reply(c, 10, seq, &d);
+                }
+            }
+        }
+        size_t used = 4 + (size_t)len;
+        memmove(c->in, c->in + used, c->in_len - used); c->in_len -= used;
+    }
 }
 
 /* ---- message building (little endian) ---- */
@@ -255,6 +317,16 @@ static void process(struct conn *c) {
 long dbus_write(int fd, const uint8_t *buf, size_t len) {
     struct conn *c = conn_of(fd);
     if (!c) return LERR(EBADF);
+    if (c->sink) {
+        if (c->in_len + len > c->in_cap) {
+            size_t cap = (c->in_len + len) * 2 + 256;
+            uint8_t *b = realloc(c->in, cap); if (!b) return (long)len;
+            c->in = b; c->in_cap = cap;
+        }
+        memcpy(c->in + c->in_len, buf, len); c->in_len += len;
+        theme_in(c);
+        return (long)len;
+    }
     if (!c->bus) return (long)len;
     if (c->in_len + len > c->in_cap) {
         size_t cap = (c->in_len + len) * 2 + 256;
@@ -267,12 +339,12 @@ long dbus_write(int fd, const uint8_t *buf, size_t len) {
 }
 
 int dbus_readable(int fd) { struct conn *c = conn_of(fd); return c && c->out_pos < c->out_len; }
+int dbus_pending(int fd) { struct conn *c = conn_of(fd); return c ? (int)(c->out_len - c->out_pos) : 0; }
 
 long dbus_read(int fd, uint8_t *buf, size_t len) {
     struct conn *c = conn_of(fd);
     if (!c) return LERR(EBADF);
-    if (c->sink) return LERR(EAGAIN);
-    if (!c->bus) return 0;
+    if (!c->bus && !c->sink) return 0;
     size_t avail = c->out_len - c->out_pos;
     if (!avail) return LERR(EAGAIN);
     size_t n = len < avail ? len : avail;

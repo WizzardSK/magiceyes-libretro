@@ -2057,6 +2057,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uint32_t n = 0;
             struct memfile *mf = memfd_get((int)a0);
             if (mf) n = mf->len - mf->pos;
+            else if (dbus_is_fd((int)a0)) n = (uint32_t)dbus_pending((int)a0);
             else if (hostfd_guest_owned((int)a0)) {
                 struct stat st; off_t cur = lseek((int)a0, 0, SEEK_CUR);
                 if (fstat((int)a0, &st) == 0 && S_ISREG(st.st_mode) && cur >= 0 && st.st_size > cur)
@@ -2458,6 +2459,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 int fd = i * 32 + b, dt = dev_type(fd), r = 0;
                 if (fd == PIPEFD_R) r = g_pipe_w > g_pipe_r;
                 else if (pipefd_is(fd)) r = (pipefd_ready(fd, 1) & 0x11) != 0;
+                else if (dbus_is_fd(fd)) r = dbus_readable(fd);       /* D-Bus, the theme daemon */
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
                 else if (dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) r = input_pending(fd);
                 else if (dt == DEV_TOUCH) r = ts_pending();

@@ -285,6 +285,7 @@ long dbus_connect(int fd, const uint8_t *sa, uint32_t len);
 long dbus_write(int fd, const uint8_t *buf, size_t len);
 long dbus_read(int fd, uint8_t *buf, size_t len);
 int dbus_readable(int fd);
+int dbus_pending(int fd);
 void dbus_close(int fd);
 void dbus_reset(void);
 int lf_mem_is_fb(uint64_t off, uint32_t len);
