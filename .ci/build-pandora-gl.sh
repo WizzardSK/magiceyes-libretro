@@ -126,6 +126,37 @@ if command -v "$HCC" >/dev/null; then
   printf 'PULSE_0 { global: pa_*; local: *; };\n' > "$W/pulse.map"
   hcc -Wl,-soname,libpulse.so.0 -Wl,--version-script="$W/pulse.map" -fvisibility=hidden -I "$W/pulsedev/usr/include" \
      -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -l:librt.so.1 -l:libm.so.6 -Wl,--exclude-libs,ALL
+  # Miyoo Mini: the same SDL stand-in and SDL_* libraries (before the N9's loader rename below)
+  # in a Debian Buster armhf root filesystem: glibc 2.28 and libstdc++ 8, what the Miyoo Mini's
+  # toolchain builds for. The engine serves rootfs-armhf/miyoomini/libSDL-1.2.so.0 in place of
+  # the stock one (SigmaStar MI_GFX) that ports ship in their lib/.
+  MM="$OUT/rootfs-armhf"; mkdir -p "$MM/usr/lib" "$MM/lib" "$MM/miyoomini"
+  for so in libSDL-1.2.so.0 libSDL_image-1.2.so.0 libSDL_ttf-2.0.so.0 libSDL_net-1.2.so.0 libvorbisfile.so.3; do
+    cp "$OUT/meego/$so" "$MM/usr/lib/"
+  done
+  cp "$OUT/meego/libSDL-1.2.so.0" "$MM/miyoomini/"
+  # SDL_mixer with Ogg Vorbis music too, over the vorbisfile stand-in (decoded by the host)
+  hcc -Wl,-soname,libSDL_mixer-1.2.so.0 -o "$MM/usr/lib/libSDL_mixer-1.2.so.0" -DWAV_MUSIC -DOGG_MUSIC -I "$HSYS/usr/include/SDL" -I "$M" \
+     "$M/mixer.c" "$M/music.c" "$M/effects_internal.c" "$M/effect_position.c" "$M/effect_stereoreverse.c" \
+     "$M/load_aiff.c" "$M/load_voc.c" "$M/wavestream.c" "$M/music_ogg.c" "$M/dynamic_ogg.c" "$M/load_ogg.c" \
+     -L "$MM/usr/lib" -l:libSDL-1.2.so.0 -l:libvorbisfile.so.3
+  curl -sfL "$BASE/dists/buster/main/binary-armhf/Packages.gz" -o "$W/BP.gz"
+  bdeb_path(){ zcat "$W/BP.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
+  BR="$W/buster"; mkdir -p "$BR"
+  for p in libc6 libgcc1 libstdc++6 zlib1g libfreetype6 libpng16-16 libjpeg62-turbo; do
+    curl -sfL "$BASE/$(bdeb_path $p)" -o "$W/b$p.deb"
+    dpkg-deb -x "$W/b$p.deb" "$BR"
+  done
+  # libpng12, which the SDL stand-in's IMG_Load opens: Wheezy's (Buster has only libpng16)
+  curl -sfL "$BASE/$(hdeb_path libpng12-0)" -o "$W/hlibpng12.deb"
+  dpkg-deb -x "$W/hlibpng12.deb" "$BR"
+  cp -L "$BR/lib/ld-linux-armhf.so.3" "$MM/lib/"
+  # flat lib and usr/lib (ld.so's default dirs), the links followed
+  for d in lib usr/lib; do
+    for f in "$BR/$d/arm-linux-gnueabihf"/*.so*; do [ -f "$f" ] && cp -L "$f" "$MM/$d/"; done
+  done
+  [ -s "$MM/lib/libc.so.6" ] && [ -s "$MM/usr/lib/libstdc++.so.6" ] || { echo "rootfs-armhf is incomplete"; exit 1; }
+  du -sh "$MM"
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do

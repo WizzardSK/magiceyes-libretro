@@ -226,6 +226,13 @@ static void update_input(void) {
     if (pressed(RETRO_DEVICE_ID_JOYPAD_Y)) b |= 1u << GP2X_X;
     if (pressed(RETRO_DEVICE_ID_JOYPAD_X)) b |= 1u << GP2X_Y;
     if (pressed(RETRO_DEVICE_ID_JOYPAD_L3)) b |= 1u << GP2X_CLICK;
+    {   /* the Miyoo Mini's L2 and R2 (the SDL stand-in's Tab and Backspace) */
+        const char *d = getenv("MAGICEYES_DEVICE");
+        if (d && !strcmp(d, "miyoomini")) {
+            if (pressed(RETRO_DEVICE_ID_JOYPAD_L2)) b |= 1u << GP2X_VOLDOWN;
+            if (pressed(RETRO_DEVICE_ID_JOYPAD_R2)) b |= 1u << GP2X_VOLUP;
+        }
+    }
     g_shm->buttons = b;
     /* the keyboard, for the devices that had one (the shim decides whether it reads it) */
     for (unsigned k = 1; k < 324 /* RETROK_LAST */ && k < GP2XSHM_NKEYS; k++) {
@@ -670,6 +677,88 @@ static void stage_gp2x_runtimes(const char *sysroot) {
    there stay, as its appdata did on the device), and a launcher script naming the PXML <exec>
    command is written beside it for the engine's launcher-script follower. */
 static int pnd_device_set = 0;
+static int has_ext(const char *p, const char *ext);
+
+/* Miyoo Mini: a port for Onion OS as its zip (joyrider3774's builds and Onion's Ports Collection):
+   Roms/PORTS/Games/<dir>/ holds the program, Roms/PORTS/Shortcuts/.../<name>.notfound is the
+   script that names it (GameDir, GameExecutable, Arguments) and runs Onion's launch_standalone.sh.
+   The zip is unpacked into cache/miyoomini/<name> once (again when it changes); the launcher runs
+   the program from its folder with its lib/ first, as launch_standalone.sh does. */
+static int mm_script_var(const char *sc, const char *key, char *out, size_t cap) {
+    size_t kl = strlen(key);
+    for (const char *l = sc; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        while (*l == ' ' || *l == '\t') l++;
+        if (strncmp(l, key, kl) || l[kl] != '=') continue;
+        const char *v = l + kl + 1; char q = (*v == '"' || *v == '\'') ? *v++ : 0;
+        size_t n = 0;
+        while (v[n] && v[n] != '\n' && v[n] != '\r' && (q ? v[n] != q : v[n] != ' ' && v[n] != '#') && n + 1 < cap) n++;
+        memcpy(out, v, n); out[n] = 0;
+        return 1;
+    }
+    return 0;
+}
+static int mm_prepare(const char *zip, const char *cache_root, char *out, size_t cap) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, zip, 0)) return 0;
+    mz_zip_archive_file_stat fs;
+    int sc = -1;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+        if (!mz_zip_reader_file_stat(&z, i, &fs) || fs.m_is_directory) continue;
+        const char *n = strstr(fs.m_filename, "Roms/PORTS/Shortcuts/");
+        if (n && (has_ext(fs.m_filename, "notfound") || has_ext(fs.m_filename, "sh"))) { sc = (int)i; break; }
+    }
+    if (sc < 0) { mz_zip_reader_end(&z); return 0; }
+    size_t sl = 0;
+    char *script = mz_zip_reader_extract_to_heap(&z, (mz_uint)sc, &sl, 0);
+    char gdir[256] = "", exe[256] = "", args[512] = "";
+    if (script) {
+        char *t = realloc(script, sl + 1); if (t) { script = t; script[sl] = 0; }
+        mm_script_var(script, "GameDir", gdir, sizeof gdir);
+        mm_script_var(script, "GameExecutable", exe, sizeof exe);
+        mm_script_var(script, "Arguments", args, sizeof args);
+        mz_free(script);
+    }
+    if (!gdir[0] || !exe[0] || strstr(gdir, "..") || strchr(exe, '/')) {
+        core_log(RETRO_LOG_ERROR, "portux: %s: its Onion port script names no GameDir/GameExecutable\n", zip);
+        mz_zip_reader_end(&z); return 0;
+    }
+    /* the folder above Roms/ in the zip (most have none) */
+    mz_zip_reader_file_stat(&z, (mz_uint)sc, &fs);
+    char pre[PATH_MAX]; snprintf(pre, sizeof pre, "%s", fs.m_filename);
+    *strstr(pre, "Roms/PORTS/Shortcuts/") = 0;
+    const char *base = strrchr(zip, '/'); base = base ? base + 1 : zip;
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/miyoomini/%s", cache_root, base);
+    if (has_ext(dir, "zip")) dir[strlen(dir) - 4] = 0;
+    struct stat zs; stat(zip, &zs);
+    snprintf(want, sizeof want, "%lld %lld", (long long)zs.st_size, (long long)zs.st_mtime);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-miyoomini", dir);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", zip);
+        me_mkdirs(dir);
+        size_t pl = strlen(pre);
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+            if (!mz_zip_reader_file_stat(&z, i, &fs)) continue;
+            if (strncmp(fs.m_filename, pre, pl) || strstr(fs.m_filename, "..")) continue;
+            char op[PATH_MAX]; snprintf(op, sizeof op, "%s/%s", dir, fs.m_filename + pl);
+            if (fs.m_is_directory) { me_mkdirs(op); continue; }
+            char pd[PATH_MAX]; snprintf(pd, sizeof pd, "%s", op);
+            char *s2 = strrchr(pd, '/'); if (s2) { *s2 = 0; me_mkdirs(pd); }
+            if (!mz_zip_reader_extract_to_file(&z, i, op, 0)) core_log(RETRO_LOG_WARN, "portux: could not unpack %s\n", fs.m_filename);
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    mz_zip_reader_end(&z);
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fprintf(f, "#!/bin/sh\ncd Roms/PORTS/Games/%s\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
+            gdir, exe, args[0] ? " " : "", args);
+    fclose(f);
+    core_log(RETRO_LOG_INFO, "portux: Miyoo Mini port %s: Roms/PORTS/Games/%s/%s %s\n", base, gdir, exe, args);
+    return 1;
+}
 
 /* value of attribute `name` inside the first <tag ...> element of xml, or "" */
 static void xml_attr(const char *xml, const char *tag, const char *name, char *out, size_t cap) {
@@ -1367,6 +1456,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
             didj_is_cart(cart_in_zip)) {
             gpath = cart_in_zip;
             snprintf(content_path, sizeof content_path, "%s", gpath);
+        }
+    }
+    if (!pnd_in_zip[0] && has_ext(gpath, "zip")) {
+        char cache[PATH_MAX];
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (mm_prepare(gpath, cache, content_path, sizeof content_path)) {
+            me_setenv("MAGICEYES_DEVICE", "miyoomini");
+            pnd_device_set = 1;
         }
     }
     if (has_ext(gpath, "pnd") || pnd_in_zip[0]) {

@@ -147,6 +147,8 @@ jobs:
           # MeeGo Harmattan (N9): the hard-float X11 stand-in and EGL/GLES (engine: rootfs-eabi/meego)
           mkdir -p eabi/rootfs-eabi/meego && cp pandora-gl/meego/* eabi/rootfs-eabi/meego/
           (cd eabi && zip -qr9 ../dist/portux_rootfs-eabi.zip rootfs-eabi)
+          # the Miyoo Mini's runtime (Debian Buster armhf + our SDL stand-ins), to unpack into system/portux
+          (cd pandora-gl && zip -qr9 ../dist/portux_rootfs-armhf.zip rootfs-armhf)
           gh release delete libretro-latest -R ${{ github.repository }} --cleanup-tag -y || true
           gh release create libretro-latest -R ${{ github.repository }} --target ${{ github.sha }} \
             --latest --title "libretro-latest" --notes "Built from ${{ github.sha }}." dist/*

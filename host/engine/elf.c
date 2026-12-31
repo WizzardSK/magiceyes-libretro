@@ -169,7 +169,8 @@ uint32_t load_elf(const char *path) {
     int dev = g_arch == ME_ARCH_MIPS ? 4 : -1;   /* MIPS = Dingux (Dingoo A320) */
     const char *envdev = dev < 0 ? getenv("MAGICEYES_DEVICE") : NULL;
     if (envdev) {
-        if (eq_ci(envdev, "funkey")) dev = 6;
+        if (eq_ci(envdev, "miyoomini")) dev = 7;
+        else if (eq_ci(envdev, "funkey")) dev = 6;
         else if (eq_ci(envdev, "miyoo") || eq_ci(envdev, "didj") || eq_ci(envdev, "lexplorer") || eq_ci(envdev, "lgs") || eq_ci(envdev, "lpad2") || eq_ci(envdev, "lpad")) dev = 5;   /* the Didj: Miyoo's model, its own fw dir */
         else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
@@ -181,6 +182,9 @@ uint32_t load_elf(const char *path) {
        and Wiz kernels are OABI-only, so their static titles are EABI version 0. */
     if (dev < 0 && strstr(interp, "ld-uClibc")) dev = 5;
     if (dev < 0 && strstr(interp, "ld-musl-armhf")) dev = 6;   /* FunKey S: musl, hard float */
+    /* Miyoo Mini (SigmaStar SSD202D): glibc, hard float; no other device here names this loader
+       (the N9's hard-float glibc calls it ld-linux.so.3) */
+    if (dev < 0 && strstr(interp, "ld-linux-armhf")) dev = 7;
     if (dev < 0 && !interp[0] && (eh->e_flags & 0xff000000u) >= 0x04000000u) dev = 5;
     if (dev < 0 && !interp[0]) dev = 0;   /* static ELF -> GP2X */
     if (dev < 0) {
@@ -219,7 +223,7 @@ uint32_t load_elf(const char *path) {
     g_caanoo_dev = (dev == 2);   /* the shim's per-device joystick map keys on this */
     g_interp_so3 = strstr(interp, "ld-linux.so.3") != NULL;
     if (g_trace) fprintf(stderr, "  device=%d (%s) interp=%s\n", dev,
-                         dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? (g_webos ? "webOS" : g_maemo ? "N900" : "Pandora") : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
+                         dev == 7 ? "Miyoo Mini" : dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? (g_webos ? "webOS" : g_maemo ? "N900" : "Pandora") : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
     /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X

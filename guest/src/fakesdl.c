@@ -926,7 +926,15 @@ static Sint16 caanoo_axis(int axis) {
    click is Return, which menus everywhere want. Joystick events still go out as well. */
 static int dev_pandora(void) {
     static int v = -1;
-    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && (!strcmp(d, "pandora") || !strcmp(d, "webos") || !strcmp(d, "maemo"))) ? 1 : 0; }
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = (d && (!strcmp(d, "pandora") || !strcmp(d, "webos") || !strcmp(d, "maemo") || !strcmp(d, "miyoomini"))) ? 1 : 0; }
+    return v;
+}
+/* Miyoo Mini (MAGICEYES_DEVICE=miyoomini): its stock SDL's keys, which Onion's and MinUI's ports
+   read: A Space, B Left Ctrl, X Left Shift, Y Left Alt, L1 e, R1 t, L2 Tab, R2 Backspace,
+   Select Right Ctrl, Start Return, Menu Escape. A and B are where Nintendo has them (A right). */
+static int dev_miyoomini(void) {
+    static int v = -1;
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = d && !strcmp(d, "miyoomini"); }
     return v;
 }
 /* Nokia N900 (MAGICEYES_DEVICE=maemo): the games read its keyboard, the cursor keys and what
@@ -947,6 +955,20 @@ static void pandora_keys(unsigned b, Uint8 *down) {
     down[SDLK_DOWN]  = (Uint8)(B(GP2X_DOWN) | B(GP2X_DOWNLEFT) | B(GP2X_DOWNRIGHT));
     down[SDLK_LEFT]  = (Uint8)(B(GP2X_LEFT) | B(GP2X_UPLEFT) | B(GP2X_DOWNLEFT));
     down[SDLK_RIGHT] = (Uint8)(B(GP2X_RIGHT) | B(GP2X_UPRIGHT) | B(GP2X_DOWNRIGHT));
+    if (dev_miyoomini()) {
+        down[SDLK_SPACE]     = (Uint8)B(GP2X_B);      /* RetroPad A, right */
+        down[SDLK_LCTRL]     = (Uint8)B(GP2X_A);      /* RetroPad B, bottom */
+        down[SDLK_LSHIFT]    = (Uint8)B(GP2X_Y);      /* RetroPad X, top */
+        down[SDLK_LALT]      = (Uint8)B(GP2X_X);      /* RetroPad Y, left */
+        down[SDLK_e]         = (Uint8)B(GP2X_L);
+        down[SDLK_t]         = (Uint8)B(GP2X_R);
+        down[SDLK_TAB]       = (Uint8)B(GP2X_VOLDOWN);   /* L2 */
+        down[SDLK_BACKSPACE] = (Uint8)B(GP2X_VOLUP);     /* R2 */
+        down[SDLK_RCTRL]     = (Uint8)B(GP2X_SELECT);
+        down[SDLK_RETURN]    = (Uint8)B(GP2X_START);
+        down[SDLK_ESCAPE]    = (Uint8)B(GP2X_CLICK);     /* Menu */
+        return;
+    }
     if (dev_maemo()) {
         down[SDLK_SPACE]    = (Uint8)B(GP2X_A);
         down[SDLK_LCTRL]    = (Uint8)B(GP2X_B);
@@ -980,7 +1002,7 @@ static void keyboard_keys(Uint8 *down) {
 static void pump_pandora_keys(unsigned b) {
     static const SDLKey order[] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_HOME, SDLK_END,
         SDLK_PAGEDOWN, SDLK_PAGEUP, SDLK_RSHIFT, SDLK_RCTRL, SDLK_LALT, SDLK_LCTRL, SDLK_RETURN,
-        SDLK_SPACE, SDLK_LSHIFT, SDLK_ESCAPE, SDLK_TAB };
+        SDLK_SPACE, SDLK_LSHIFT, SDLK_ESCAPE, SDLK_TAB, SDLK_e, SDLK_t, SDLK_BACKSPACE };
     Uint8 now[SDLK_LAST];
     pandora_keys(b, now);
     keyboard_keys(now);
@@ -2475,8 +2497,9 @@ const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     { const char *d = getenv("MAGICEYES_DEVICE"); int webos = d && !strcmp(d, "webos");
       const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
       int maemo = d && (!strcmp(d, "maemo") || !strcmp(d, "meego"));
-      vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : maemo ? 800 : 320;
-      vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : maemo ? 480 : 240; }
+      int mm = d && !strcmp(d, "miyoomini");   /* the Miyoo Mini's 640x480 */
+      vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : maemo ? 800 : mm ? 640 : 320;
+      vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : maemo ? 480 : mm ? 480 : 240; }
     vi.hw_available = 0; vi.wm_available = 1; vi.video_mem = 0x10000;
     return &vi;
 }

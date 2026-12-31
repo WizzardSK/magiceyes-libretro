@@ -137,7 +137,7 @@ void me_rootfs_set(const char *dir) {
 #else
 #define PIPE_BLKSIZE(st) ((st).st_blksize = 4096)
 #endif
-static char g_cands[32][PATH_MAX]; static int g_ncand = -1;   /* 2 env + 12 by the exe + 3 + 10 fw dirs = 27 */
+static char g_cands[40][PATH_MAX]; static int g_ncand = -1;   /* 2 env + 15 by the exe + 3 + 15 fw dirs = 35 */
 #define NCAND ((int)(sizeof g_cands / sizeof g_cands[0]))
 static int cand_has(int i, const char *suffix) {
     char p[PATH_MAX]; struct stat s;
@@ -151,8 +151,9 @@ static void rootfs_build_cands(void) {
     const char *env3 = getenv("ME_GP2X_ROOTFS_EABI");
     if (env  && g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s", env);
     if (env3 && g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s", env3);
-    static const char *names[] = { "rootfs", "rootfs-win", "rootfs-eabi", "rootfs-dingux" };
-    if (g_exe_dir[0]) for (size_t n = 0; n < 4; n++) {
+    /* rootfs-armhf: Debian armhf (glibc, hard float) from the core's release, the Miyoo Mini's */
+    static const char *names[] = { "rootfs", "rootfs-win", "rootfs-eabi", "rootfs-dingux", "rootfs-armhf" };
+    if (g_exe_dir[0]) for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) {
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/%s", g_exe_dir, names[n]);
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/assets/%s", g_exe_dir, names[n]);
         if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/../assets/%s", g_exe_dir, names[n]);
@@ -829,6 +830,19 @@ static void resolve_path(const char *guest, char *out, size_t cap) {
         size_t i = 0; for (; guest[i] && i < sizeof norm - 1; i++)
             norm[i] = (guest[i] == '\\') ? '/' : guest[i];
         norm[i] = 0; guest = norm;
+    }
+    if (g_device == 7) {
+        /* Miyoo Mini: a port ships the stock libSDL (drawn through SigmaStar's MI_GFX) in its
+           lib/; ours from rootfs-armhf/miyoomini, wherever the game loads it from */
+        const char *b = strrchr(guest, '/'); b = b ? b + 1 : guest;
+        if (!strncmp(b, "libSDL-1.2.so.0", 15)) {
+            struct stat ms;
+            for (int i = 0; i < g_ncand; i++) {
+                if (!strstr(g_cands[i], "rootfs-armhf")) continue;
+                snprintf(out, cap, "%s/miyoomini/libSDL-1.2.so.0", g_cands[i]);
+                if (stat(out, &ms) == 0) return;
+            }
+        }
     }
     if (me_mount_resolve(guest, out, cap)) return;
     if (me_rootfs_resolve(guest, out, cap)) return;
