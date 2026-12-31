@@ -1029,6 +1029,7 @@ Bool XCheckIfEvent(Display *d, XEvent *e, Bool (*p)(Display *, XEvent *, XPointe
         XEvent *q = &g_q[(g_qh + i) % QLEN];
         if (!p(d, q, a)) continue;
         *e = *q; q_remove_locked(i); qunlock();
+        if (xlog()) fprintf(stderr, "fakex11: event %d window %lx (predicate)\n", e->type, ev_window(e));
         return True;
     }
     qunlock();
