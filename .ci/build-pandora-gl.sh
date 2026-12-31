@@ -155,6 +155,7 @@ if command -v "$HCC" >/dev/null; then
   for d in lib usr/lib; do
     for f in "$BR/$d/arm-linux-gnueabihf"/*.so*; do [ -f "$f" ] && cp -L "$f" "$MM/$d/"; done
   done
+  rm -f "$MM/lib/ld-linux.so.3"   # the N9's name: rootfs-armhf is not for so.3 programs
   [ -s "$MM/lib/libc.so.6" ] && [ -s "$MM/usr/lib/libstdc++.so.6" ] || { echo "rootfs-armhf is incomplete"; exit 1; }
   du -sh "$MM"
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \

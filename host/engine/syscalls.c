@@ -1517,7 +1517,7 @@ static int sysfile_open(const char *p) {
     if (!strcmp(p, "/proc/sys/kernel/version"))
         return memfd_make("#1 PREEMPT Mon Jan 1 00:00:00 UTC 2008\n");
     if (!strcmp(p, "/proc/sys/kernel/osrelease") || !strcmp(p, "/proc/version"))
-        return memfd_make("2.6.32\n");
+        return memfd_make(g_device == 7 ? "4.9.84\n" : "2.6.32\n");
     if (!strcmp(p, "/proc/mounts") || !strcmp(p, "/etc/mtab")) {
         /* Include a /dev/shm tmpfs: glibc's shm_open() parses this for the POSIX shm directory;
            without it __shm_directory() returns "" and shm_open(open '') fails -> the fake-SDL /
@@ -2151,8 +2151,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 149:  return LERR(ENOSYS);  /* _sysctl (glibc tolerates) */
     case 122: { /* uname -> minimal Linux/armv5tel 2.6.32 (>= eglibc 2.11 min-kernel for EABI titles) */
         char u[6 * 65]; memset(u, 0, sizeof u);
-        strcpy(u + 0 * 65, "Linux"); strcpy(u + 2 * 65, "2.6.32");
-        strcpy(u + 3 * 65, "#1"); strcpy(u + 4 * 65, "armv5tel");
+        strcpy(u + 0 * 65, "Linux"); strcpy(u + 2 * 65, g_device == 7 ? "4.9.84" : "2.6.32");
+        strcpy(u + 3 * 65, "#1"); strcpy(u + 4 * 65, g_device == 7 ? "armv7l" : "armv5tel");
+        /* the Miyoo Mini's kernel (4.9.84): its rootfs-armhf glibc 2.28 wants 3.2 at least ("kernel too old") */
         uc_mem_write(g_uc, a0, u, sizeof u); return 0;
     }
     case 54:   /* ioctl */ {
