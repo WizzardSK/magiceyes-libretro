@@ -380,6 +380,7 @@ int XFreeGC(Display *d, FakeGC *g) { if (g && g != d->gc) { free(g->clip); free(
 /* ---- drawing ---- */
 static int screen_changed(int big);
 typedef struct { uint16_t *px; uint8_t *bits; int stride, w, h, screen; } Target;
+static void corner_image(const Target *t, int dx, int dy, int W, int H);
 static int target_of(Drawable dr, Target *t) {
     memset(t, 0, sizeof *t);
     if (dr & PIXMAP_TAG) {
@@ -2118,8 +2119,32 @@ int XPutImage(Display *d, Drawable w, FakeGC *gc, XImage *im, int sx, int sy, in
         }
     }
     if (!t.screen) return 1;
+    corner_image(&t, dx, dy, W, H);
     return screen_changed((unsigned)W * (unsigned)H >= (unsigned)(SCR_W * SCR_H / 4));
 }
+/* A game that draws its whole picture as one smaller image in the screen's corner, the rest
+   black: Allegro's fullscreen at 320x240 with no XF86VidMode (Open Sonic's liballeg) puts a
+   320x240 image at 0,0 of its 800x480 window. After 60 such images in a row, with nothing
+   outside them, the frame is that size (the frontend scales it); any other image ends it. */
+static unsigned g_ci_w, g_ci_h, g_ci_n, g_ci_on;
+static void corner_image(const Target *t, int dx, int dy, int W, int H) {
+    uint16_t *scr = (uint16_t *)g_shm->pixels;
+    int corner = t->px == scr && dx == 0 && dy == 0 && W >= 160 && H >= 120 && (W < SCR_W || H < SCR_H);
+    if (!corner || (unsigned)W != g_ci_w || (unsigned)H != g_ci_h) {
+        if (g_ci_on && xlog()) fprintf(stderr, "fakex11: corner image ends\n");
+        g_ci_on = 0; g_ci_n = 0;
+        g_ci_w = corner ? (unsigned)W : 0; g_ci_h = corner ? (unsigned)H : 0;
+        if (!corner) return;
+    }
+    if (++g_ci_n % 60) return;
+    /* every 60th: is everything outside it black? */
+    int black = 1;
+    for (int y = 0; y < SCR_H && black; y++)
+        for (int x = y < H ? W : 0; x < SCR_W; x++) if (scr[(size_t)y * GP2XSHM_MAXW + x]) { black = 0; break; }
+    if (black != (int)g_ci_on && xlog()) fprintf(stderr, "fakex11: corner image %ux%u %s\n", g_ci_w, g_ci_h, black ? "on" : "off");
+    g_ci_on = (unsigned)black;
+}
+
 /* the screen changed: a frame for the core; a large change also waits for the next vsync, as
    the SDL shim's flip (small ones, Qt's many little copies, do not) */
 static int screen_changed(int big) {
@@ -2134,6 +2159,7 @@ static int screen_changed(int big) {
     if (nt == 1 && g_win[k].x == 0 && g_win[k].y == 0 && g_win[k].w >= 160 && g_win[k].h >= 120 &&
         g_win[k].w <= SCR_W && g_win[k].h <= SCR_H) { fw = g_win[k].w; fh = g_win[k].h; }
     if (g_vm_w) { fw = g_vm_w; fh = g_vm_h; }   /* a smaller mode switched to (XF86VidMode) */
+    else if (g_ci_on) { fw = g_ci_w; fh = g_ci_h; }   /* one image in the corner (corner_image) */
     g_shm->width = fw; g_shm->height = fh; g_shm->frame_seq++;
     if (!big) return 1;
     /* a frame a vsync, as the SDL shim's flip */
