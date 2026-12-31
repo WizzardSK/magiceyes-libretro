@@ -208,6 +208,27 @@ static void send_signal(struct conn *c, const char *sender, const char *path, co
     if (body && body->n) out_put(c, body->b, body->n);
 }
 
+/* a method call (type 1) from `sender` that wants no reply: a device service calling a client */
+static void send_call(struct conn *c, const char *sender, const char *path, const char *iface,
+                      const char *member, const char *sig, const struct mb *body) {
+    struct mb h; h.n = 0;
+    mb_u8(&h, 'l'); mb_u8(&h, 1); mb_u8(&h, 1 /* no reply expected */); mb_u8(&h, 1);
+    mb_u32(&h, body ? (uint32_t)body->n : 0);
+    mb_u32(&h, ++c->serial);
+    size_t fl_at = h.n; mb_u32(&h, 0);
+    size_t fl_start = h.n;
+    mb_field(&h, 1, "o", path, 0);
+    mb_field(&h, 2, "s", iface, 0);
+    mb_field(&h, 3, "s", member, 0);
+    if (c->name[0]) mb_field(&h, 6, "s", c->name, 0);
+    mb_field(&h, 7, "s", sender, 0);
+    if (sig && sig[0]) mb_field(&h, 8, "g", sig, 0);
+    uint32_t fl = (uint32_t)(h.n - fl_start); memcpy(h.b + fl_at, &fl, 4);
+    mb_pad(&h, 8);
+    out_put(c, h.b, h.n);
+    if (body && body->n) out_put(c, body->b, body->n);
+}
+
 /* ---- message parsing ---- */
 static uint32_t rd32(const uint8_t *p, int be) {
     uint32_t v; memcpy(&v, p, 4);
@@ -234,6 +255,34 @@ static void handle_msg(struct conn *c, const uint8_t *m, size_t hdr_end, size_t 
         else break;
     }
     if (g_trace) fprintf(stderr, "  [dbus] type %d %s.%s -> %s\n", type, iface, member, dest);
+    if (type == 1 && !strcmp(dest, "org.maemo.resource.manager")) {
+        /* MeeGo's resource policy (libresource): a program registers the resources it wants
+           (audio playback, ...) and waits for the manager's grant before it plays; Warmux sat on
+           "launching" until then. This manager grants everything: a status for each request
+           that wants one, and a grant of the registered set after register and acquire. */
+        static uint32_t want[64];   /* the set a client id registered */
+        size_t bo = al(hdr_end, 4);
+        uint32_t t = bo + 12 <= msg_len ? rd32(m + bo, be) : 0;
+        uint32_t id = bo + 12 <= msg_len ? rd32(m + bo + 4, be) : 0;
+        uint32_t req = bo + 12 <= msg_len ? rd32(m + bo + 8, be) : 0;
+        if (t == 0 /* RESMSG_REGISTER */ || t == 2 /* RESMSG_UPDATE */)
+            want[id & 63] = bo + 16 <= msg_len ? rd32(m + bo + 12, be) : 0;
+        if (!(flags & 1)) {
+            struct mb sb; sb.n = 0;
+            mb_u32(&sb, 9 /* RESMSG_STATUS */); mb_u32(&sb, id); mb_u32(&sb, req);
+            mb_u32(&sb, 0 /* errcod */); mb_str(&sb, "");
+            reply(c, 2, serial, c->name, NULL, "iuuis", &sb);
+        }
+        if (t == 0 || t == 3 /* RESMSG_ACQUIRE */) {
+            char path[64]; snprintf(path, sizeof path, "/org/maemo/resource/client%u", id);
+            struct mb gb; gb.n = 0;
+            mb_u32(&gb, 5 /* RESMSG_GRANT */); mb_u32(&gb, id); mb_u32(&gb, req);
+            mb_u32(&gb, t == 3 ? want[id & 63] : 0);   /* granted after acquire, none before */
+            send_call(c, "org.maemo.resource.manager", path, "org.maemo.resource.client", "grant", "iuuu", &gb);
+            if (g_trace) fprintf(stderr, "  [dbus] resource grant %#x to client %u\n", t == 3 ? want[id & 63] : 0, id);
+        }
+        return;
+    }
     if (type != 1 || (flags & 1)) return;   /* only method calls that want a reply */
     struct mb b; b.n = 0;
     if (!strcmp(dest, "org.freedesktop.DBus") || !dest[0]) {
