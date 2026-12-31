@@ -1212,6 +1212,7 @@ int XDestroyWindow(Display *d, Window w) {
 int XGetWindowProperty(Display *d, Window w, Atom p, long off, long len, Bool del, Atom req, Atom *type,
                        int *fmt, unsigned long *n, unsigned long *after, unsigned char **prop) {
     (void)del; (void)req;
+    if (xlog()) { char *an = XGetAtomName(d, p); fprintf(stderr, "fakex11: XGetWindowProperty %lx %s off=%ld len=%ld\n", w, an ? an : "?", off, len); free(an); }
     if (type) *type = 0; if (fmt) *fmt = 0; if (n) *n = 0; if (after) *after = 0; if (prop) *prop = NULL;
     /* the window manager's _NET_SUPPORTED: without _NET_WM_STATE_FULLSCREEN in it Qt's showFullScreen()
        re-made the window bypassing the manager, which hid it first (Unity 3.4 on MeeGo crashed on that Hide) */
