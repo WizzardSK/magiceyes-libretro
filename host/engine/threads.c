@@ -54,6 +54,17 @@ static void pchook_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
             (uint32_t)addr, n, g_self ? g_self->tid : -1, gread(UC_ARM_REG_LR), gread(UC_ARM_REG_SP));
         for (int i = 0; i < 13; i++) o += snprintf(buf+o, sizeof buf-o, " r%d=%08x", i, gread(rr[i]));
         fprintf(stderr, "%s\n", buf);   /* single fprintf so threads don't interleave */
+        /* ME_PCHOOK_STACK: also the words on the stack that point into code (the callers) */
+        if (getenv("ME_PCHOOK_STACK")) {
+            uint32_t sp = gread(UC_ARM_REG_SP); o = snprintf(buf, sizeof buf, "PCHOOK stack:");
+            for (int k = 0, shown = 0; k < 1024 && shown < 24; k++) {
+                uint32_t w = 0;
+                if (uc_mem_read(uc, sp + k * 4, &w, 4) != UC_ERR_OK) break;
+                if ((w >= 0x8000 && w < 0x1000000) || (w >= 0x40000000 && w < 0x50000000)) {
+                    o += snprintf(buf + o, sizeof buf - o, " %08x", w); shown++; }
+            }
+            fprintf(stderr, "%s\n", buf);
+        }
     }
 }
 
