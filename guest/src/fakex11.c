@@ -2076,7 +2076,15 @@ int XPutImage(Display *d, Drawable w, FakeGC *gc, XImage *im, int sx, int sy, in
 static int screen_changed(int big) {
     extern int magiceyes_gl_active __attribute__((weak));
     if (&magiceyes_gl_active && magiceyes_gl_active) return 1;
-    g_shm->width = SCR_W; g_shm->height = SCR_H; g_shm->frame_seq++;
+    /* one top-level window at the corner, smaller than the screen (a game's fullscreen window in
+       a small mode: Open Sonic at 320x240): the frame is that window, which the frontend scales,
+       not the window in a corner of a black 800x480 screen. Pixels keep the screen's stride, so
+       this is only the size the core presents; with more windows (menus, dialogs) the screen */
+    unsigned fw = SCR_W, fh = SCR_H; int nt = 0, k = -1;
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id && g_win[i].mapped && g_win[i].parent == ROOT) { nt++; k = i; }
+    if (nt == 1 && g_win[k].x == 0 && g_win[k].y == 0 && g_win[k].w >= 160 && g_win[k].h >= 120 &&
+        g_win[k].w <= SCR_W && g_win[k].h <= SCR_H) { fw = g_win[k].w; fh = g_win[k].h; }
+    g_shm->width = fw; g_shm->height = fh; g_shm->frame_seq++;
     if (!big) return 1;
     /* a frame a vsync, as the SDL shim's flip */
     static long last;

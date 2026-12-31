@@ -725,6 +725,30 @@ static char *pnd_pxml(const char *pnd) {
     return r;
 }
 
+/* Launch options a title's own script sets that cost more here than on the device, rewritten in
+   its unpacked copy (each load: an unpack brings the original back). Open Sonic draws at 320x240
+   and with "--resolution MAX" stretched every frame to the 800x480 screen itself, in emulated
+   code (16 frames a second); at TINY the frame is its 320x240 window, which the frontend scales. */
+static void pnd_launch_fixes(const char *name, const char *dir) {
+    static const struct { const char *pnd, *file, *from, *to; } F[] = {
+        { "opensonic", "run.sh", "--resolution MAX", "--resolution TINY" },
+    };
+    for (unsigned i = 0; i < sizeof F / sizeof F[0]; i++) {
+        if (strncasecmp(name, F[i].pnd, strlen(F[i].pnd))) continue;
+        char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", dir, F[i].file);
+        FILE *f = fopen(p, "rb");
+        if (!f) continue;
+        char buf[16384]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f);
+        buf[n] = 0;
+        char *at = strstr(buf, F[i].from);
+        if (!at || n == sizeof buf - 1) continue;
+        if (!(f = fopen(p, "wb"))) continue;
+        fwrite(buf, 1, (size_t)(at - buf), f); fputs(F[i].to, f); fputs(at + strlen(F[i].from), f);
+        fclose(f);
+        core_log(RETRO_LOG_INFO, "portux: %s: %s in %s\n", name, F[i].to, F[i].file);
+    }
+}
+
 /* unpack pnd (if needed) and write its launcher; out = the launcher's path */
 static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_t cap) {
     char *xml = pnd_pxml(pnd);
@@ -770,6 +794,7 @@ static int pnd_prepare(const char *pnd, const char *cache_root, char *out, size_
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
+    pnd_launch_fixes(name, dir);
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
     if (!(f = fopen(out, "w"))) return 0;
     fputs("#!/bin/sh\n", f);
