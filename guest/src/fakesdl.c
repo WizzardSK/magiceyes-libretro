@@ -620,7 +620,11 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
     { static int nock = -1; if (nock < 0) nock = getenv("FAKESDL_NO_COLORKEY") ? 1 : 0;
       if (nock) usecolorkey = 0; }
     { static int dumped = 0; const char *dp = getenv("FAKESDL_SRC_DUMP");
-      if (dp && !dumped && dst != g_screen && src->w >= 256 && src->h >= 200 && !srcrect) {
+      /* FAKESDL_SRC_DUMP_AT=N: the Nth blit's source instead, whatever its size or target */
+      static int at = -2, nblit = 0;
+      if (at == -2) { const char *e = getenv("FAKESDL_SRC_DUMP_AT"); at = e ? atoi(e) : -1; }
+      nblit++;
+      if (dp && !dumped && (at > 0 ? nblit == at : dst != g_screen && src->w >= 256 && src->h >= 200 && !srcrect)) {
         dumped = 1;
         FILE *fp = fopen(dp, "wb");
         if (fp) {
@@ -631,8 +635,13 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
             fputc(r, fp); fputc(g, fp); fputc(b, fp);
           }
           fclose(fp);
-          fprintf(stderr, "SRC_DUMP wrote %dx%d (CK=%d key=%u)\n",
-                  w, h, usecolorkey, src->format->colorkey);
+          fprintf(stderr, "SRC_DUMP wrote %dx%d (CK=%d key=%u bpp=%d pal=%d)\n",
+                  w, h, usecolorkey, src->format->colorkey, src->format->BitsPerPixel,
+                  src->format->palette ? src->format->palette->ncolors : 0);
+          if (src->format->palette)
+              for (int i = 0; i < src->format->palette->ncolors && i < 4; i++)
+                  fprintf(stderr, "SRC_DUMP pal[%d] = %d,%d,%d\n", i, src->format->palette->colors[i].r,
+                          src->format->palette->colors[i].g, src->format->palette->colors[i].b);
         }
       } }
     int usealpha = (src->flags & SDL_SRCALPHA) ? 1 : 0;
