@@ -1286,6 +1286,42 @@ static void maemo_postinst(const char *dest) {
     if (o) { snprintf(p, sizeof p, "%s/etc/gtk-2.0/gdk-pixbuf.loaders", dest); maemo_write_if_empty(p, text); }
 }
 
+/* A Maemo game's own data packages beside it (<package>-data*.deb, as the Diablo repository
+   splits them): unpacked into firmware/fw/maemo like the packages in firmware/maemo, a stamp
+   per package in fw/maemo/.debs */
+static void stage_sibling_data_debs(const char *game, const char *sysroot) {
+    char dir[PATH_MAX], pkg[256], dest[PATH_MAX], stamps[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", game);
+    char *sl = strrchr(dir, '/');
+#ifdef _WIN32
+    char *bs = strrchr(dir, '\\'); if (bs && (!sl || bs > sl)) sl = bs;
+#endif
+    if (!sl) return;
+    *sl = 0;
+    snprintf(pkg, sizeof pkg, "%s", sl + 1);
+    char *us = strchr(pkg, '_'); if (!us) return;
+    snprintf(us, sizeof pkg - (size_t)(us - pkg), "-data");
+    size_t pl = strlen(pkg);
+    join_path(dest, sizeof dest, sysroot, "firmware/fw/maemo");
+    snprintf(stamps, sizeof stamps, "%s/.debs", dest);
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d)) != NULL; ) {
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".deb") || strncmp(e->d_name, pkg, pl) ||
+            (e->d_name[pl] != '_' && e->d_name[pl] != '-')) continue;
+        char f[PATH_MAX], st[PATH_MAX]; struct stat s;
+        snprintf(f, sizeof f, "%s/%s", dir, e->d_name);
+        snprintf(st, sizeof st, "%s/%s", stamps, e->d_name);
+        if (stat(st, &s) == 0) continue;
+        me_mkdirs(stamps);
+        if (fw_stage_ipk(f, dest) == 0) {
+            FILE *o = fopen(st, "w"); if (o) fclose(o);
+            core_log(RETRO_LOG_INFO, "portux: installed the game's data package %s\n", e->d_name);
+        } else core_log(RETRO_LOG_WARN, "portux: cannot unpack the data package %s\n", e->d_name);
+    }
+    if (d) closedir(d);
+}
+
 /* Maemo libraries and data: every .deb in <system>/portux/firmware/maemo (the launchers put
    the SDK's and Extras' packages a game depends on there) is unpacked into firmware/fw/maemo
    once; a stamp per package in fw/maemo/.debs */
@@ -1609,6 +1645,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "deb")) {
+        stage_sibling_data_debs(game->path, sysroot);
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
         if (!deb_prepare(gpath, cache, content_path, sizeof content_path)) return false;
