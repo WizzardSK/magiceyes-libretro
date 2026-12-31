@@ -2825,6 +2825,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   still reported as a link. */
                ok = stat(hp, &s);
                if (ok && nr == 196) ok = lstat(hp, &s);
+               if (getenv("ME_OPENLOG")) fprintf(stderr, "STAT t%d '%s' [%s] -> %d\n", g_self ? g_self->tid : -1, p, hp, ok);
                if (!ok && s.st_ino == 0) s.st_ino = path_ino(hp);       /* Win: synth unique inode */
         }
         if (g_trace && nr != 197) fprintf(stderr, "  stat64 '%s' -> %s\n", p, ok ? "FAIL" : "ok");
