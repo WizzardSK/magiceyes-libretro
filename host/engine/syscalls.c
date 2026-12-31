@@ -1514,8 +1514,19 @@ static int sysfile_open(const char *p) {
         free(mb); free(rs);
         return fd;
     }
-    if (!strcmp(p, "/proc/stat"))
-        return memfd_make("cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\nbtime 0\n");
+    if (!strcmp(p, "/proc/stat")) {
+        /* counters that move, a single core, half busy: CPU meters divide by their change (the
+           N9's Marmalade games, Bejeweled 2, quit right after reading an all-zero one) */
+        static double t0;
+        double now = host_now();
+        if (t0 == 0) t0 = now - 100.0;
+        unsigned long j = (unsigned long)((now - t0) * 100.0), u = j / 2, id = j - u;
+        char st[512];
+        snprintf(st, sizeof st, "cpu  %lu 0 %lu %lu 0 0 0 0 0 0\ncpu0 %lu 0 %lu %lu 0 0 0 0 0 0\n"
+                 "intr %lu\nctxt %lu\nbtime %lu\nprocesses 100\nprocs_running 1\nprocs_blocked 0\n",
+                 u * 3 / 4, u / 4, id, u * 3 / 4, u / 4, id, j * 10, j * 20, (unsigned long)(time(NULL) - (time_t)(now - t0)));
+        return memfd_make(st);
+    }
     return 0;
 }
 
