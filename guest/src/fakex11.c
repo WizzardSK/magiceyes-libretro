@@ -1116,14 +1116,21 @@ static int resize_window(Window w, int width, int height) {
     if (width <= 0 || height <= 0) return 1;
     for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) { g_win[i].w = (unsigned)width; g_win[i].h = (unsigned)height; }
     if (xlog()) fprintf(stderr, "fakex11: resize %lx %dx%d\n", w, width, height);
+    int mapped = 0;
+    for (int i = 0; i < g_nwin; i++) if (g_win[i].id == w) mapped = g_win[i].mapped;
     XEvent e;
     qlock();
     ev_head(&e, ConfigureNotify, w);
     { XConfigureEvent *c = (XConfigureEvent *)&e; c->window = w; c->width = width; c->height = height; }
     q_push_locked(&e, 0);
-    ev_head(&e, Expose, w);
-    { XExposeEvent *x = (XExposeEvent *)&e; x->width = width; x->height = height; }
-    q_push_locked(&e, 0);
+    /* an unmapped window gets no Expose, as from a server: Qt 4 merges the Expose events it
+       finds queued and dropped the paint of a not yet mapped window, and with it the Expose of
+       the map that came after (the N9's Qt Quick games stayed black) */
+    if (mapped) {
+        ev_head(&e, Expose, w);
+        { XExposeEvent *x = (XExposeEvent *)&e; x->width = width; x->height = height; }
+        q_push_locked(&e, 0);
+    }
     qunlock();
     return 1;
 }
