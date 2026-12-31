@@ -682,6 +682,16 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         /* OpenPandora: a running .pnd is mounted at /mnt/utmp/<appid> (its files, union-mounted
            over its appdata dir /pandora/appdata/<appid>); launch scripts and games use both. */
         const char *pfx[] = { "/mnt/utmp/", "/pandora/appdata/" };
+        /* the mount dirs themselves: PhysFS resolves HOME=/mnt/utmp/<appid> component by
+           component, and a missing /mnt/utmp left Solarus without a user dir ("Cannot write in
+           user directory"). They are the dir that holds the unpacked package. */
+        if (!strcmp(guest, "/mnt/utmp") || !strcmp(guest, "/mnt/utmp/") ||
+            !strcmp(guest, "/pandora/appdata") || !strcmp(guest, "/pandora/appdata/")) {
+            snprintf(buf, cap, "%s", g_game_root);
+            char *sl = strrchr(buf, '/');
+            if (sl && sl != buf) *sl = 0;
+            return buf;
+        }
         for (int i = 0; i < 2 && !rest; i++) {
             size_t n = strlen(pfx[i]);
             if (strncmp(guest, pfx[i], n) || !guest[n]) continue;

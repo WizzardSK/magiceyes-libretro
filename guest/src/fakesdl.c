@@ -1939,6 +1939,80 @@ extern const char *png_get_libpng_ver(void *) WK;
 extern void *png_get_error_ptr(void *) WK;
 extern void *png_get_io_ptr(void *) WK;
 #undef WK
+/* the libpng entrypoints: the weak ones when the program has libpng12 loaded, else from a
+   dlopen of it (Flare links SDL_image only, so IMG_Load found "libpng12 not available") */
+static __typeof__(png_create_read_struct) *P_create_read_struct;
+static __typeof__(png_create_info_struct) *P_create_info_struct;
+static __typeof__(png_destroy_read_struct) *P_destroy_read_struct;
+static __typeof__(png_set_read_fn) *P_set_read_fn;
+static __typeof__(png_read_info) *P_read_info;
+static __typeof__(png_read_image) *P_read_image;
+static __typeof__(png_read_update_info) *P_read_update_info;
+static __typeof__(png_set_strip_16) *P_set_strip_16;
+static __typeof__(png_set_expand) *P_set_expand;
+static __typeof__(png_set_gray_to_rgb) *P_set_gray_to_rgb;
+static __typeof__(png_set_tRNS_to_alpha) *P_set_tRNS_to_alpha;
+static __typeof__(png_set_filler) *P_set_filler;
+static __typeof__(png_get_image_width) *P_get_image_width;
+static __typeof__(png_get_image_height) *P_get_image_height;
+static __typeof__(png_get_bit_depth) *P_get_bit_depth;
+static __typeof__(png_get_color_type) *P_get_color_type;
+static __typeof__(png_get_libpng_ver) *P_get_libpng_ver;
+static __typeof__(png_get_error_ptr) *P_get_error_ptr;
+static __typeof__(png_get_io_ptr) *P_get_io_ptr;
+static int png_bind(void) {
+    static int done = 0, ok = 0;
+    if (done) return ok;
+    done = 1;
+    static const struct { void **slot; const char *name; void *weak; } t[] = {
+    { (void **)&P_create_read_struct, "png_create_read_struct", (void *)png_create_read_struct },
+    { (void **)&P_create_info_struct, "png_create_info_struct", (void *)png_create_info_struct },
+    { (void **)&P_destroy_read_struct, "png_destroy_read_struct", (void *)png_destroy_read_struct },
+    { (void **)&P_set_read_fn, "png_set_read_fn", (void *)png_set_read_fn },
+    { (void **)&P_read_info, "png_read_info", (void *)png_read_info },
+    { (void **)&P_read_image, "png_read_image", (void *)png_read_image },
+    { (void **)&P_read_update_info, "png_read_update_info", (void *)png_read_update_info },
+    { (void **)&P_set_strip_16, "png_set_strip_16", (void *)png_set_strip_16 },
+    { (void **)&P_set_expand, "png_set_expand", (void *)png_set_expand },
+    { (void **)&P_set_gray_to_rgb, "png_set_gray_to_rgb", (void *)png_set_gray_to_rgb },
+    { (void **)&P_set_tRNS_to_alpha, "png_set_tRNS_to_alpha", (void *)png_set_tRNS_to_alpha },
+    { (void **)&P_set_filler, "png_set_filler", (void *)png_set_filler },
+    { (void **)&P_get_image_width, "png_get_image_width", (void *)png_get_image_width },
+    { (void **)&P_get_image_height, "png_get_image_height", (void *)png_get_image_height },
+    { (void **)&P_get_bit_depth, "png_get_bit_depth", (void *)png_get_bit_depth },
+    { (void **)&P_get_color_type, "png_get_color_type", (void *)png_get_color_type },
+    { (void **)&P_get_libpng_ver, "png_get_libpng_ver", (void *)png_get_libpng_ver },
+    { (void **)&P_get_error_ptr, "png_get_error_ptr", (void *)png_get_error_ptr },
+    { (void **)&P_get_io_ptr, "png_get_io_ptr", (void *)png_get_io_ptr },
+    };
+    void *h = NULL;
+    if (!t[0].weak) h = dlopen("libpng12.so.0", RTLD_NOW | RTLD_GLOBAL);
+    ok = 1;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        *t[i].slot = t[i].weak ? t[i].weak : h ? dlsym(h, t[i].name) : NULL;
+        if (!*t[i].slot && strcmp(t[i].name, "png_get_libpng_ver")) ok = 0;   /* the version string may be absent */
+    }
+    return ok;
+}
+#define png_create_read_struct (*P_create_read_struct)
+#define png_create_info_struct (*P_create_info_struct)
+#define png_destroy_read_struct (*P_destroy_read_struct)
+#define png_set_read_fn (*P_set_read_fn)
+#define png_read_info (*P_read_info)
+#define png_read_image (*P_read_image)
+#define png_read_update_info (*P_read_update_info)
+#define png_set_strip_16 (*P_set_strip_16)
+#define png_set_expand (*P_set_expand)
+#define png_set_gray_to_rgb (*P_set_gray_to_rgb)
+#define png_set_tRNS_to_alpha (*P_set_tRNS_to_alpha)
+#define png_set_filler (*P_set_filler)
+#define png_get_image_width (*P_get_image_width)
+#define png_get_image_height (*P_get_image_height)
+#define png_get_bit_depth (*P_get_bit_depth)
+#define png_get_color_type (*P_get_color_type)
+#define png_get_libpng_ver (*P_get_libpng_ver)
+#define png_get_error_ptr (*P_get_error_ptr)
+#define png_get_io_ptr (*P_get_io_ptr)
 static void png_cb_read(void *png, unsigned char *data, unsigned long len) {
     SDL_RWops *rw = (SDL_RWops *)png_get_io_ptr(png);
     if (rw) rw->read(rw, data, 1, (int)len);
@@ -2134,7 +2208,7 @@ SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
         sdl_report(ME_RPT_SDL, ((long)magic[0] << 8) | magic[1], "IMG_Load_unsupported");
         if (freesrc) src->close(src); return NULL;
     }
-    if (!png_create_read_struct) {             /* libpng not in the process (weak -> NULL) */
+    if (!png_bind()) {                         /* libpng neither loaded nor loadable */
         fprintf(stderr, "fakesdl: IMG_Load: libpng12 not available\n");
         if (freesrc) src->close(src); return NULL;
     }
