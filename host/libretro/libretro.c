@@ -732,6 +732,7 @@ static char *pnd_pxml(const char *pnd) {
 static void pnd_launch_fixes(const char *name, const char *dir) {
     static const struct { const char *pnd, *file, *from, *to; } F[] = {
         { "opensonic", "run.sh", "--resolution MAX", "--resolution TINY" },
+        { "opensonic", "run.sh", "--frame-skip 1", "--frame-skip 0" },   /* every frame drawn: 52 fps, not 26 */
     };
     for (unsigned i = 0; i < sizeof F / sizeof F[0]; i++) {
         if (strncasecmp(name, F[i].pnd, strlen(F[i].pnd))) continue;
