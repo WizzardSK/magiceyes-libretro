@@ -875,7 +875,7 @@ static int desktop_key(const char *path, const char *key, char *out, size_t cap)
     fclose(f);
     return found;
 }
-static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
+static int deb_find_exec(const char *dir, char *cmd, size_t cap, char *envs, size_t envcap) {
     static const char *const appdirs[] = { "usr/share/applications/hildon", "usr/share/applications", NULL };
     char svc[256] = "";
     for (int i = 0; appdirs[i] && !cmd[0]; i++) {
@@ -907,9 +907,18 @@ static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
     char out[1024] = ""; size_t o = 0; int lead = 1;
     char tmp[1024]; snprintf(tmp, sizeof tmp, "%s", cmd);
     int skipnext = 0;
+    if (envs && envcap) envs[0] = 0;
+    size_t eo = 0;
     for (char *t = strtok(tmp, " \t"); t; t = strtok(NULL, " \t")) {
         const char *b = strrchr(t, '/'); b = b ? b + 1 : t;
         if (skipnext) { skipnext = 0; continue; }
+        /* "env VAR=value ... program" (Warmux): the assignments become exports in the launch
+           script, before the launch helpers that may follow them */
+        if (lead && o == 0 && !strcmp(t, "env")) continue;
+        if (lead && o == 0 && t[0] != '-' && strchr(t, '=') && !memchr(t, '/', (size_t)(strchr(t, '=') - t))) {
+            if (envs && eo < envcap) eo += (size_t)snprintf(envs + eo, envcap - eo, "export %s\n", t);
+            continue;
+        }
         /* invoker's options that take a value (Harmattan: "-S <splash.png>", "-d <secs>", "-t e") */
         if (lead && o == 0 && (!strcmp(t, "-S") || !strcmp(t, "-L") || !strcmp(t, "-d") || !strcmp(t, "-r") ||
                                !strcmp(t, "-t") || !strcmp(t, "--splash") || !strcmp(t, "--splash-landscape") ||
@@ -973,8 +982,8 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
         }
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
-    char cmd[1024] = "";
-    if (!deb_find_exec(dir, cmd, sizeof cmd)) {
+    char cmd[1024] = "", envs[1024] = "";
+    if (!deb_find_exec(dir, cmd, sizeof cmd, envs, sizeof envs)) {
         core_log(RETRO_LOG_ERROR, "portux: %s has no .desktop file naming a program\n", deb);
         return 0;
     }
@@ -1010,8 +1019,8 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
     if (!(f = fopen(out, "w"))) return 0;
     /* M_FORCE_LOCAL_THEME: Qt Components (libmeegoplugin) load the theme themselves too */
-    fprintf(f, "#!/bin/sh\nexport HOME=/home/user\nexport M_FORCE_LOCAL_THEME=1\ncd %s\n./%s%s%s\n", prog[0] ? prog + 1 : ".", slash + 1,
-            args[0] ? " " : "", args);
+    fprintf(f, "#!/bin/sh\nexport HOME=/home/user\nexport M_FORCE_LOCAL_THEME=1\n%scd %s\n./%s%s%s\n", envs, prog[0] ? prog + 1 : ".",
+            slash + 1, args[0] ? " " : "", args);
     fclose(f);
     core_log(RETRO_LOG_INFO, "portux: %s runs %s%s %s\n", deb, prog, "/", slash + 1);
     return 1;
