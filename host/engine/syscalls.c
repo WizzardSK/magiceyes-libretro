@@ -1566,7 +1566,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             g_nsnap = 0;
             uc_context_restore(g_uc, g_fork_ctx);
             uc_context_free(g_fork_ctx); g_fork_ctx = NULL;
-            g_forked = 0;
+            g_forked = 0; g_pipe_eof = 1;   /* the child held the pipe's write end */
             memcpy(g_sigact, g_sigact_fork, sizeof g_sigact);   /* undo the child's handler resets */
             g_self->sig_blocked = g_fork_sigblocked;
             if (g_trace) fprintf(stderr, "  [fork] child exited(%u) -> resume parent\n", a0);
@@ -1794,6 +1794,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         pre-exec handler reset). ME_GP2X_FORKCHILD restores the old inline-child behaviour. */
         if (!getenv("ME_GP2X_FORKCHILD")) {
             if (g_trace) fprintf(stderr, "  [fork] no inline child -> return pid %u\n", g_child_pid);
+            g_pipe_eof = 1;
             return g_child_pid;
         }
         if (uc_context_alloc(g_uc, &g_fork_ctx) != UC_ERR_OK) return -ENOMEM;
@@ -1821,8 +1822,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (g_trace) fprintf(stderr, "  [fork] snapshot %d regions; child runs first\n", g_nsnap);
         return 0;  /* child sees fork()==0 */
     }
-    case 42: { /* pipe(fds[2]) -> our in-engine pipe */
-        g_pipe_r = g_pipe_w = 0;
+    case 42: { /* pipe(fds[2]) -> our in-engine pipe. A fork that took the parent's branch left
+           no child to hold the write ends: the read end is at EOF then (g_pipe_eof), as wxGTK's
+           wxExecute waits for on its exec-error pipe (Golly sat in select() for ever) */
+        g_pipe_r = g_pipe_w = 0; g_pipe_eof = 0;
         uint32_t fds[2] = { PIPEFD_R, PIPEFD_W };
         uc_mem_write(g_uc, a0, fds, 8); return 0;
     }
@@ -1863,7 +1866,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             g_nsnap = 0;
             uc_context_restore(g_uc, g_fork_ctx);
             uc_context_free(g_fork_ctx); g_fork_ctx = NULL;
-            g_forked = 0;
+            g_forked = 0; g_pipe_eof = 1;   /* the child held the pipe's write end */
             memcpy(g_sigact, g_sigact_fork, sizeof g_sigact);   /* undo the child's handler resets */
             g_self->sig_blocked = g_fork_sigblocked;
             if (g_trace) fprintf(stderr, "  [fork] child execve %s -> exit(0)\n", base);
@@ -2501,7 +2504,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             while (w) {
                 int b = __builtin_ctz(w); w &= w - 1;
                 int fd = i * 32 + b, dt = dev_type(fd), r = 0;
-                if (fd == PIPEFD_R) r = g_pipe_w > g_pipe_r;
+                if (fd == PIPEFD_R) r = g_pipe_w > g_pipe_r || g_pipe_eof;
                 else if (pipefd_is(fd)) r = (pipefd_ready(fd, 1) & 0x11) != 0;
                 else if (dbus_is_fd(fd)) r = dbus_readable(fd);       /* D-Bus, the theme daemon */
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
@@ -2556,7 +2559,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uc_mem_read(g_uc, a0 + i * 8, &fd, 4);
             uc_mem_read(g_uc, a0 + i * 8 + 4, &ev, 2);
             int dt = dev_type((int)fd);
-            if ((int)fd == PIPEFD_R) { if (g_pipe_w > g_pipe_r) rev |= 1; }  /* POLLIN */
+            if ((int)fd == PIPEFD_R) { if (g_pipe_w > g_pipe_r) rev |= 1; else if (g_pipe_eof) rev |= 0x10; }  /* POLLIN, POLLHUP */
             else if (dbus_is_fd((int)fd)) { if ((ev & 1) && dbus_readable((int)fd)) rev |= 1; }
             else if (pipefd_is((int)fd)) { int pr = pipefd_ready((int)fd, (short)(ev & 5));
                                            rev |= (uint16_t)(pr & 0x1d); }
@@ -2715,7 +2718,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             int as_child = getenv("ME_GP2X_CLONEFORK_CHILD") != NULL;
             if (g_trace) fprintf(stderr, "  [clone=fork] flags=%08x stack=%08x -> %s\n",
                                  a0, a1, as_child ? "child (0)" : "parent (pid)");
-            if (!as_child) return (long)g_child_pid;
+            if (!as_child) { g_pipe_eof = 1; return (long)g_child_pid; }
             if ((a0 & ME_CLONE_CHILD_SETTID) && a4) { uint32_t t = g_child_pid; uc_mem_write(g_uc, a4, &t, 4); }
             return 0;
         }

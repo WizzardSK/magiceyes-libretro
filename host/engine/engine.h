@@ -439,6 +439,7 @@ extern uint64_t g_fork_sigblocked;
 extern struct thread *g_fork_thread;      /* thread running the inline fork child */
 extern uint8_t *g_pipebuf;
 extern uint32_t g_pipe_cap, g_pipe_w, g_pipe_r;
+extern int g_pipe_eof;
 void pipe_put(const uint8_t *p, uint32_t n);
 void read_cstr(uint32_t gaddr, char *out, size_t cap);
 void fill_oabi_stat(uint32_t gbuf, struct stat *hs);

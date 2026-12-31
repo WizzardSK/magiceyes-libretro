@@ -116,6 +116,7 @@ struct thread *g_fork_thread;   /* the thread running the inline fork child (its
 /* in-engine pipe (parent <-> forked child) */
 uint8_t *g_pipebuf = NULL;
 uint32_t g_pipe_cap = 0, g_pipe_w = 0, g_pipe_r = 0;
+int g_pipe_eof = 0;   /* the in-engine pipe's writer is gone (a parent-only fork) */
 void pipe_put(const uint8_t *p, uint32_t n) {
     if (g_pipe_w + n > g_pipe_cap) {
         g_pipe_cap = (g_pipe_w + n) * 2 + 4096;
@@ -523,7 +524,7 @@ static void engine_reset_globals(void) {
     if (g_fork_ctx) { uc_context_free(g_fork_ctx); g_fork_ctx = NULL; }
     for (int i = 0; i < g_nsnap; i++) free(g_snap[i].data);
     g_nsnap = 0; g_forked = 0;
-    free(g_pipebuf); g_pipebuf = NULL; g_pipe_cap = g_pipe_w = g_pipe_r = 0;
+    free(g_pipebuf); g_pipebuf = NULL; g_pipe_cap = g_pipe_w = g_pipe_r = 0; g_pipe_eof = 0;
     g_fork_thread = NULL; g_fork_sigblocked = 0;
     memset(g_sigact_fork, 0, sizeof g_sigact_fork);
     g_n_rd = g_n_wr = g_n_fault = 0;
