@@ -12,6 +12,7 @@
 #include "vfs.h"
 #include "didj.h"
 #include "extract/miniz.h"
+#include "extract/sevenzip.h"
 #include <dirent.h>
 #include <unistd.h>
 #ifndef RETRO_ENVIRONMENT_SET_ROTATION
@@ -330,7 +331,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info) {
     memset(info, 0, sizeof *info);
     info->library_name = "Portux";
     info->library_version = ME_VERSION;
-    info->valid_extensions = "gpe|zip|pnd|opk|ipk|deb|img|lfp|tar|bin";
+    info->valid_extensions = "gpe|zip|7z|pnd|opk|ipk|deb|img|lfp|tar|bin";
     info->need_fullpath = true;
     info->block_extract = true;  /* magiceyes resolves archives containing auxiliary assets */
 }
@@ -697,7 +698,66 @@ static int mm_script_var(const char *sc, const char *key, char *out, size_t cap)
     }
     return 0;
 }
+/* a .7z port (Onion's Ports Collection): unpacked whole into cache/miyoomini/<name> once (again
+   when it changes), then its shortcut is found on disk */
+static int mm_find_shortcut(const char *root, char *found, size_t cap, int depth) {
+    DIR *d = opendir(root);
+    if (!d) return 0;
+    struct dirent *e; int ok = 0;
+    while (!ok && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", root, e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth > 0) ok = mm_find_shortcut(p, found, cap, depth - 1); }
+        else if (strstr(p, "/Roms/PORTS/Shortcuts/") && (has_ext(p, "notfound") || has_ext(p, "sh"))) {
+            snprintf(found, cap, "%s", p); ok = 1;
+        }
+    }
+    closedir(d);
+    return ok;
+}
+static int mm_prepare_7z(const char *arc, const char *cache_root, char *out, size_t cap) {
+    const char *base = strrchr(arc, '/'); base = base ? base + 1 : arc;
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/miyoomini/%s", cache_root, base);
+    dir[strlen(dir) - 3] = 0;
+    struct stat zs; if (stat(arc, &zs) != 0) return 0;
+    snprintf(want, sizeof want, "%lld %lld", (long long)zs.st_size, (long long)zs.st_mtime);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-miyoomini", dir);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", arc);
+        me_mkdirs(dir);
+        if (me_7z_extract_all(arc, dir) < 0) { core_log(RETRO_LOG_ERROR, "portux: could not read %s\n", arc); return 0; }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    char sc[PATH_MAX];
+    if (!mm_find_shortcut(dir, sc, sizeof sc, 5)) return 0;
+    char script[8192] = "";
+    if ((f = fopen(sc, "rb"))) { size_t n = fread(script, 1, sizeof script - 1, f); script[n] = 0; fclose(f); }
+    char gdir[256] = "", exe[256] = "", args[512] = "";
+    mm_script_var(script, "GameDir", gdir, sizeof gdir);
+    mm_script_var(script, "GameExecutable", exe, sizeof exe);
+    mm_script_var(script, "Arguments", args, sizeof args);
+    if (!gdir[0] || !exe[0] || strstr(gdir, "..") || strstr(exe, "..")) {
+        core_log(RETRO_LOG_ERROR, "portux: %s: its Onion port script names no GameDir/GameExecutable\n", arc);
+        return 0;
+    }
+    /* the folder above Roms/ (most have none) */
+    char pre[PATH_MAX]; snprintf(pre, sizeof pre, "%s", sc + strlen(dir) + 1);
+    *strstr(pre, "Roms/PORTS/Shortcuts/") = 0;
+    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    if (!(f = fopen(out, "w"))) return 0;
+    fprintf(f, "#!/bin/sh\ncd \"%sRoms/PORTS/Games/%s\"\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
+            pre, gdir, exe, args[0] ? " " : "", args);
+    fclose(f);
+    core_log(RETRO_LOG_INFO, "portux: Miyoo Mini port %s: %sRoms/PORTS/Games/%s/%s %s\n", base, pre, gdir, exe, args);
+    return 1;
+}
 static int mm_prepare(const char *zip, const char *cache_root, char *out, size_t cap) {
+    if (has_ext(zip, "7z")) return mm_prepare_7z(zip, cache_root, out, cap);
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (!mz_zip_reader_init_file(&z, zip, 0)) return 0;
     mz_zip_archive_file_stat fs;
@@ -753,7 +813,7 @@ static int mm_prepare(const char *zip, const char *cache_root, char *out, size_t
     mz_zip_reader_end(&z);
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
     if (!(f = fopen(out, "w"))) return 0;
-    fprintf(f, "#!/bin/sh\ncd Roms/PORTS/Games/%s\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
+    fprintf(f, "#!/bin/sh\ncd \"Roms/PORTS/Games/%s\"\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
             gdir, exe, args[0] ? " " : "", args);
     fclose(f);
     core_log(RETRO_LOG_INFO, "portux: Miyoo Mini port %s: Roms/PORTS/Games/%s/%s %s\n", base, gdir, exe, args);
@@ -1463,7 +1523,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
             snprintf(content_path, sizeof content_path, "%s", gpath);
         }
     }
-    if (!pnd_in_zip[0] && has_ext(gpath, "zip")) {
+    if (!pnd_in_zip[0] && (has_ext(gpath, "zip") || has_ext(gpath, "7z"))) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
         if (mm_prepare(gpath, cache, content_path, sizeof content_path)) {
