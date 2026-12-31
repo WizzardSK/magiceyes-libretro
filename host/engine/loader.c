@@ -567,7 +567,11 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 if (sf) {
                     char shebang[2] = {0, 0};
                     size_t got = fread(shebang, 1, 2, sf); fclose(sf);
-                    if (got == 2 && shebang[0] == '#' && shebang[1] == '!') {
+                    /* or a .sh with no "#!" line, which sh runs all the same (Panta vs. Dragon's
+                       PantaVsDragon.sh starts with its exports) */
+                    size_t nl = strlen(cand);
+                    int sh = nl > 3 && !strcmp(cand + nl - 3, ".sh");
+                    if (got == 2 && ((shebang[0] == '#' && shebang[1] == '!') || sh)) {
                         const char *sub = scan_script_file(cand, cwd, elf, depth - 1, out, cap);
                         if (sub) { fclose(f); return sub; }
                     }
