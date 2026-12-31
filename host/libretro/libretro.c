@@ -1016,7 +1016,7 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
         /* a Sharp Zaurus package: Qtopia's menu entry opt/QtPalmtop/apps/<group>/<app>.desktop
            (home/QtPalmtop on some) names the program in bin/; it runs as its own Qt/Embedded
            server (-qws), from bin/ as Qtopia's launcher starts it */
-        static const char *const tops[] = { "opt/QtPalmtop", "home/QtPalmtop", "usr/QtPalmtop", NULL };
+        static const char *const tops[] = { "opt/QtPalmtop", "home/QtPalmtop", "usr/QtPalmtop", "opt/Qtopia", NULL };
         char exe[256] = "", top[64] = "";
         for (int t = 0; tops[t] && !exe[0]; t++) {
             char ad[PATH_MAX]; snprintf(ad, sizeof ad, "%s/%s/apps", dir, tops[t]);
@@ -1041,11 +1041,46 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
             if (g) closedir(g);
         }
         if (!exe[0]) { core_log(RETRO_LOG_ERROR, "portux: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
+        /* Exec naming a shell script (runraycast, Java apps through evm): its last command runs instead,
+           $QPEDIR and $INSTALLDIR as Qtopia sets them; a program of the package's bin/ runs from there */
+        char cmd[1024]; snprintf(cmd, sizeof cmd, "./%s", exe);
+        {
+            char sp[PATH_MAX]; snprintf(sp, sizeof sp, "%s/%s/bin/%s", dir, top, exe);
+            unsigned char mg[4] = { 0 }; FILE *sf = fopen(sp, "rb");
+            if (sf && (fread(mg, 1, 4, sf) != 4 || memcmp(mg, "\177ELF", 4))) {
+                char ln[1024], last[1024] = "";
+                rewind(sf);
+                while (fgets(ln, sizeof ln, sf)) {
+                    char *b = ln; while (*b == ' ' || *b == '\t') b++;
+                    b[strcspn(b, "\r\n")] = 0;
+                    if (!*b || *b == '#' || *b == '.' || !strncmp(b, "cd ", 3) || !strncmp(b, "export ", 7) || strchr(b, '=') == b + strcspn(b, " =")) continue;
+                    snprintf(last, sizeof last, "%s", b);
+                }
+                if (last[0]) {
+                    char e[1024] = ""; size_t o = 0;
+                    for (const char *q = last; *q && o < sizeof e - 32; ) {
+                        if (!strncmp(q, "$QPEDIR", 7)) { o += snprintf(e + o, sizeof e - o, "/home/QtPalmtop"); q += 7; }
+                        else if (!strncmp(q, "$INSTALLDIR", 11)) { o += snprintf(e + o, sizeof e - o, "/home/QtPalmtop"); q += 11; }
+                        else if (!strncmp(q, "$0", 2)) { o += snprintf(e + o, sizeof e - o, "%s", exe); q += 2; }
+                        else e[o++] = *q++;
+                    }
+                    e[o] = 0;
+                    /* the program itself: ./name when the package's bin/ has it */
+                    char prog[512]; size_t pl = strcspn(e, " \t"); if (pl >= sizeof prog) pl = sizeof prog - 1;
+                    memcpy(prog, e, pl); prog[pl] = 0;
+                    const char *pb = strrchr(prog, '/'); pb = pb ? pb + 1 : prog;
+                    char bp[PATH_MAX]; snprintf(bp, sizeof bp, "%s/%s/bin/%s", dir, top, pb);
+                    if (stat(bp, &st) == 0) snprintf(cmd, sizeof cmd, "./%s%s", pb, e + pl);
+                    else snprintf(cmd, sizeof cmd, "%s", e);
+                }
+            }
+            if (sf) fclose(sf);
+        }
         snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
         if (!(f = fopen(out, "w"))) return 0;
         /* Qtopia's environment, as Cacko's qpe.sh sets it */
         fprintf(f, "#!/bin/sh\nexport QTDIR=/home/QtPalmtop\nexport QPEDIR=/home/QtPalmtop\nexport LD_LIBRARY_PATH=/home/QtPalmtop/lib\n"
-                   "export HOME=/home/zaurus\ncd %s/bin\n./%s -qws\n", top, exe);
+                   "export HOME=/home/zaurus\ncd %s/bin\n%s -qws\n", top, cmd);
         fclose(f);
         if (zaurus) *zaurus = 1;
         return 1;
