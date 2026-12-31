@@ -230,6 +230,9 @@ static void note_libdir_assign(const char *tok, const char *cwd, struct gpelist 
     char comps[256]; snprintf(comps, sizeof comps, "%s", val);
     char *save = NULL;
     for (char *c = strtok_r(comps, ":", &save); c; c = strtok_r(NULL, ":", &save)) {
+        /* $PWD is the script's folder (Fire Whip's LD_LIBRARY_PATH=$PWD/bgd-runtime) */
+        if (!strncmp(c, "$PWD/", 5)) c += 5;
+        else if (!strncmp(c, "${PWD}/", 7)) c += 7;
         if (!*c || strchr(c, '$')) continue;   /* $VAR refs */
         char cand[PATH_MAX]; snprintf(cand, sizeof cand, "%s/%s", cwd, c);
         if (*c == '/') {   /* device-absolute dirs: only the SD card's (a runtime's libraries) */
