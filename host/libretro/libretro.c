@@ -1078,8 +1078,11 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
         }
         snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
         if (!(f = fopen(out, "w"))) return 0;
-        /* Qtopia's environment, as Cacko's qpe.sh sets it */
+        /* Qtopia's environment, as Cacko's qpe.sh sets it. The display spec carries the screen's DPI:
+           Sharp's Qt/Embedded repaints a window only when its DPI (144, Vga) is the server's, which
+           comes from "Vga" in QWS_DISPLAY (Fifteen, Go, Minesweep painted nothing without it) */
         fprintf(f, "#!/bin/sh\nexport QTDIR=/home/QtPalmtop\nexport QPEDIR=/home/QtPalmtop\nexport LD_LIBRARY_PATH=/home/QtPalmtop/lib\n"
+                   "export QWS_DISPLAY=LinuxFb:Vga:0\n"
                    "export HOME=/home/zaurus\ncd %s/bin\n%s -qws\n", top, cmd);
         fclose(f);
         if (zaurus) *zaurus = 1;
