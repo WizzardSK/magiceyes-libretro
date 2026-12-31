@@ -421,6 +421,8 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
        chosen at load; its unpacker then opens the loader itself. Choose by that name now. */
     if (g_rootfs_ok != 1 && guest && !strncmp(guest, "/lib/ld-", 8)) me_rootfs_select(guest);
     if (g_rootfs_ok != 1 || !guest || guest[0] != '/') return 0;
+    /* Zaurus: the firmware has no /tmp (a link made at boot), so it is the guest's own tmp dir */
+    if (g_zaurus && !strncmp(guest, "/tmp", 4) && (guest[4] == 0 || guest[4] == '/')) return 0;
     if (caanoo_font_overlay(guest, out, cap)) return 1;   /* firmware font data, before g_rootfs */
     {   /* LeapFrog Didj: its GLES library (the 3D engine's driver) is glpass, from rootfs-eabi/didj */
         const char *b = strrchr(guest, '/');
