@@ -217,6 +217,7 @@ uint32_t load_elf(const char *path) {
     g_me_rotation = 0;
     g_od_kms = (dev == 4 && strstr(interp, "ld-musl-mipsel") != NULL);   /* OpenDingux 2021+ */
     if (dev == 6) { g_fbv_w = 240; g_fbv_h = 240; g_fb_stride = 240 * 2; }   /* FunKey S: 240x240 LCD */
+    if (g_zaurus) { g_fbv_w = 640; g_fbv_h = 480; g_fb_stride = 640 * 2; }   /* Zaurus SL-C860: VGA, turned to landscape */
     if (dev == 4 && getenv("MAGICEYES_DEVICE") && eq_ci(getenv("MAGICEYES_DEVICE"), "rs90")) {
         g_fbv_w = 240; g_fbv_h = 160; g_fb_stride = 240 * 2;   /* RS-90: 240x160 LCD (drm.c's mode) */
     }
