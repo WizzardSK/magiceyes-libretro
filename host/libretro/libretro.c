@@ -583,11 +583,16 @@ static void stage_device_firmware(const char *sysroot) {
             continue;
         }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
-            snprintf(dest, sizeof dest, "%s/fw/pandora/usr/include/python2.7/pyconfig.h", fwdir);   /* Python since 31.12.2026 */
+            /* the stamp of the last change to what is staged: Pango, GTK and fonts (31.12.2026) */
+            snprintf(dest, sizeof dest, "%s/fw/pandora/.portux-staged-2", fwdir);
             if (stat(dest, &st) == 0) continue;
+            char stamp[PATH_MAX]; snprintf(stamp, sizeof stamp, "%s", dest);
             snprintf(dest, sizeof dest, "%s/fw/pandora", fwdir);
             core_log(RETRO_LOG_INFO, "portux: installing the OpenPandora firmware libraries from %s\n", f);
-            if (fw_stage_pandora(f, dest) == 0) core_log(RETRO_LOG_INFO, "portux: pandora firmware ready\n");
+            if (fw_stage_pandora(f, dest) == 0) {
+                FILE *sf = fopen(stamp, "w"); if (sf) fclose(sf);
+                core_log(RETRO_LOG_INFO, "portux: pandora firmware ready\n");
+            }
             else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
             continue;
         }
