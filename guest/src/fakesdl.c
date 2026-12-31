@@ -389,6 +389,18 @@ static void present(SDL_Surface *s) {
         for (y = 0; y < h; y++)
             memcpy(dst + y * GP2XSHM_MAXW,
                    (Uint8 *)s->pixels + y * s->pitch, (size_t)w * 2);
+    } else if (s->format->BytesPerPixel == 4 && s->format->Rloss == 0 && s->format->Gloss == 0 && s->format->Bloss == 0) {
+        /* 32bpp, 8 bits a channel (Miyoo Mini ports at 640x480): the per-pixel path below took
+           the whole frame time (Wizznic at 2.5 fps) */
+        const unsigned rs = s->format->Rshift + 3, gs = s->format->Gshift + 2, bs = s->format->Bshift + 3;
+        for (y = 0; y < h; y++) {
+            const Uint32 *src = (const Uint32 *)((Uint8 *)s->pixels + y * s->pitch);
+            Uint16 *d = dst + y * GP2XSHM_MAXW;
+            for (x = 0; x < w; x++) {
+                Uint32 v = src[x];
+                d[x] = (Uint16)((((v >> rs) & 0x1f) << 11) | (((v >> gs) & 0x3f) << 5) | ((v >> bs) & 0x1f));
+            }
+        }
     } else {
         for (y = 0; y < h; y++) {
             for (x = 0; x < w; x++) {
