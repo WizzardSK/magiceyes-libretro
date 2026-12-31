@@ -590,6 +590,10 @@ void SDL_UnlockSurface(SDL_Surface *s) { (void)s; }
 
 int SDL_FillRect(SDL_Surface *s, SDL_Rect *rect, Uint32 color) {
     int x0 = 0, y0 = 0, x1 = s->w, y1 = s->h, x, y;
+    { static int flog = -1, fn = 0;
+      if (flog < 0) flog = getenv("FAKESDL_BLIT_LOG") ? 1 : 0;
+      if (flog && fn++ < 100)
+          fprintf(stderr, "FILL %p %dx%d rect=%s color=%08x\n", (void *)s, s->w, s->h, rect ? "y" : "n", color); }
     if (rect) { x0 = rect->x; y0 = rect->y; x1 = x0 + rect->w; y1 = y0 + rect->h; }
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
     if (x1 > s->w) x1 = s->w; if (y1 > s->h) y1 = s->h;
@@ -605,9 +609,10 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
     { static int blog = -1, bn = 0;
       if (blog < 0) blog = getenv("FAKESDL_BLIT_LOG") ? 1 : 0;
       if (blog && bn++ < 200)
-        fprintf(stderr, "BLIT #%d src=%dx%d@%dbpp%s -> dst=%dx%d %s pos=(%d,%d) srcr=%s\n",
-                bn, src->w, src->h, src->format->BitsPerPixel,
-                (src->flags & SDL_SRCCOLORKEY) ? "CK" : "",
+        fprintf(stderr, "BLIT #%d src=%p %dx%d@%dbpp%s%s a=%d -> dst=%p %dx%d %s pos=(%d,%d) srcr=%s\n",
+                bn, (void *)src, src->w, src->h, src->format->BitsPerPixel,
+                (src->flags & SDL_SRCCOLORKEY) ? "CK" : "", (src->flags & SDL_SRCALPHA) ? "SA" : "",
+                src->format->alpha, (void *)dst,
                 dst->w, dst->h, (dst == g_screen) ? "SCREEN" : "offscr",
                 dstrect ? dstrect->x : 0, dstrect ? dstrect->y : 0,
                 srcrect ? "y" : "n"); }
