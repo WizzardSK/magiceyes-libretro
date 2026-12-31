@@ -580,9 +580,18 @@ int SDL_SetAlpha(SDL_Surface *s, Uint32 flag, Uint8 alpha) {
     return 0;
 }
 SDL_bool SDL_SetClipRect(SDL_Surface *s, const SDL_Rect *r) {
-    if (!r) { s->clip_rect.x = 0; s->clip_rect.y = 0; s->clip_rect.w = s->w; s->clip_rect.h = s->h; }
-    else s->clip_rect = *r;
-    return SDL_TRUE;
+    if (!r) { s->clip_rect.x = 0; s->clip_rect.y = 0; s->clip_rect.w = s->w; s->clip_rect.h = s->h; return SDL_TRUE; }
+    /* the rectangle within the surface, as SDL 1.2: empty (and SDL_FALSE) when they miss */
+    int x0 = r->x > 0 ? r->x : 0, y0 = r->y > 0 ? r->y : 0;
+    int x1 = r->x + (int)r->w, y1 = r->y + (int)r->h;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    s->clip_rect.x = (Sint16)x0; s->clip_rect.y = (Sint16)y0;
+    s->clip_rect.w = (Uint16)(x1 > x0 ? x1 - x0 : 0); s->clip_rect.h = (Uint16)(y1 > y0 ? y1 - y0 : 0);
+    if (getenv("FAKESDL_BLIT_LOG"))
+        fprintf(stderr, "CLIP %p %d,%d %ux%u -> %d,%d %ux%u\n", (void *)s, r->x, r->y, r->w, r->h,
+                s->clip_rect.x, s->clip_rect.y, s->clip_rect.w, s->clip_rect.h);
+    return s->clip_rect.w && s->clip_rect.h ? SDL_TRUE : SDL_FALSE;
 }
 void SDL_GetClipRect(SDL_Surface *s, SDL_Rect *r) { *r = s->clip_rect; }
 int SDL_LockSurface(SDL_Surface *s) { (void)s; return 0; }
@@ -609,11 +618,12 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
     { static int blog = -1, bn = 0;
       if (blog < 0) blog = getenv("FAKESDL_BLIT_LOG") ? 1 : 0;
       if (blog && bn++ < 200)
-        fprintf(stderr, "BLIT #%d src=%p %dx%d@%dbpp%s%s a=%d -> dst=%p %dx%d %s pos=(%d,%d) srcr=%s\n",
+        fprintf(stderr, "BLIT #%d src=%p %dx%d@%dbpp%s%s a=%d -> dst=%p %dx%d clip=%d,%d,%u,%u %s pos=(%d,%d) srcr=%s\n",
                 bn, (void *)src, src->w, src->h, src->format->BitsPerPixel,
                 (src->flags & SDL_SRCCOLORKEY) ? "CK" : "", (src->flags & SDL_SRCALPHA) ? "SA" : "",
                 src->format->alpha, (void *)dst,
-                dst->w, dst->h, (dst == g_screen) ? "SCREEN" : "offscr",
+                dst->w, dst->h, dst->clip_rect.x, dst->clip_rect.y, dst->clip_rect.w, dst->clip_rect.h,
+                (dst == g_screen) ? "SCREEN" : "offscr",
                 dstrect ? dstrect->x : 0, dstrect ? dstrect->y : 0,
                 srcrect ? "y" : "n"); }
     if (srcrect) { sx0 = srcrect->x; sy0 = srcrect->y; sw = srcrect->w; sh = srcrect->h; }
