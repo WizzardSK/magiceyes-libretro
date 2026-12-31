@@ -9,6 +9,7 @@
 #include "extract/yaffs.h"
 #include "extract/ubifs.h"
 #include "extract/squashfs.h"
+#include "extract/squashfs2.h"
 #include "extract/romfs.h"
 #include "extract/iso9660.h"
 #include "extract/jffs2.h"
@@ -1785,6 +1786,14 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
 /* Sharp Zaurus: Cacko's ROM zip (Cacko 1.23 for the SL-C7x0/C860), whose initrd.bin is the root
    filesystem as a JFFS2 image: glibc 2.2, Qt/Embedded 2.3 and Qtopia 1.5 in home/QtPalmtop.
    A bare initrd.bin does too. */
+/* collecting a filesystem image's entries under a folder (the Zaurus /usr image at usr/) */
+struct prefixed { struct collect *c; const char *pre; };
+static int prefixed_cb(void *ud, const char *path, int type, const char *link,
+                       const unsigned char *data, size_t size, unsigned mode) {
+    struct prefixed *p = ud; char full[2048];
+    snprintf(full, sizeof full, "%s%s", p->pre, path);
+    return collect_cb(p->c, full, type, link, data, size, mode);
+}
 static unsigned char *zaurus_image(const char *file, size_t *n) {
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (mz_zip_reader_init_file(&z, file, 0)) {
@@ -1817,8 +1826,33 @@ int fw_stage_zaurus(const char *file, const char *destdir) {
     struct collect c; memset(&c, 0, sizeof c);
     c.symlinks = 1;   /* its links (/opt/QtPalmtop -> ../home/QtPalmtop) are relative */
     int rc = -1;
-    if (jffs2_detect(img, n) && jffs2_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-linux.so.2") >= 0 &&
-        find_ent(&c, "home/QtPalmtop/lib/libqte.so.2") >= 0) {
+    int ok = jffs2_detect(img, n) && jffs2_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-linux.so.2") >= 0;
+    /* /home and /var come from the root's tarballs, unpacked on the first boot */
+    static const char *const tgz[] = { "root/.home_default.tar.gz", "root/.var_default.tar.gz", NULL };
+    for (int t = 0; ok && tgz[t]; t++) {
+        int i = find_ent(&c, tgz[t]);
+        if (i < 0 || !c.e[i].data) continue;
+        size_t sz = c.e[i].size; unsigned char *copy = malloc(sz);   /* collecting may move the entries */
+        struct gzr *g = malloc(sizeof *g);
+        if (copy && g) {
+            memcpy(copy, c.e[i].data, sz);
+            struct mrd m = { copy, sz };
+            if (gzr_open(g, mrd_read, &m) == 0) { untar_stream(gzr_read, g, want_all, collect_cb, &c); mz_inflateEnd(&g->s); }
+        }
+        free(g); free(copy);
+    }
+    /* /usr is the squashfs 2.1 image boot/usr.bin (QtPalmtop.rom, share.rom...), mounted at boot */
+    int ui = ok ? find_ent(&c, "boot/usr.bin") : -1;
+    if (ui >= 0 && c.e[ui].data) {
+        size_t sz = c.e[ui].size; unsigned char *copy = malloc(sz);
+        if (copy) {
+            memcpy(copy, c.e[ui].data, sz);
+            struct prefixed pf = { &c, "usr/" };
+            if (squashfs2_mem(copy, sz, prefixed_cb, &pf) != 0) ok = 0;
+            free(copy);
+        }
+    }
+    if (ok && !c.err && find_ent(&c, "home/QtPalmtop/lib/libqte.so.2") >= 0) {
         mkdirs(destdir);
         rc = stage_collect(&c, destdir, NULL, NULL);
     }
