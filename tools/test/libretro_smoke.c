@@ -104,6 +104,23 @@ static void RETRO_CALLCONV input_poll(void) {}
    on port 0 for 10 frames from callback `frame`, to get past "press a button" screens. */
 static int16_t RETRO_CALLCONV input_state(unsigned p, unsigned d, unsigned i, unsigned id) {
     (void)i;
+    /* ME_LIBRETRO_TOUCH="frame:x:y,...": touch pixel (x, y) of a 320x240 picture for 10 frames */
+    if (!p && d == RETRO_DEVICE_POINTER && getenv("ME_LIBRETRO_TOUCH")) {
+        const char *t = getenv("ME_LIBRETRO_TOUCH");
+        while (*t) {
+            char *e; unsigned long f = strtoul(t, &e, 10); if (*e != ':') break;
+            long x = strtol(e + 1, &e, 10); if (*e != ':') break;
+            long y = strtol(e + 1, &e, 10);
+            if (g_frames >= f && g_frames < f + 10) {
+                if (id == RETRO_DEVICE_ID_POINTER_PRESSED) return 1;
+                if (id == RETRO_DEVICE_ID_POINTER_X) return (int16_t)(x * 65536 / 320 - 32768 + 102);
+                if (id == RETRO_DEVICE_ID_POINTER_Y) return (int16_t)(y * 65536 / 240 - 32768 + 136);
+            }
+            if (*e != ',') break;
+            t = e + 1;
+        }
+        return 0;
+    }
     const char *s = getenv("ME_LIBRETRO_PRESS");
     if (!s || p || d != RETRO_DEVICE_JOYPAD) return 0;
     while (*s) {

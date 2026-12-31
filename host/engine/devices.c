@@ -47,6 +47,7 @@ int dev_open(const char *path) {
     /* GP2X F200 resistive touchscreen (WM9712 codec). Titles read TS_EVENT samples; the viewer's
        mouse->touch plumbing (gp2xshm touch_x/y/down) is the data source. */
     else if (!strcmp(path, "/dev/touchscreen/wm97xx")) t = DEV_TOUCH;
+    else if (g_zaurus && !strcmp(path, "/dev/ts")) t = DEV_TOUCH;   /* Zaurus: Qt/Embedded's TPanel handler */
     else if (!strcmp(path, "/dev/shm/gp2x_fb")) t = DEV_SHMFB; /* fake-SDL shim's framebuffer shm */
     else if ((t = lf_classify(path, &fbno))) { /* /dev/dpc, /dev/mlc, /dev/layerN: LF1000 (lf1000.c) */ }
     else if ((t = input_classify(path))) { /* /dev/input/event*, /dev/input/js*: Linux input subsystem */ }
@@ -729,6 +730,18 @@ long ts_read(uint32_t gbuf, uint32_t n) {
     /* 16 bytes: pressure, x, y, pad + a timeval; the older ts_event Pan's F200 SDL reads
        (Sachunsung, Znumbers) is the first 8 alone */
     if (!g_shm || n < 8 || !ts_pending()) return 0;   /* no sample: read returns 0 (poll gates) */
+    if (g_zaurus) {
+        /* Zaurus /dev/ts: 8-byte samples { u16 pressure, x, y, pad } that Qt/Embedded's TPanel
+           handler maps through /etc/pointercal; the firmware has none, so x and y are screen
+           pixels. Only on a change: pen-up samples need no stream here */
+        if (!g_shm->touch_down && !g_ts_last.down) { g_ts_last.last_us = ts_now_us(); return 0; }
+        uint16_t zv[4] = { (uint16_t)(g_shm->touch_down ? 500 : 0), (uint16_t)(g_shm->touch_x < 0 ? 0 : g_shm->touch_x),
+                           (uint16_t)(g_shm->touch_y < 0 ? 0 : g_shm->touch_y), 0 };
+        uc_mem_write(g_uc, gbuf, zv, 8);
+        g_ts_last.x = g_shm->touch_x; g_ts_last.y = g_shm->touch_y;
+        g_ts_last.down = g_shm->touch_down; g_ts_last.last_us = ts_now_us();
+        return 8;
+    }
     /* the old driver gave samples only while the pen is down, and one when it lifts:
        pen-up samples running free made Pan's SDL quit the game */
     if (n < 16 && !g_shm->touch_down && !g_ts_last.down) return 0;
