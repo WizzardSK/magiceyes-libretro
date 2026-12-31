@@ -459,14 +459,6 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     }
     if (g_device == 3 && !g_webos && !g_meego && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && !g_webos && !g_meego && !g_maemo && pandora_gtk_lists(guest, out, cap)) return 1;
-    /* our MeeGo stand-ins are built against Debian armhf, whose dynamic linker is
-       ld-linux-armhf.so.3 (the SDL shim needs it for __tls_get_addr); the N9's is ld-linux.so.3.
-       The same file: ld.so finds it already loaded (same inode) and takes the new name for it.
-       ld.so asks /lib/tls first, then /lib and /usr/lib (Warmux, LD_LIBRARY_PATH first) */
-    if (g_meego && (!strcmp(guest, "/lib/ld-linux-armhf.so.3") || !strcmp(guest, "/usr/lib/ld-linux-armhf.so.3"))) {
-        snprintf(out, cap, "%s/lib/ld-linux.so.3", g_rootfs);
-        if (stat(out, &s) == 0) return 1;
-    }
     if (g_meego && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* MeeGo Harmattan (N9): the rootfs is the phone's own (hard-float glibc 2.10); our
            hard-float stand-ins (X11, EGL/GLES passed to the host) from rootfs-eabi/meego win */

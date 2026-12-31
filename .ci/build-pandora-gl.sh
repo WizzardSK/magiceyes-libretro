@@ -129,6 +129,11 @@ if command -v "$HCC" >/dev/null; then
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do
+    # Wheezy armhf's libc.so names its dynamic linker ld-linux-armhf.so.3 (the SDL shim's
+    # __tls_get_addr comes from it); the N9's is ld-linux.so.3, and ld.so loaded under the other
+    # name is a second, uninitialised copy (Warmux jumped to 0). Renamed in place, NUL-padded.
+    perl -pi -e 's/ld-linux-armhf\.so\.3/ld-linux.so.3\0\0\0\0\0\0/g' "$f"
+    ! readelf -d "$f" | grep -q "ld-linux-armhf" || { echo "$f still needs ld-linux-armhf.so.3"; exit 1; }
     bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }

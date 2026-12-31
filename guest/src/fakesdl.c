@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -2270,6 +2271,82 @@ static SDL_Surface *load_gif_pcx(SDL_RWops *src, int freesrc, int gif) {
     return s;
 }
 
+/* XPM (the C-source image format; Warmux's window icon): "w h ncolors cpp", the colours
+   ("<chars> c #rrggbb", "None", a few names), then the rows. 32-bit with alpha. */
+static int xpm_hex(const char *h, int n) {
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        char c = h[i]; v <<= 4;
+        v |= c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0;
+    }
+    return v;
+}
+static Uint32 xpm_colour(const char *c) {
+    if (*c == '#') {
+        int n = (int)strspn(c + 1, "0123456789abcdefABCDEF"), d = n / 3;
+        if (d < 1) return 0xff000000u;
+        int r = xpm_hex(c + 1, d), g = xpm_hex(c + 1 + d, d), b = xpm_hex(c + 1 + 2 * d, d);
+        if (d == 1) { r *= 17; g *= 17; b *= 17; } else if (d > 2) { r >>= 4 * (d - 2); g >>= 4 * (d - 2); b >>= 4 * (d - 2); }
+        return 0xff000000u | (Uint32)r << 16 | (Uint32)g << 8 | (Uint32)b;
+    }
+    if (!strncasecmp(c, "none", 4)) return 0;
+    if (!strncasecmp(c, "white", 5)) return 0xffffffffu;
+    if (!strncasecmp(c, "red", 3)) return 0xffff0000u;
+    if (!strncasecmp(c, "green", 5)) return 0xff00ff00u;
+    if (!strncasecmp(c, "blue", 4)) return 0xff0000ffu;
+    if (!strncasecmp(c, "gray", 4) || !strncasecmp(c, "grey", 4)) return 0xffbebebeu;
+    return 0xff000000u;   /* black and the names not known here */
+}
+static SDL_Surface *load_xpm(const unsigned char *b, int n) {
+    /* the quoted strings, in order */
+    char **str = NULL; int ns = 0, cap = 0;
+    for (int i = 0; i < n; i++) {
+        if (b[i] == '/' && i + 1 < n && b[i + 1] == '*') { i += 2; while (i + 1 < n && !(b[i] == '*' && b[i + 1] == '/')) i++; i++; continue; }
+        if (b[i] != '"') continue;
+        int j = i + 1; while (j < n && b[j] != '"') j++;
+        if (ns == cap) { cap = cap ? cap * 2 : 256; char **ns2 = (char **)realloc(str, (size_t)cap * sizeof *str); if (!ns2) break; str = ns2; }
+        str[ns] = (char *)malloc((size_t)(j - i)); if (!str[ns]) break;
+        memcpy(str[ns], b + i + 1, (size_t)(j - i - 1)); str[ns][j - i - 1] = 0; ns++;
+        i = j;
+    }
+    SDL_Surface *s = NULL;
+    int w = 0, h = 0, nc = 0, cpp = 0;
+    if (ns < 1 || sscanf(str[0], "%d %d %d %d", &w, &h, &nc, &cpp) != 4 || w <= 0 || h <= 0 || nc <= 0 ||
+        cpp < 1 || cpp > 4 || ns < 1 + nc + h) goto out;
+    struct { char k[5]; Uint32 v; } *ct = calloc((size_t)nc, sizeof *ct);
+    if (!ct) goto out;
+    for (int i = 0; i < nc; i++) {
+        const char *l = str[1 + i];
+        if ((int)strlen(l) < cpp) continue;
+        memcpy(ct[i].k, l, (size_t)cpp);
+        const char *c = strstr(l + cpp, " c ");
+        if (!c) c = strstr(l + cpp, "\tc ");
+        ct[i].v = c ? xpm_colour(c + 3 + strspn(c + 3, " \t")) : 0xff000000u;
+    }
+    s = SDL_CreateRGBSurface(SDL_SWSURFACE | SDL_SRCALPHA, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000);
+    if (s) {
+        int last = 0;
+        for (int y = 0; y < h; y++) {
+            const char *row = str[1 + nc + y]; int rl = (int)strlen(row);
+            Uint32 *o = (Uint32 *)((unsigned char *)s->pixels + (size_t)y * s->pitch);
+            for (int x = 0; x < w; x++) {
+                Uint32 v = 0;
+                if ((x + 1) * cpp <= rl) {
+                    const char *k = row + x * cpp;
+                    if (memcmp(ct[last].k, k, (size_t)cpp)) for (int i = 0; i < nc; i++) if (!memcmp(ct[i].k, k, (size_t)cpp)) { last = i; break; }
+                    if (!memcmp(ct[last].k, k, (size_t)cpp)) v = ct[last].v;
+                }
+                o[x] = v;
+            }
+        }
+    }
+    free(ct);
+out:
+    for (int i = 0; i < ns; i++) free(str[i]);
+    free(str);
+    return s;
+}
+
 SDL_Surface *IMG_LoadPNG_RW(SDL_RWops *src);   /* forward: alias below IMG_Load_RW */
 SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
     if (!src) return NULL;
@@ -2285,6 +2362,15 @@ SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
         return load_gif_pcx(src, freesrc, 1);
     if (got >= 4 && magic[0] == 0x0A && magic[2] == 1 && magic[3] == 8)
         return load_gif_pcx(src, freesrc, 0);
+    if (got >= 7 && !memcmp(magic, "/* XPM ", 7)) {
+        int n = 0;
+        unsigned char *b = rw_slurp(src, &n);
+        SDL_Surface *xs = b ? load_xpm(b, n) : NULL;
+        free(b);
+        if (!xs) fprintf(stderr, "fakesdl: IMG_Load: bad XPM\n");
+        if (freesrc) src->close(src);
+        return xs;
+    }
 #ifdef ME_STB_JPEG
     if (got >= 3 && magic[0] == 0xFF && magic[1] == 0xD8 && magic[2] == 0xFF)
         return load_jpeg(src, freesrc);
