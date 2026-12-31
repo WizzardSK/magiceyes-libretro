@@ -286,7 +286,11 @@ uint32_t setup_stack(int argc, char **argv) {
         for (const char *p = g_script_env; *p && nenv < 20; p += strlen(p) + 1) {
             envs[nenv++] = p; if (!strncmp(p, "HOME=", 5)) home = 1;
         }
-        if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : "HOME=/tmp";   /* N900: the user's home */
+        if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : g_zaurus ? "HOME=/home/zaurus" : "HOME=/tmp";
+    }
+    if (g_zaurus) {   /* Zaurus: Cacko's qpe.sh environment (Qtopia in /home/QtPalmtop, rotated VGA) */
+        envs[nenv++] = "QTDIR=/home/QtPalmtop";
+        envs[nenv++] = "QPEDIR=/home/QtPalmtop";
     }
     {   /* testing: ME_GUEST_ENV="A=1;B=2" adds variables to the guest's environment */
         static char gev[1024]; const char *g = getenv("ME_GUEST_ENV");
@@ -336,7 +340,9 @@ uint32_t setup_stack(int argc, char **argv) {
             if (g_launcher_dir[0])
                 off += snprintf(extra + off, sizeof extra - off, ":%s", g_launcher_dir);
             if (g_script_libdirs[0])
-                snprintf(extra + off, sizeof extra - off, ":%s", g_script_libdirs);
+                off += snprintf(extra + off, sizeof extra - off, ":%s", g_script_libdirs);
+            if (g_zaurus && off < sizeof extra)   /* libqpe and libqte */
+                snprintf(extra + off, sizeof extra - off, ":/home/QtPalmtop/lib");
             int gamefirst = !g_interp_so3 && !getenv("ME_LIBORDER_ROOTFS_FIRST");
             snprintf(envbuf[nenv], sizeof envbuf[0],
                      gamefirst ? "LD_LIBRARY_PATH=.:lib:libs%s:/lib:/usr/lib"
