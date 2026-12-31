@@ -39,7 +39,7 @@ for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so li
           libGLESv2.so libGLESv2.so.2; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -lglpass
 done
-cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
+cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -l:librt.so.1 -lpthread -Wl,--exclude-libs,ALL
 # webOS PDK games: the Palm Development Library (guest/src/fakepdl.c)
 cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would
@@ -77,7 +77,7 @@ if command -v "$HCC" >/dev/null; then
   done
   # FAKEX11_XI2: the touchscreen as an XInput 2 multitouch device, which is all the N9's Qt makes
   # touch events from; libXi.so.6 is then an empty library and these XI* functions are the ones Qt gets
-  hcc -DFAKEX11_XI2 -Wl,-soname,libX11.so.6 -o "$OUT/meego/libX11.so.6" "$REPO/guest/src/fakex11.c" -lrt -lpthread
+  hcc -DFAKEX11_XI2 -Wl,-soname,libX11.so.6 -o "$OUT/meego/libX11.so.6" "$REPO/guest/src/fakex11.c" -l:librt.so.1 -lpthread -Wl,--exclude-libs,ALL
   for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1 libXi.so.6; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -L "$OUT/meego" -l:libX11.so.6
   done
@@ -113,7 +113,7 @@ if command -v "$HCC" >/dev/null; then
   dpkg-deb -x "$W/hlibpulse-dev.deb" "$W/pulsedev"
   printf 'PULSE_0 { global: pa_*; local: *; };\n' > "$W/pulse.map"
   hcc -Wl,-soname,libpulse.so.0 -Wl,--version-script="$W/pulse.map" -fvisibility=hidden -I "$W/pulsedev/usr/include" \
-     -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -lrt -l:libm.so.6
+     -o "$OUT/meego/libpulse.so.0" "$REPO/guest/src/fakepulse.c" -lpthread -l:librt.so.1 -l:libm.so.6 -Wl,--exclude-libs,ALL
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do
@@ -121,6 +121,10 @@ if command -v "$HCC" >/dev/null; then
           | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.(1[1-9]|[2-9][0-9])' || true)
     [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
     readelf -A "$f" | grep -q "Tag_ABI_VFP_args: VFP registers" || { echo "$f is not hard-float"; exit 1; }
+    # a static libc/librt copy exported from a stand-in wins symbol lookup over the system's
+    # (clock_gettime from librt.a, Thumb-2, crashed Qt in Jelly Wars and Gravity Guy)
+    exp=$(readelf -W --dyn-syms "$f" | awk '$7!="UND" && $5=="GLOBAL" {print $8}' | grep -xE 'clock_gettime|clock_getres|clock_nanosleep|timer_create|shm_open|memcpy|memset' || true)
+    [ -z "$exp" ] || { echo "$f exports libc/librt functions: $exp"; exit 1; }
   done
 else
   echo "no $HCC: the MeeGo (hard-float) stand-ins are not built"

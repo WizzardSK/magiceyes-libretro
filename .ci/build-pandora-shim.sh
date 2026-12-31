@@ -36,7 +36,7 @@ $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE -DME_STOCK_S
    -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" -DME_STB_JPEG -I "$W" \
    -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,-soname,libSDL-1.2.so.0 -o "$OUT" \
-   "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" ${EXTRA:-} -lpthread -lrt
+   "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" ${EXTRA:-} -lpthread -l:librt.so.1 -Wl,--exclude-libs,ALL
 bad=$(readelf -W --dyn-syms "$OUT" | awk '$7=="UND"{print $8}' \
       | grep -E "__gettimeofday64|__nanosleep64|__dlopen|__libc_do_syscall|GLIBC_PRIVATE|GLIBC_2\.($NEWEST)" || true)
 [ -z "$bad" ] || { echo "shim has too-new refs: $bad"; exit 1; }
