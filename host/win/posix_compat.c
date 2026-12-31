@@ -99,6 +99,19 @@ ssize_t pread(int fd, void *buf, size_t count, off_t off) {
     }
     return (ssize_t)done;
 }
+/* pwrite the same way (pwrite64 for SQLite's journal); the file offset moves, as with pread */
+ssize_t pwrite(int fd, const void *buf, size_t count, off_t off) {
+    if (_lseeki64(fd, off, SEEK_SET) < 0) return -1;
+    size_t done = 0;
+    while (done < count) {
+        unsigned chunk = (count - done > 0x10000000u) ? 0x10000000u : (unsigned)(count - done);
+        int n = _write(fd, (const char *)buf + done, chunk);
+        if (n < 0) return done ? (ssize_t)done : -1;
+        if (n == 0) break;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
 int lstat(const char *path, struct stat *st) { return stat(path, st); }
 int setenv(const char *name, const char *val, int overwrite) {
     if (!overwrite && getenv(name)) return 0;
