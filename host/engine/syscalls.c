@@ -534,6 +534,26 @@ int me_sd_lookup(const char *root, const char *rest, char *out, size_t cap) {
     return 1;
 }
 
+/* The OpenPandora package's root: the game's dir or the nearest folder above it holding the
+   unpacker's .magiceyes-pnd stamp (a game run from a subfolder of its package) */
+static const char *pnd_root(void) {
+    static char root[PATH_MAX], from[PATH_MAX];
+    if (strcmp(from, g_game_root)) {
+        snprintf(from, sizeof from, "%s", g_game_root);
+        snprintf(root, sizeof root, "%s", g_game_root);
+        char t[PATH_MAX]; struct stat st;
+        for (int up = 0; up < 3; up++) {
+            snprintf(t, sizeof t, "%s/.magiceyes-pnd", root);
+            if (!stat(t, &st)) break;
+            char *sl = strrchr(root, '/');
+            if (!sl || sl == root) { snprintf(root, sizeof root, "%s", g_game_root); break; }
+            *sl = 0;
+            if (up == 2) snprintf(root, sizeof root, "%s", g_game_root);
+        }
+    }
+    return !strcmp(root, g_game_root) ? g_game_root : root;
+}
+
 /* Standalone (non-firmware) runs: treat the device SD/NAND mounts as the game's own directory.
    Titles hardcode /mnt/sd/... for caches and saves (GLBasic's shoebox runtime unpacks its .sbx
    assets to the SD root and reads them back); with no mapping those opens fail on the host and
@@ -686,14 +706,18 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     }
     else if (g_device == 3) {
         /* OpenPandora: a running .pnd is mounted at /mnt/utmp/<appid> (its files, union-mounted
-           over its appdata dir /pandora/appdata/<appid>); launch scripts and games use both. */
+           over its appdata dir /pandora/appdata/<appid>); launch scripts and games use both.
+           That is the package's root (where the unpacker leaves .magiceyes-pnd), which the game's
+           own dir is not when it runs from a subfolder: Slingshot's slingshot/slingshot.py looked
+           for $HOME/.slingshot/settings in slingshot/ */
+        const char *root = pnd_root();
         const char *pfx[] = { "/mnt/utmp/", "/pandora/appdata/" };
         /* the mount dirs themselves: PhysFS resolves HOME=/mnt/utmp/<appid> component by
            component, and a missing /mnt/utmp left Solarus without a user dir ("Cannot write in
            user directory"). They are the dir that holds the unpacked package. */
         if (!strcmp(guest, "/mnt/utmp") || !strcmp(guest, "/mnt/utmp/") ||
             !strcmp(guest, "/pandora/appdata") || !strcmp(guest, "/pandora/appdata/")) {
-            snprintf(buf, cap, "%s", g_game_root);
+            snprintf(buf, cap, "%s", root);
             char *sl = strrchr(buf, '/');
             if (sl && sl != buf) *sl = 0;
             return buf;
@@ -707,6 +731,7 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         /* the user's home from /etc/passwd (/root: Legend of Edgar's ~/.parallelrealities),
            which the host would refuse: the game's own dir, its writes in the save overlay */
         if (!rest && !strncmp(guest, "/root", 5) && (guest[5] == 0 || guest[5] == '/')) rest = guest + 5;
+        else if (rest && root != g_game_root) { snprintf(buf, cap, "%s%s", root, rest); return buf; }
     }
     if (!rest) return guest;
     if (!strncmp(guest, "/mnt/sd", 7) && me_sd_lookup(g_game_root, rest, buf, cap)) return buf;
