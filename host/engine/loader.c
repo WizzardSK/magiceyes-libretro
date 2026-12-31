@@ -159,6 +159,11 @@ static int pandora_python(const char *cand, const char *name, char *out, size_t 
     if (!fgets(line, sizeof line, f)) line[0] = 0;
     fclose(f);
     if (strncmp(line, "#!", 2) || !strstr(line, "python")) return 0;
+    /* a PyGTK front end (CSB's dungeon picker): no GTK here, so the program beside it runs */
+    { FILE *g = fopen(cand, "rb"); char head[4096]; size_t hn = g ? fread(head, 1, sizeof head - 1, g) : 0;
+      if (g) fclose(g);
+      head[hn] = 0;
+      if (strstr(head, "import gtk") || strstr(head, "import pygtk")) return 0; }
     char wr[PATH_MAX], py[PATH_MAX]; struct stat st;
     if (!me_writable_root(wr, sizeof wr)) return 0;
     snprintf(py, sizeof py, "%s/fw/pandora/usr/bin/python2.7", wr);
@@ -291,6 +296,25 @@ static void script_vars_expand(char *line, size_t cap) {
 /* If the matched binary is BennuGD's bgdi and the script's args were all shell variables we
    can't expand ("for prg in *.prg; do bgdi $name"), point it at the one prebuilt .dcb beside
    the script. */
+/* CsbWin (Chaos Strikes Back for Pandora) reads graphics.dat from the dungeon folder its PyGTK
+   launcher passes as --gamsav: the package's folder named for it, else the first that holds a
+   dungeon.dat and a graphics.dat */
+static void csbwin_default_dungeon(const char *cwd) {
+    DIR *d = opendir(cwd); if (!d) return;
+    struct dirent *de; char pick[256] = {0};
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        char a[PATH_MAX], b[PATH_MAX]; struct stat st;
+        snprintf(a, sizeof a, "%s/%s/dungeon.dat", cwd, de->d_name);
+        snprintf(b, sizeof b, "%s/%s/graphics.dat", cwd, de->d_name);
+        if (stat(a, &st) || stat(b, &st)) continue;
+        if (!pick[0] || !strcasecmp(de->d_name, "Chaos Strikes Back")) snprintf(pick, sizeof pick, "%s", de->d_name);
+    }
+    closedir(d);
+    if (!pick[0] || g_launch_nargs > 6) return;
+    snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "--gamsav");
+    snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", pick);
+}
 static void bgdi_default_dcb(const char *cwd) {
     DIR *d = opendir(cwd); if (!d) return;
     struct dirent *de; char found[256] = {0}; int n = 0;
@@ -692,6 +716,7 @@ static const char *resolve_script(const char *gpe, char *out, size_t cap) {
     if (g_trace && elf.n > 1)
         fprintf(stderr, "  [loader] launcher '%s' -> %s (%d candidates)\n", gpe, elf.paths[best], elf.n);
     snprintf(out, cap, "%s", elf.paths[best]);
+    if (g_launch_nargs == 0 && !strcasecmp(path_base(out), "CsbWin")) csbwin_default_dungeon(dir);
     return out;
 }
 
