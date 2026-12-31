@@ -2435,7 +2435,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                    fds keep the old cleared-behaviour. Otherwise sleep the timeout — lock-free —
                    so the caller paces to real time instead of busy-spinning. */
         uint32_t nfds = a0, rd = a1, wr = a2, ex = a3, tmo = a4;
-        int words = (int)((nfds + 31) / 32); if (words > 32) words = 32; if (words < 0) words = 0;
+        /* up to 2048 fds, not FD_SETSIZE: the synthetic fds (message queues 1001+, D-Bus and the
+           theme daemon 1040+) sit past 1024, and Qt selects on them as a real kernel allows
+           (libmeegotouch waited forever for its theme daemon's reply on fd 1043) */
+        int words = (int)((nfds + 31) / 32); if (words > 64) words = 64; if (words < 0) words = 0;
         int ready = 0;
         uint32_t dsp_wait = 0;      /* /dev/dsp not writable yet: when a fragment frees (ARM) */
         int dsp_fd = -1;
