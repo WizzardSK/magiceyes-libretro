@@ -22,6 +22,7 @@
 #define DBUSFD_N 16
 struct conn {
     int used, bus;              /* bus: connected to a bus path */
+    int sink;                   /* a service that takes everything and never answers */
     int binary;                 /* past BEGIN */
     int nonblock;
     uint8_t *in; size_t in_len, in_cap;     /* what the client sent, not yet handled */
@@ -62,6 +63,14 @@ long dbus_connect(int fd, const uint8_t *sa, uint32_t len) {
     if (strstr(path, "dbus") || strstr(path, "bus_socket")) {
         c->bus = 1;
         if (g_trace) fprintf(stderr, "  [dbus] fd %d connects to %s\n", fd, path);
+        return 0;
+    }
+    if (strstr(path, "m.mthemedaemon")) {
+        /* MeeGo Touch's theme daemon: refused, libmeegotouch retried forever and the program
+           never showed a window (Duck Hunt); connected, it waits for pixmaps that never come and
+           draws its own (QML/GL) */
+        c->sink = 1;
+        if (g_trace) fprintf(stderr, "  [unix] fd %d connects to %s (silent)\n", fd, path);
         return 0;
     }
     if (g_trace) fprintf(stderr, "  [unix] fd %d connect to %s refused\n", fd, path);
@@ -262,6 +271,7 @@ int dbus_readable(int fd) { struct conn *c = conn_of(fd); return c && c->out_pos
 long dbus_read(int fd, uint8_t *buf, size_t len) {
     struct conn *c = conn_of(fd);
     if (!c) return LERR(EBADF);
+    if (c->sink) return LERR(EAGAIN);
     if (!c->bus) return 0;
     size_t avail = c->out_len - c->out_pos;
     if (!avail) return LERR(EAGAIN);
