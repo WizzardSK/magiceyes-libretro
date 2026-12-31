@@ -337,7 +337,7 @@ static void script_cp(const char *cwd, const char *a, const char *b) {
     if (stat(src, &st) || !S_ISREG(st.st_mode)) return;
     if (home) {
         char *sl = strrchr(dst, '/');
-        if (sl && sl != dst) { *sl = 0; if (stat(dst, &st)) mkdir(dst, 0755); *sl = '/'; }
+        if (sl && sl != dst) { *sl = 0; if (stat(dst, &st)) LMKDIR(dst); *sl = '/'; }
     }
     if (!stat(dst, &st) && S_ISDIR(st.st_mode)) {   /* "cp -n defconf/.Whitebutterfly ." */
         size_t l = strlen(dst);
@@ -348,6 +348,36 @@ static void script_cp(const char *cwd, const char *a, const char *b) {
     FILE *o = fopen(dst, "wb");
     if (o) { char buf[8192]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
     fclose(in);
+}
+/* `cp -r -n src/* dst/` with relative names: src's tree into dst, nothing overwritten (Dino
+   Defense copies Media_def/* into the Media dir it reads) */
+static void copy_tree_once(const char *src, const char *dst, int depth) {
+    DIR *d = opendir(src); if (!d) return;
+    struct dirent *e; struct stat st;
+    if (stat(dst, &st)) LMKDIR(dst);
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char s2[PATH_MAX], d2[PATH_MAX];
+        snprintf(s2, sizeof s2, "%s/%s", src, e->d_name); snprintf(d2, sizeof d2, "%s/%s", dst, e->d_name);
+        if (stat(s2, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth > 0) copy_tree_once(s2, d2, depth - 1); continue; }
+        if (!S_ISREG(st.st_mode) || !stat(d2, &st)) continue;
+        FILE *in = fopen(s2, "rb"); if (!in) continue;
+        FILE *o = fopen(d2, "wb");
+        if (o) { char buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o); fclose(o); }
+        fclose(in);
+    }
+    closedir(d);
+}
+static void script_cp_tree(const char *cwd, const char *a, const char *b) {
+    if (!a || !b || *a == '/' || *b == '/' || strchr(a, '$') || strchr(b, '$') || strstr(a, "..") || strstr(b, "..")) return;
+    char src[PATH_MAX], dst[PATH_MAX];
+    snprintf(src, sizeof src, "%s/%.*s", cwd, (int)(strlen(a) - 2), a);
+    snprintf(dst, sizeof dst, "%s/%s", cwd, b);
+    size_t l = strlen(dst); if (l > 1 && dst[l - 1] == '/') dst[l - 1] = 0;
+    struct stat st;
+    if (stat(src, &st) || !S_ISDIR(st.st_mode)) return;
+    copy_tree_once(src, dst, 8);
 }
 /* A file copied when the destination is missing (Fenix's runtime into the game's folder) */
 static int copy_file_once(const char *src, const char *dst) {
@@ -502,11 +532,22 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 continue;
             }
             if (!strcmp(tok, "export")) continue;
-            if (!strcmp(tok, "cp")) {   /* options (-n, -f) skipped */
+            if (!strcmp(tok, "cp")) {   /* options (-n, -f, -r) skipped */
                 char *a = strtok_r(NULL, ME_SCRIPT_SEP, &save);
                 while (a && *a == '-') a = strtok_r(NULL, ME_SCRIPT_SEP, &save);
                 char *b = a ? strtok_r(NULL, ME_SCRIPT_SEP, &save) : NULL;
-                script_cp(cwd, a, b);
+                size_t al = a ? strlen(a) : 0;
+                if (al > 2 && !strcmp(a + al - 2, "/*")) script_cp_tree(cwd, a, b);   /* cp -r dir/* dst/ */
+                else script_cp(cwd, a, b);
+                break;
+            }
+            if (!strcmp(tok, "mkdir")) {   /* relative dirs the game then uses (Dino Defense's Media) */
+                for (char *a = strtok_r(NULL, ME_SCRIPT_SEP, &save); a; a = strtok_r(NULL, ME_SCRIPT_SEP, &save)) {
+                    if (tok_ends_cmdline(a)) break;
+                    if (*a == '-' || *a == '/' || strchr(a, '$') || strstr(a, "..")) continue;
+                    char d[PATH_MAX]; snprintf(d, sizeof d, "%s/%s", cwd, a);
+                    struct stat st; if (stat(d, &st)) LMKDIR(d);
+                }
                 break;
             }
             char homed[PATH_MAX];
