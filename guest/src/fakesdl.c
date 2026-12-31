@@ -843,13 +843,15 @@ struct me_syswm_x11 {
     void *display; unsigned long window; void (*lock_func)(void); void (*unlock_func)(void);
     unsigned long fswindow, wmwindow; void *gfxdisplay;
 };
+/* the display lock SDL hands out with it: callers take it around their own X calls */
+static void wm_lock(void) {}
 int SDL_GetWMInfo(void *info) {
     struct me_syswm_x11 *w = info;
     if (!w) return -1;
     w->subsystem = 0;   /* SDL_SYSWM_X11 */
     w->display = w->gfxdisplay = XOpenDisplay ? XOpenDisplay(NULL) : NULL;
     w->window = w->fswindow = w->wmwindow = 0x400001;
-    w->lock_func = w->unlock_func = NULL;
+    w->lock_func = w->unlock_func = wm_lock;   /* BennuGD's mod_wm calls them (Panta vs. Dragon) */
     return 1;
 }
 void SDL_WM_SetIcon(SDL_Surface *s, Uint8 *m) { (void)s; (void)m; }
