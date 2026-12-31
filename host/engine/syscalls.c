@@ -1535,6 +1535,14 @@ static const unsigned char TZ_UTC[] = {
     'U','T','C', 0 };
 /* Return a fake fd for a known Linux system path, or 0 if not one we fake. */
 static int sysfile_open(const char *p) {
+    /* the Zaurus kernel's model info, read by Sharp's libsl (SlDeviceInfo): Jeode's Java VM asks
+       for the product number and, finding none, probes for a Qt/E server and quits */
+    if (g_zaurus && !strncmp(p, "/proc/deviceinfo/", 17)) {
+        const char *k = p + 17;
+        if (!strcmp(k, "product")) return memfd_make("SL-C750\n");
+        if (!strcmp(k, "vendor")) return memfd_make("SHARP\n");
+        if (!strcmp(k, "filever")) return memfd_make("1.00\n");
+    }
     if (!strcmp(p, "/proc/sys/kernel/version"))
         return memfd_make("#1 PREEMPT Mon Jan 1 00:00:00 UTC 2008\n");
     if (!strcmp(p, "/proc/sys/kernel/osrelease") || !strcmp(p, "/proc/version"))
