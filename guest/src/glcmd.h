@@ -19,6 +19,16 @@
 /* webOS (fakepdl.c): r0 = the orientation the game draws in (PDL_ORIENTATION_0/90/180/270 = 0..3);
    the core turns the picture to match, as the player would turn the phone */
 #define ME_NR_ORIENT      0x000E0020u
+/* Ogg Vorbis decoding on the host (guest/src/fakevorbisfile.c -> host/engine/vorbis.c): r0 = VB_*,
+   r1..r3 its arguments. Emulated, libvorbis's float decoder took most of a game's CPU (Open Sonic) */
+#define ME_NR_VORBIS      0x000E0030u
+enum { VB_OPEN = 1,    /* r1 = guest ptr to the whole stream, r2 = its length: handle > 0, or <= 0 */
+       VB_INFO,        /* r1 = handle, r2 = guest ptr to 4 words: channels, rate, samples lo, hi */
+       VB_READ,        /* r1 = handle, r2 = guest buffer, r3 = bytes: S16LE interleaved bytes written */
+       VB_READF,       /* r1 = handle, r2 = guest buffer, r3 = frames: float interleaved frames written */
+       VB_SEEK,        /* r1 = handle, r2 = sample: 0, or -1 */
+       VB_TELL,        /* r1 = handle: the next sample's number */
+       VB_CLOSE };     /* r1 = handle */
 enum { EGLP_GetError = 0x10000, EGLP_GetDisplay, EGLP_Initialize, EGLP_Terminate, EGLP_QueryString,
        EGLP_GetConfigs, EGLP_ChooseConfig, EGLP_GetConfigAttrib, EGLP_CreateWindowSurface,
        EGLP_CreatePbufferSurface, EGLP_DestroySurface, EGLP_QuerySurface, EGLP_ReleaseThread,

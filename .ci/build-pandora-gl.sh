@@ -40,6 +40,13 @@ for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so li
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -lglpass
 done
 cc -Wl,-soname,libX11.so.6 -o "$OUT/libX11.so.6" "$REPO/guest/src/fakex11.c" -l:librt.so.1 -lpthread -Wl,--exclude-libs,ALL
+# libvorbisfile.so.3: Ogg Vorbis decoded on the host (guest/src/fakevorbisfile.c), against
+# Wheezy's vorbisfile.h so OggVorbis_File keeps the layout callers allocate
+for p in libogg-dev libvorbis-dev; do
+  curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
+  dpkg-deb -x "$W/$p.deb" "$SYS"
+done
+cc -Wl,-soname,libvorbisfile.so.3 -o "$OUT/libvorbisfile.so.3" "$REPO/guest/src/fakevorbisfile.c"
 # webOS PDK games: the Palm Development Library (guest/src/fakepdl.c)
 cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would
@@ -47,7 +54,7 @@ cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$OUT" -l:libX11.so.6
 done
-for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so; do
+for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so "$OUT"/libvorbisfile.so.3; do
   bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
         | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
   [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
@@ -72,6 +79,11 @@ if command -v "$HCC" >/dev/null; then
      -nostdinc -I "$REPO/guest/src" -isystem "$HGCCINC" -isystem "$HSYS/usr/include/$HMA" \
      -isystem "$HSYS/usr/include" "$@" "$REPO/.ci/hf/libc_do_syscall.S"; }   # glibc 2.10 has no __libc_do_syscall
   hcc -Wl,-soname,libglpass.so -o "$OUT/meego/libglpass.so" "$REPO/guest/src/glpass.c"
+  for p in libogg-dev libvorbis-dev; do
+    curl -sfL "$BASE/$(hdeb_path $p)" -o "$W/h$p.deb"
+    dpkg-deb -x "$W/h$p.deb" "$HSYS"
+  done
+  hcc -Wl,-soname,libvorbisfile.so.3 -o "$OUT/meego/libvorbisfile.so.3" "$REPO/guest/src/fakevorbisfile.c"
   for so in libEGL.so libEGL.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 libGLESv2.so libGLESv2.so.2; do
     hcc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/meego/$so" "$W/empty.c" -lglpass
   done
