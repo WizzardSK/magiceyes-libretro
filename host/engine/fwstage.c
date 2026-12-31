@@ -120,7 +120,8 @@ static int collect_cb(void *ud, const char *path, int type, const char *link,
         int keep = 0;
         for (int i = 0; c->only[i] && !keep; i++) {
             size_t n = strlen(c->only[i]);
-            keep = !strncmp(np, c->only[i], n) && np[n] == '/' && !strchr(np + n + 1, '/');
+            if (n && c->only[i][n - 1] == '/') keep = !strncmp(np, c->only[i], n);   /* "dir/": the whole tree */
+            else keep = !strncmp(np, c->only[i], n) && np[n] == '/' && !strchr(np + n + 1, '/');
         }
         if (!keep) return 0;
     }
@@ -366,12 +367,13 @@ int fw_is_pandora(const char *file) {
 }
 
 /* Stage the libraries of OpenPandora firmware into destdir (the files of lib/ and usr/lib/, not
-   their subdirs, which hold Qt plugins, python and the like: games link
+   their subdirs, which hold Qt plugins and the like; usr/bin, and Python 2.7 with pygame whole for
+   the Python games ("dir/" keeps a tree): games link
    their SDL_mixer, SDL_image, libts... from there; the engine serves them after rootfs-eabi,
    whose glibc and SDL shim keep winning). */
 int fw_stage_pandora(const char *file, const char *destdir) {
     static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
-                                        "usr/share/alsa/pcm", NULL };
+                                        "usr/share/alsa/pcm", "usr/bin", "usr/lib/python2.7/", NULL };
     size_t n = 0; unsigned char *buf = NULL;
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (mz_zip_reader_init_file(&z, file, 0)) {

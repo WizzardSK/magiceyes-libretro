@@ -583,7 +583,7 @@ static void stage_device_firmware(const char *sysroot) {
             continue;
         }
         if (fw_is_pandora(f)) {                          /* OpenPandora: its libraries only */
-            snprintf(dest, sizeof dest, "%s/fw/pandora/usr/share/alsa/alsa.conf", fwdir);   /* ALSA's since 26.12.2026 */
+            snprintf(dest, sizeof dest, "%s/fw/pandora/usr/lib/python2.7/os.py", fwdir);   /* Python since 31.12.2026 */
             if (stat(dest, &st) == 0) continue;
             snprintf(dest, sizeof dest, "%s/fw/pandora", fwdir);
             core_log(RETRO_LOG_INFO, "portux: installing the OpenPandora firmware libraries from %s\n", f);

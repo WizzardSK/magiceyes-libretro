@@ -149,6 +149,26 @@ static int file_is_runnable_elf(const char *path) {
     return ok;
 }
 
+/* OpenPandora: a "#!/usr/bin/env python" program (Slingshot, Wicket) runs on the firmware's
+   Python 2.7 and its pygame (staged with the firmware): the interpreter is the program, the
+   script its first argument. PYTHONHOME=/usr finds the library in /usr/lib/python2.7. */
+static int pandora_python(const char *cand, const char *name, char *out, size_t cap) {
+    FILE *f = fopen(cand, "rb"); if (!f) return 0;
+    char line[160] = {0};
+    if (!fgets(line, sizeof line, f)) line[0] = 0;
+    fclose(f);
+    if (strncmp(line, "#!", 2) || !strstr(line, "python")) return 0;
+    char wr[PATH_MAX], py[PATH_MAX]; struct stat st;
+    if (!me_writable_root(wr, sizeof wr)) return 0;
+    snprintf(py, sizeof py, "%s/fw/pandora/usr/bin/python2.7", wr);
+    if (stat(py, &st) != 0 || !file_is_runnable_elf(py)) return 0;
+    snprintf(out, cap, "%s", py);
+    g_launch_nargs = 0;
+    snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", name);
+    note_env_assign("PYTHONHOME=/usr");
+    return 1;
+}
+
 /* basename of a path (after the last '/' or '\\'). */
 static const char *path_base(const char *p) {
     const char *s1 = strrchr(p, '/'), *s2 = strrchr(p, '\\');
@@ -510,6 +530,7 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
             }
             int hit = file_is_runnable_elf(cand);
             if (hit) snprintf(out, cap, "%s", cand);
+            else if (dv && !strcasecmp(dv, "pandora") && pandora_python(cand, name, out, cap)) hit = 1;
             else {
                 const char *tb = path_base(name);
                 for (int i = 0; i < elf->n; i++)
