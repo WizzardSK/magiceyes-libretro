@@ -517,11 +517,16 @@ SDL_Surface *SDL_DisplayFormat(SDL_Surface *src) {
 SDL_Surface *SDL_DisplayFormatAlpha(SDL_Surface *src) {
     SDL_Surface *d = alloc_surface(0, src->w, src->h, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
     copy_blit(src, d);
-    if (src->flags & SDL_SRCCOLORKEY) {
-        for (int y = 0; y < src->h; y++)
-            for (int x = 0; x < src->w; x++)
-                if (get_raw(src, x, y) == src->format->colorkey) put_raw(d, x, y, get_raw(d, x, y) & 0x00FFFFFFu);
-    }
+    /* a surface alpha on a surface with no alpha channel becomes every pixel's alpha, as SDL
+       1.2's ConvertSurface copies format->alpha into the channel (pygame's
+       Surface.set_alpha(175).convert_alpha(): Slingshot's menu dim layer, else opaque black) */
+    unsigned sa = (src->flags & SDL_SRCALPHA) && !src->format->Amask ? src->format->alpha : 255;
+    for (int y = 0; y < src->h; y++)
+        for (int x = 0; x < src->w; x++) {
+            Uint32 v = get_raw(d, x, y) & 0x00FFFFFFu;
+            if ((src->flags & SDL_SRCCOLORKEY) && get_raw(src, x, y) == src->format->colorkey) put_raw(d, x, y, v);
+            else if (sa != 255) put_raw(d, x, y, v | (Uint32)sa << 24);
+        }
     return d;
 }
 SDL_Surface *SDL_ConvertSurface(SDL_Surface *src, SDL_PixelFormat *fmt, Uint32 flags) {
