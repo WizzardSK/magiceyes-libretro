@@ -172,6 +172,7 @@ static SDL_Surface *alloc_surface(Uint32 flags, int w, int h, int depth,
                                   Uint32 R, Uint32 G, Uint32 B, Uint32 A) {
     SDL_Surface *s = (SDL_Surface *)calloc(1, sizeof(SDL_Surface));
     s->flags = flags & ~(Uint32)(SDL_HWSURFACE | SDL_DOUBLEBUF); /* we are sw */
+    if (A) s->flags |= SDL_SRCALPHA;   /* as SDL_AllocSurface: an alpha channel blends */
     s->format = make_format(depth, R, G, B, A);
     s->w = w; s->h = h;
     s->pitch = (Uint16)(((w * s->format->BytesPerPixel) + 3) & ~3);
@@ -474,6 +475,13 @@ void SDL_FreeSurface(SDL_Surface *s) {
     if (!(s->flags & SDL_PREALLOC)) free(s->pixels);
     free(s);
 }
+/* a converting copy, as SDL_ConvertSurface does it: alpha blending off for the blit */
+static void copy_blit(SDL_Surface *src, SDL_Surface *d) {
+    Uint32 keep = src->flags & SDL_SRCALPHA;
+    src->flags &= ~(Uint32)SDL_SRCALPHA;
+    SDL_UpperBlit(src, NULL, d, NULL);
+    src->flags |= keep;
+}
 SDL_Surface *SDL_DisplayFormat(SDL_Surface *src) {
     { static int dl = -1, dn = 0; if (dl < 0) dl = getenv("FAKESDL_BLIT_LOG") ? 1 : 0;
       if (dl && dn++ < 40) {
@@ -497,7 +505,7 @@ SDL_Surface *SDL_DisplayFormat(SDL_Surface *src) {
     if (df && df->palette && d->format->palette)     /* 8bpp screen: convert to ITS palette */
         memcpy(d->format->palette->colors, df->palette->colors,
                256 * sizeof(SDL_Color));
-    SDL_UpperBlit(src, NULL, d, NULL);
+    copy_blit(src, d);
     if (src->flags & SDL_SRCCOLORKEY) {   /* re-map the key into the dst format's raw units */
         Uint8 kr, kg, kb;
         raw_to_rgb(src->format, src->format->colorkey, &kr, &kg, &kb);
@@ -505,7 +513,17 @@ SDL_Surface *SDL_DisplayFormat(SDL_Surface *src) {
     }
     return d;
 }
-SDL_Surface *SDL_DisplayFormatAlpha(SDL_Surface *src) { return SDL_DisplayFormat(src); }
+/* 32-bit with the alpha channel kept (a colour key becomes alpha 0), blending */
+SDL_Surface *SDL_DisplayFormatAlpha(SDL_Surface *src) {
+    SDL_Surface *d = alloc_surface(0, src->w, src->h, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+    copy_blit(src, d);
+    if (src->flags & SDL_SRCCOLORKEY) {
+        for (int y = 0; y < src->h; y++)
+            for (int x = 0; x < src->w; x++)
+                if (get_raw(src, x, y) == src->format->colorkey) put_raw(d, x, y, get_raw(d, x, y) & 0x00FFFFFFu);
+    }
+    return d;
+}
 SDL_Surface *SDL_ConvertSurface(SDL_Surface *src, SDL_PixelFormat *fmt, Uint32 flags) {
     (void)flags;
     SDL_Surface *d = alloc_surface(0, src->w, src->h, fmt->BitsPerPixel,
@@ -518,15 +536,18 @@ SDL_Surface *SDL_ConvertSurface(SDL_Surface *src, SDL_PixelFormat *fmt, Uint32 f
         memcpy(d->format->palette->colors, fmt->palette->colors,
                (size_t)n * sizeof(SDL_Color));
     }
-    SDL_UpperBlit(src, NULL, d, NULL);
+    copy_blit(src, d);
     return d;
 }
 
+/* with an alpha channel, MapRGB is opaque and MapRGBA carries the alpha, as in SDL */
 Uint32 SDL_MapRGB(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b) {
-    return rgb_to_raw(f, r, g, b);
+    return rgb_to_raw(f, r, g, b) | (f->palette ? 0 : f->Amask);
 }
 Uint32 SDL_MapRGBA(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b, Uint8 a) {
-    (void)a; return rgb_to_raw(f, r, g, b);
+    Uint32 v = rgb_to_raw(f, r, g, b);
+    if (!f->palette && f->Amask) v |= (((Uint32)a >> f->Aloss) << f->Ashift) & f->Amask;
+    return v;
 }
 /* ME_STOCK_SDL: built against stock SDL 1.2.15 headers (the OpenPandora shim), which declare
    the pixel format const; the GPH SDK headers do not. Same ABI either way. */
@@ -539,7 +560,8 @@ void SDL_GetRGB(Uint32 px, ME_FMT_CONST f, Uint8 *r, Uint8 *g, Uint8 *b) {
     raw_to_rgb((SDL_PixelFormat *)f, px, r, g, b);
 }
 void SDL_GetRGBA(Uint32 px, ME_FMT_CONST f, Uint8 *r, Uint8 *g, Uint8 *b, Uint8 *a) {
-    raw_to_rgb((SDL_PixelFormat *)f, px, r, g, b); *a = 255;
+    raw_to_rgb((SDL_PixelFormat *)f, px, r, g, b);
+    *a = (!f->palette && f->Amask) ? (Uint8)(((px & f->Amask) >> f->Ashift) << f->Aloss) : 255;
 }
 
 int SDL_SetColorKey(SDL_Surface *s, Uint32 flag, Uint32 key) {
@@ -610,6 +632,9 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
       } }
     int usealpha = (src->flags & SDL_SRCALPHA) ? 1 : 0;
     Uint8 sa = src->format->alpha;
+    /* an alpha channel with SDL_SRCALPHA blends by each pixel's alpha (the surface alpha is
+       then unused, as in SDL 1.2): pygame's text and convert_alpha() sprites */
+    int perpix = usealpha && src->format->Amask && !src->format->palette;
     /* Fast path: identical pixel format + no alpha blend -> copy raw pixels directly (no
        per-pixel RGB round-trip). This is the common case (sprites DisplayFormat'd to the 16-bit
        screen, blitted to it) and the dominant per-frame cost under ARM emulation; the slow
@@ -624,7 +649,7 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
         pal_same = (pa == pb) || (pa->ncolors == pb->ncolors &&
                    !memcmp(pa->colors, pb->colors, (size_t)pa->ncolors * sizeof(SDL_Color)));
     }
-    if (!(usealpha && sa < 255) &&
+    if (!(usealpha && sa < 255) && !perpix &&
         ((!src->format->palette && !dst->format->palette &&
           src->format->BytesPerPixel == dst->format->BytesPerPixel &&
           src->format->Rmask == dst->format->Rmask &&
@@ -673,7 +698,17 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
             if (usecolorkey && rawp == src->format->colorkey) continue;
             Uint8 r, g, b;
             raw_to_rgb(src->format, rawp, &r, &g, &b);
-            if (usealpha && sa < 255) {
+            Uint32 pa = src->format->Amask ? (((rawp & src->format->Amask) >> src->format->Ashift) << src->format->Aloss) : 255;
+            if (perpix) {
+                if (pa == 0) continue;
+                if (pa < 255) {
+                    Uint8 dr, dg, db;
+                    raw_to_rgb(dst->format, get_raw(dst, tx, ty), &dr, &dg, &db);
+                    r = (Uint8)((r * pa + dr * (255 - pa)) / 255);
+                    g = (Uint8)((g * pa + dg * (255 - pa)) / 255);
+                    b = (Uint8)((b * pa + db * (255 - pa)) / 255);
+                }
+            } else if (usealpha && sa < 255) {
                 Uint8 dr, dg, db;
                 raw_to_rgb(dst->format, get_raw(dst, tx, ty), &dr, &dg, &db);
                 r = (Uint8)((r * sa + dr * (255 - sa)) / 255);
@@ -689,7 +724,11 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
                                mkey[slot] = key; mval[slot] = v; }
                 put_raw(dst, tx, ty, v);
             } else {
-                put_raw(dst, tx, ty, rgb_to_raw(dst->format, r, g, b));
+                Uint32 v = rgb_to_raw(dst->format, r, g, b);
+                if (dst->format->Amask)   /* blending keeps the dst's alpha; a copy carries the src's */
+                    v |= perpix ? (get_raw(dst, tx, ty) & dst->format->Amask)
+                                : (((pa >> dst->format->Aloss) << dst->format->Ashift) & dst->format->Amask);
+                put_raw(dst, tx, ty, v);
             }
         }
     }
