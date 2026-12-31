@@ -651,6 +651,8 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                 }
                 if (g_launch_nargs == 0 && !strcasecmp(path_base(out), "bgdi"))
                     bgdi_default_dcb(cwd);
+                if (g_launch_nargs == 0 && !strcasecmp(path_base(out), "CsbWin"))
+                    csbwin_default_dungeon(cwd);
                 snprintf(g_launch_cwd, PATH_MAX, "%s", cwd);
                 if (g_trace || getenv("ME_TRACE")) {   /* g_trace is set after the load */
                     fprintf(stderr, "  [loader] script '%s' -> %s, cwd %s, %d arg(s):", gpe, out, cwd, g_launch_nargs);
