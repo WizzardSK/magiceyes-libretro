@@ -25,11 +25,15 @@ for p in libc6 libc6-dev linux-libc-dev libsdl1.2-dev; do
   curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
   dpkg-deb -x "$W/$p.deb" "$SYS"
 done
+# stb_image (public domain), pinned: IMG_Load's JPEG decoder
+STB=1da9ade1e66195252114f5da497f244704a6c58d
+curl -sfL "https://raw.githubusercontent.com/nothings/stb/$STB/stb_image.h" -o "$W/stb_image.h"
+echo "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020  $W/stb_image.h" | sha256sum -c - >/dev/null
 GCCINC="$($CC -print-file-name=include)"
 $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE -DME_STOCK_SDL \
    $ARCHF -fno-stack-protector -D_FORTIFY_SOURCE=0 \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" \
-   -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" \
+   -nostdinc -I "$SYS/usr/include/SDL" -I "$REPO/.ci/eabi-inc" -I "$REPO/guest/src" -DME_STB_JPEG -I "$W" \
    -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,-soname,libSDL-1.2.so.0 -o "$OUT" \
    "$REPO/guest/src/fakesdl.c" "$REPO/guest/src/inifile.c" ${EXTRA:-} -lpthread -lrt

@@ -1964,6 +1964,31 @@ static unsigned char *rw_slurp(SDL_RWops *src, int *len) {
     *len = n;
     return b;
 }
+#ifdef ME_STB_JPEG
+/* JPEG (Project: Starfighter's gfx/*.jpg, packed in its starfighter.pak) through stb_image, the
+   build fetches a pinned stb_image.h; like the PNG path the surface is 32-bit RGBA */
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#define STBI_NO_SIMD
+#include "stb_image.h"
+static unsigned char *rw_slurp(SDL_RWops *src, int *len);
+static SDL_Surface *load_jpeg(SDL_RWops *src, int freesrc) {
+    int len = 0, w = 0, h = 0, n = 0;
+    unsigned char *buf = rw_slurp(src, &len);
+    if (freesrc) src->close(src);
+    unsigned char *px = buf ? stbi_load_from_memory(buf, len, &w, &h, &n, 4) : NULL;
+    free(buf);
+    if (!px) { fprintf(stderr, "fakesdl: IMG_Load: bad JPEG (%s)\n", stbi_failure_reason()); return NULL; }
+    SDL_Surface *s = alloc_surface(0, w, h, 32, 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
+    if (s) for (int y = 0; y < h; y++) memcpy((unsigned char *)s->pixels + (size_t)y * s->pitch, px + (size_t)y * w * 4, (size_t)w * 4);
+    stbi_image_free(px);
+    return s;
+}
+#endif
 static SDL_Surface *pal8_surface(int w, int h, const unsigned char *rgb, int ncol) {
     SDL_Surface *s = alloc_surface(0, w, h, 8, 0, 0, 0, 0);
     if (!s) return NULL;
@@ -2099,6 +2124,10 @@ SDL_Surface *IMG_Load_RW(SDL_RWops *src, int freesrc) {
         return load_gif_pcx(src, freesrc, 1);
     if (got >= 4 && magic[0] == 0x0A && magic[2] == 1 && magic[3] == 8)
         return load_gif_pcx(src, freesrc, 0);
+#ifdef ME_STB_JPEG
+    if (got >= 3 && magic[0] == 0xFF && magic[1] == 0xD8 && magic[2] == 0xFF)
+        return load_jpeg(src, freesrc);
+#endif
     if (!(got >= 4 && magic[0] == 0x89 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G')) {
         fprintf(stderr, "fakesdl: IMG_Load: unsupported image (magic %02x %02x %02x %02x)\n",
                 magic[0], magic[1], magic[2], magic[3]);
