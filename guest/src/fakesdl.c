@@ -355,11 +355,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     else
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
-    {   /* Miyoo Mini: a double-buffered hardware screen is the panel's own framebuffer, which is
-           mounted upside down, so such ports draw turned (Hydra Castle Labyrinth); others go
-           through the stock SDL, which turns the picture itself */
+    {   /* Miyoo Mini: the panel is mounted upside down; a 16bpp double-buffered screen is drawn
+           turned for it (Hydra Castle Labyrinth), 32bpp ones and the rest are not (Hocoslamfy, Man20s) */
         const char *dv = getenv("MAGICEYES_DEVICE");
-        g_rot180 = dv && !strcmp(dv, "miyoomini") && (flags & 0x40000000u /* SDL_DOUBLEBUF */);
+        g_rot180 = dv && !strcmp(dv, "miyoomini") && bpp == 16 && (flags & 0x40000000u /* SDL_DOUBLEBUF */);
     }
     fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x%s\n", w, h, bpp, (unsigned)flags, g_rot180 ? " (turned)" : "");
     /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
