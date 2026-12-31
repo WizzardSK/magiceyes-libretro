@@ -922,6 +922,22 @@ static int deb_find_exec(const char *dir, char *cmd, size_t cap) {
     snprintf(cmd, cap, "%s", out);
     return cmd[0] != 0;
 }
+/* does the file hold this byte string (a library name in a program's dynamic section) */
+static int file_holds(const char *path, const char *needle) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t nl = strlen(needle), keep = 0, got;
+    char buf[65536 + 256];
+    int hit = 0;
+    while (!hit && (got = fread(buf + keep, 1, sizeof buf - 256 - keep, f)) > 0) {
+        size_t n = keep + got;
+        for (size_t i = 0; i + nl <= n; i++) if (buf[i] == needle[0] && !memcmp(buf + i, needle, nl)) { hit = 1; break; }
+        keep = n >= nl ? nl - 1 : n;
+        memmove(buf, buf + n - keep, keep);
+    }
+    fclose(f);
+    return hit;
+}
 static int deb_prepare(const char *deb, const char *cache_root, char *out, size_t cap) {
     const char *base = strrchr(deb, '/');
 #ifdef _WIN32
@@ -974,6 +990,13 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
     if (prog[0] != '/' || stat(hostprog, &st) != 0) {
         core_log(RETRO_LOG_ERROR, "portux: %s runs %s, which the package does not hold\n", deb, cmd);
         return 0;
+    }
+    /* a MeeGo Touch program waits for the theme daemon (m.mthemedaemon, which nothing here
+       serves) and retries forever: -local-theme makes libmeegotouch process the theme itself
+       (Duck Hunt). Only for a program that links it: other programs may refuse the option. */
+    if (file_holds(hostprog, "libmeegotouchcore.so") && !strstr(args, "-local-theme")) {
+        size_t al = strlen(args);
+        snprintf(args + al, sizeof args - al, "%s-local-theme", al ? " " : "");
     }
     char *slash = strrchr(prog, '/');
     *slash = 0;
