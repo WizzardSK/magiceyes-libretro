@@ -143,7 +143,7 @@ if command -v "$HCC" >/dev/null; then
   curl -sfL "$BASE/dists/buster/main/binary-armhf/Packages.gz" -o "$W/BP.gz"
   bdeb_path(){ zcat "$W/BP.gz" | awk -v p="$1" '$1=="Package:"{w=($2==p)} w&&$1=="Filename:"{print $2;exit}'; }
   BR="$W/buster"; mkdir -p "$BR"
-  for p in libc6 libgcc1 libstdc++6 zlib1g libfreetype6 libpng16-16 libjpeg62-turbo; do
+  for p in libc6 libgcc1 libstdc++6 zlib1g libfreetype6 libpng16-16 libjpeg62-turbo libmad0; do
     curl -sfL "$BASE/$(bdeb_path $p)" -o "$W/b$p.deb"
     dpkg-deb -x "$W/b$p.deb" "$BR"
   done
