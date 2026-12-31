@@ -1095,7 +1095,8 @@ static int deb_find_exec(const char *dir, char *cmd, size_t cap, char *envs, siz
         DIR *d = opendir(ad); struct dirent *de;
         while (d && !cmd[0] && (de = readdir(d))) {
             size_t n = strlen(de->d_name);
-            if (n < 9 || strcmp(de->d_name + n - 8, ".desktop")) continue;
+            /* Maemo 2/3 (Nokia 770) packages ship it as .inactive, which their postinst renames */
+            if ((n < 9 || strcmp(de->d_name + n - 8, ".desktop")) && (n < 10 || strcmp(de->d_name + n - 9, ".inactive"))) continue;
             char p[PATH_MAX]; snprintf(p, sizeof p, "%s/%s", ad, de->d_name);
             if (!desktop_key(p, "Exec", cmd, cap) && !svc[0]) desktop_key(p, "X-Osso-Service", svc, sizeof svc);
         }
