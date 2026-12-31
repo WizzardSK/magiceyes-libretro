@@ -368,6 +368,48 @@ static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
     return 1;
 }
 
+/* OpenPandora: the module lists Pango and gdk-pixbuf read are written on the device when the
+   packages install, so the firmware image has neither. Without pango.modules Pango shaped no
+   text ("No modules found") and GTK programs stayed blank (Golly). Lists of the core's own, for
+   the modules the firmware stages, in the core's folder beside fonts.conf. */
+static int pandora_gtk_lists(const char *guest, char *out, size_t cap) {
+    static const char pango[] =
+        "\"/usr/lib/pango/1.8.0/modules/pango-basic-fc.so\" BasicScriptEngineFc PangoEngineShape PangoRenderFc "
+        "latin:* cyrillic:* greek:* armenian:* georgian:* runic:* ogham:* bopomofo:* cherokee:* coptic:* "
+        "deseret:* ethiopic:* gothic:* han:* hiragana:* katakana:* old-italic:* canadian-aboriginal:* yi:* "
+        "braille:* cypriot:* limbu:* osmanya:* shavian:* linear-b:* ugaritic:* glagolitic:* cuneiform:* "
+        "phoenician:* common:\n";
+#define PB_LOADER "\"/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-"
+    static const char pixbuf[] =
+        PB_LOADER "png.so\"\n\"png\" 5 \"gdk-pixbuf\" \"The PNG image format\" \"LGPL\"\n"
+        "\"image/png\" \"\"\n\"png\" \"\"\n\"\\211PNG\\r\\n\\032\\n\" \"\" 100\n\n"
+        PB_LOADER "jpeg.so\"\n\"jpeg\" 5 \"gdk-pixbuf\" \"The JPEG image format\" \"LGPL\"\n"
+        "\"image/jpeg\" \"\"\n\"jpeg\" \"jpe\" \"jpg\" \"\"\n\"\\377\\330\" \"\" 100\n\n"
+        PB_LOADER "gif.so\"\n\"gif\" 4 \"gdk-pixbuf\" \"The GIF image format\" \"LGPL\"\n"
+        "\"image/gif\" \"\"\n\"gif\" \"\"\n\"GIF8\" \"\" 100\n\n"
+        PB_LOADER "xpm.so\"\n\"xpm\" 4 \"gdk-pixbuf\" \"The XPM image format\" \"LGPL\"\n"
+        "\"image/x-xpixmap\" \"\"\n\"xpm\" \"\"\n\"/* XPM */\" \"\" 100\n\n";
+#undef PB_LOADER
+    const char *name, *text;
+    if (!strcmp(guest, "/etc/pango/pango.modules")) { name = "pango.modules"; text = pango; }
+    else if (!strcmp(guest, "/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache")) { name = "loaders.cache"; text = pixbuf; }
+    else return 0;
+    char wr[PATH_MAX], dir[PATH_MAX], fp[PATH_MAX];
+    if (!me_writable_root(wr, sizeof wr)) return 0;
+    struct stat st;
+    snprintf(fp, sizeof fp, "%s/fw/pandora%s", wr, guest);   /* the firmware's own, if one has it */
+    if (stat(fp, &st) == 0) { snprintf(out, cap, "%s", fp); return 1; }
+    snprintf(dir, sizeof dir, "%s/fw/pandora-fonts", wr);
+    snprintf(fp, sizeof fp, "%s/%s", dir, name);
+    if (stat(fp, &st) != 0) {
+        ME_MKDIR(dir);
+        FILE *f = fopen(fp, "w");
+        if (f) { fputs(text, f); fclose(f); }
+    }
+    snprintf(out, cap, "%s", fp);
+    return 1;
+}
+
 int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     me_rootfs_init();
     /* A packed binary (UPX: RetroFW's fruity.dge, xump.dge) has no PT_INTERP, so no rootfs was
@@ -416,6 +458,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (dv && (!strcasecmp(dv, "didj") || !strcasecmp(dv, "lexplorer") || !strcasecmp(dv, "lgs") || !strcasecmp(dv, "lpad2") || !strcasecmp(dv, "lpad"))) { snprintf(out, cap, "%s", hp); return 1; }
     }
     if (g_device == 3 && !g_webos && !g_meego && pandora_fonts_conf(guest, out, cap)) return 1;
+    if (g_device == 3 && !g_webos && !g_meego && !g_maemo && pandora_gtk_lists(guest, out, cap)) return 1;
     if (g_meego && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* MeeGo Harmattan (N9): the rootfs is the phone's own (hard-float glibc 2.10); our
            hard-float stand-ins (X11, EGL/GLES passed to the host) from rootfs-eabi/meego win */
