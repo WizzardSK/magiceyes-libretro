@@ -2892,11 +2892,19 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   uc_mem_write(g_uc, a0, t, 8); }
         return 0;
     }
-    case 191: { /* ugetrlimit(res, rlim) -> cur=8MB max=inf */
-        uint32_t rl[2] = {0x00800000u, 0xffffffffu};
+    case 76:   /* getrlimit */
+    case 191: { /* ugetrlimit(res, rlim): stack 8 MB, open files 1024 as on the devices (Mono sizes its handle table by it), the rest unlimited */
+        uint32_t rl[2] = {0xffffffffu, 0xffffffffu};
+        if (a0 == 3) rl[0] = 0x00800000u;
+        if (a0 == 7) rl[0] = rl[1] = 1024;
         if (a1) uc_mem_write(g_uc, a1, rl, 8); return 0;
     }
-    case 369:  return 0;  /* prlimit64 */
+    case 369: { /* prlimit64(pid, res, new, old) */
+        uint64_t rl[2] = {~0ull, ~0ull};
+        if (a1 == 3) rl[0] = 0x00800000u;
+        if (a1 == 7) rl[0] = rl[1] = 1024;
+        if (a3) uc_mem_write(g_uc, a3, rl, 16); return 0;
+    }
     case 106: { /* stat(path, buf) */
         char p[1024]; read_cstr(a0, p, sizeof p);
         struct stat s;
