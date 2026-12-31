@@ -445,6 +445,12 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
            our SDL shim always win over the firmware's own. */
         char wr[PATH_MAX];
         int alsa = !strncmp(guest, "/usr/share/alsa/", 16);
+        /* Python's site.py reads its pyconfig.h at startup (sysconfig): the firmware's */
+        if (g_device == 3 && !g_maemo && !strncmp(guest, "/usr/include/python", 19) && me_writable_root(wr, sizeof wr)) {
+            snprintf(hp, sizeof hp, "%s/fw/pandora%s", wr, guest);
+            snprintf(out, cap, "%s", hp);
+            return 1;
+        }
         /* Maemo: the installed packages (fw/maemo) hold data too (/usr/share/<game>, fonts) */
         if (g_device != 3 || (strncmp(guest, "/lib/", 5) && strncmp(guest, "/usr/lib/", 9) && !alsa &&
                               !(g_maemo && strncmp(guest, "/dev/", 5) && strncmp(guest, "/proc/", 6) &&

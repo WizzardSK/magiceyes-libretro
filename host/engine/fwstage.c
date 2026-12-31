@@ -373,7 +373,7 @@ int fw_is_pandora(const char *file) {
    whose glibc and SDL shim keep winning). */
 int fw_stage_pandora(const char *file, const char *destdir) {
     static const char *const keep[] = { "lib", "usr/lib", "usr/share/alsa", "usr/share/alsa/cards",
-                                        "usr/share/alsa/pcm", "usr/bin", "usr/lib/python2.7/", NULL };
+                                        "usr/share/alsa/pcm", "usr/bin", "usr/lib/python2.7/", "usr/include/python2.7/", NULL };
     size_t n = 0; unsigned char *buf = NULL;
     mz_zip_archive z; memset(&z, 0, sizeof z);
     if (mz_zip_reader_init_file(&z, file, 0)) {
