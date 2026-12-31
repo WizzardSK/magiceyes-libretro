@@ -636,14 +636,14 @@ int SDL_FillRect(SDL_Surface *s, SDL_Rect *rect, Uint32 color) {
 int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
                   SDL_Surface *dst, SDL_Rect *dstrect) {
     int sx0 = 0, sy0 = 0, sw = src->w, sh = src->h, dx = 0, dy = 0, x, y;
-    { static int blog = -1, bn = 0;
-      if (blog < 0) blog = getenv("FAKESDL_BLIT_LOG") ? 1 : 0;
-      if (blog && bn++ < 200)
-        fprintf(stderr, "BLIT #%d src=%p %dx%d@%dbpp%s%s a=%d -> dst=%p %dx%d clip=%d,%d,%u,%u %s pos=(%d,%d) srcr=%s\n",
+    { static int blog = -1, bn = 0;   /* FAKESDL_BLIT_LOG=N: 200 blits from the Nth on (1 = the first) */
+      if (blog < 0) { const char *e = getenv("FAKESDL_BLIT_LOG"); blog = e ? (atoi(e) > 0 ? atoi(e) : 1) : 0; }
+      if (blog && ++bn >= blog && bn < blog + 200)
+        fprintf(stderr, "BLIT #%d src=%p %dx%d@%dbpp%s%s a=%d Am=%08x Rm=%08x -> dst=%p %dx%d@%dbpp Am=%08x Rm=%08x clip=%d,%d,%u,%u %s pos=(%d,%d) srcr=%s\n",
                 bn, (void *)src, src->w, src->h, src->format->BitsPerPixel,
                 (src->flags & SDL_SRCCOLORKEY) ? "CK" : "", (src->flags & SDL_SRCALPHA) ? "SA" : "",
-                src->format->alpha, (void *)dst,
-                dst->w, dst->h, dst->clip_rect.x, dst->clip_rect.y, dst->clip_rect.w, dst->clip_rect.h,
+                src->format->alpha, src->format->Amask, src->format->Rmask, (void *)dst,
+                dst->w, dst->h, dst->format->BitsPerPixel, dst->format->Amask, dst->format->Rmask, dst->clip_rect.x, dst->clip_rect.y, dst->clip_rect.w, dst->clip_rect.h,
                 (dst == g_screen) ? "SCREEN" : "offscr",
                 dstrect ? dstrect->x : 0, dstrect ? dstrect->y : 0,
                 srcrect ? "y" : "n"); }
