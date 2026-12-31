@@ -322,11 +322,20 @@ static int expand_home(const char *tok, char *out, size_t cap) {
 /* `cp a b` with relative names, run once when b is missing: Quasist's pre_script.sh makes the
    save file the game opens (and fcloses unchecked) from a template (Deadly Caves, AAAA) */
 static void script_cp(const char *cwd, const char *a, const char *b) {
-    if (!a || !b || *a == '-' || *a == '/' || *b == '/' || strchr(a, '$') || strchr(b, '$')) return;
+    if (!a || !b || *a == '-' || *a == '/' || *b == '/' || strchr(a, '$')) return;
     char src[PATH_MAX], dst[PATH_MAX];
-    snprintf(src, sizeof src, "%s/%s", cwd, a); snprintf(dst, sizeof dst, "%s/%s", cwd, b);
+    snprintf(src, sizeof src, "%s/%s", cwd, a);
+    /* or into $HOME, its folder made first: Slingshot's "cp defaults $HOME/.slingshot/settings"
+       (the defaults turn its antialiased lines off, which pygame refuses on a 16-bit screen) */
+    int home = strchr(b, '$') != NULL;
+    if (home && !expand_home(b, dst, sizeof dst)) return;
+    if (!home) snprintf(dst, sizeof dst, "%s/%s", cwd, b);
     struct stat st;
     if (stat(src, &st) || !S_ISREG(st.st_mode)) return;
+    if (home) {
+        char *sl = strrchr(dst, '/');
+        if (sl && sl != dst) { *sl = 0; if (stat(dst, &st)) mkdir(dst, 0755); *sl = '/'; }
+    }
     if (!stat(dst, &st) && S_ISDIR(st.st_mode)) {   /* "cp -n defconf/.Whitebutterfly ." */
         size_t l = strlen(dst);
         snprintf(dst + l, sizeof dst - l, "/%s", path_base(a));
