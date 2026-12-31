@@ -56,12 +56,16 @@ static void pchook_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
         fprintf(stderr, "%s\n", buf);   /* single fprintf so threads don't interleave */
         /* ME_PCHOOK_STACK: also the words on the stack that point into code (the callers) */
         if (getenv("ME_PCHOOK_STACK")) {
-            uint32_t sp = gread(UC_ARM_REG_SP); o = snprintf(buf, sizeof buf, "PCHOOK stack:");
-            for (int k = 0, shown = 0; k < 1024 && shown < 24; k++) {
+            uint32_t sp = gread(UC_ARM_REG_SP); int want = atoi(getenv("ME_PCHOOK_STACK"));
+            if (want < 24) want = 24;
+            if (want > 200) want = 200;
+            char big[2048]; char *buf = big; size_t bsz = sizeof big;   /* the value: how many words */
+            o = snprintf(buf, bsz, "PCHOOK stack:");
+            for (int k = 0, shown = 0; k < 4096 && shown < want; k++) {
                 uint32_t w = 0;
                 if (uc_mem_read(uc, sp + k * 4, &w, 4) != UC_ERR_OK) break;
                 if ((w >= 0x8000 && w < 0x1000000) || (w >= 0x40000000 && w < 0x50000000)) {
-                    o += snprintf(buf + o, sizeof buf - o, " %08x", w); shown++; }
+                    o += snprintf(buf + o, bsz - o, " %08x", w); shown++; }
             }
             fprintf(stderr, "%s\n", buf);
         }
