@@ -735,6 +735,44 @@ int SDL_UpperBlit(SDL_Surface *src, SDL_Rect *srcrect,
         if (dstrect) { dstrect->w = sw; dstrect->h = sh; }
         return 0;
     }
+    /* 32bpp sprites with an alpha channel (SDL_DisplayFormatAlpha) onto a 32bpp surface, 8 bits
+       a channel: blend in place, channel by shift. The per-pixel path below ran Wizznic (640x480,
+       all its art alpha-blended) at 2 fps */
+    if (perpix && !usecolorkey && src->format->BytesPerPixel == 4 && dst->format->BytesPerPixel == 4 &&
+        !dst->format->palette && !src->format->Rloss && !src->format->Gloss && !src->format->Bloss &&
+        !src->format->Aloss && !dst->format->Rloss && !dst->format->Gloss && !dst->format->Bloss) {
+        const unsigned srs = src->format->Rshift, sgs = src->format->Gshift, sbs = src->format->Bshift,
+                       sas = src->format->Ashift;
+        const unsigned drs = dst->format->Rshift, dgs = dst->format->Gshift, dbs = dst->format->Bshift;
+        const Uint32 damask = dst->format->Amask;
+        for (y = 0; y < sh; y++) {
+            int ty = dy + y, syy = sy0 + y;
+            if (ty < cy0 || ty >= cy1 || syy < 0 || syy >= src->h) continue;
+            int xs = 0, xe = sw;
+            if (xs < cx0 - dx) xs = cx0 - dx;
+            if (xs < -sx0)     xs = -sx0;
+            if (xe > cx1 - dx) xe = cx1 - dx;
+            if (xe > src->w - sx0) xe = src->w - sx0;
+            if (xe <= xs) continue;
+            const Uint32 *s32 = (const Uint32 *)((Uint8 *)src->pixels + (size_t)syy * src->pitch) + sx0 + xs;
+            Uint32 *d32 = (Uint32 *)((Uint8 *)dst->pixels + (size_t)ty * dst->pitch) + dx + xs;
+            for (x = 0; x < xe - xs; x++) {
+                Uint32 p = s32[x], a = (p >> sas) & 0xff;
+                if (!a) continue;
+                Uint32 r = (p >> srs) & 0xff, g = (p >> sgs) & 0xff, b = (p >> sbs) & 0xff;
+                Uint32 q = d32[x];
+                if (a < 255) {
+                    Uint32 ia = 255 - a, t;
+                    t = r * a + ((q >> drs) & 0xff) * ia; r = (t + 1 + (t >> 8)) >> 8;
+                    t = g * a + ((q >> dgs) & 0xff) * ia; g = (t + 1 + (t >> 8)) >> 8;
+                    t = b * a + ((q >> dbs) & 0xff) * ia; b = (t + 1 + (t >> 8)) >> 8;
+                }
+                d32[x] = (r << drs) | (g << dgs) | (b << dbs) | (q & damask);
+            }
+        }
+        if (dstrect) { dstrect->w = sw; dstrect->h = sh; }
+        return 0;
+    }
     /* tiny recent-colour memo: a palette dst pays a 256-entry nearest search per new colour,
        and sprite art repeats a handful of colours, so this makes converting blits cheap */
     Uint32 mkey[8], mval[8]; int mn = 0;
