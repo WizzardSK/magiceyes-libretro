@@ -383,6 +383,18 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
        search -- the cache could pin a host-unreadable symlink name; the default search finds
        our deref'd libs (and the shim shadowing libSDL). */
     if (!strcmp(guest, "/etc/ld.so.cache") || !strcmp(guest, "/etc/ld.so.preload")) return 0;
+    /* the host's MIME tables are not the device's: wxGTK (Golly) parsed the host's 2300-line
+       /etc/mime.types and /etc/mailcap at start and never got to its window. The firmware's own,
+       if it has them, else none, as on the device */
+    if (!strcmp(guest, "/etc/mime.types") || !strcmp(guest, "/etc/mailcap")) {
+        char wr[PATH_MAX], fp[PATH_MAX]; struct stat s1;
+        const char *dn = g_device != 3 ? NULL : g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora";
+        if (dn && me_writable_root(wr, sizeof wr)) {
+            snprintf(fp, sizeof fp, "%s/fw/%s%s", wr, dn, guest);
+            if (stat(fp, &s1) == 0) { snprintf(out, cap, "%s", fp); return 1; }
+        }
+        snprintf(out, cap, "%s/.portux-no-such-file", g_rootfs); return 1;
+    }
     char hp[PATH_MAX]; snprintf(hp, sizeof hp, "%s%s", g_rootfs, guest);
     struct stat s;
     if (g_device == 5 && !strncmp(guest, "/sys/", 5) && stat(hp, &s) != 0) {
