@@ -222,6 +222,24 @@ void intr_cb(uc_engine *uc, uint32_t intno, void *user) {
         g_self->sc_arg[3] = a3; g_self->sc_arg[4] = a4; g_self->sc_arg[5] = a5;
         g_self->sc_active = 1;
     }
+    {   /* ME_SC_BT=<nr>: who makes this syscall -- lr and the stack words that look like return
+           addresses (odd = Thumb), to map against the [mmap] log (diagnostics, off by default) */
+        static int bt_nr = -2;
+        if (bt_nr == -2) { const char *e = getenv("ME_SC_BT"); bt_nr = e ? atoi(e) : -1; }
+        if (bt_nr >= 0 && (uint32_t)bt_nr == nr) {
+            static int bt_left = 8;
+            if (bt_left > 0) {
+                bt_left--;
+                uint32_t sp = gread(UC_ARM_REG_SP), lr = gread(UC_ARM_REG_LR), w[256];
+                char b[4096]; int o = snprintf(b, sizeof b, "SCBT t%d nr=%u pc=%08x lr=%08x stack:", g_self ? g_self->tid : -1, nr, pc, lr);
+                if (uc_mem_read(uc, sp, w, sizeof w) == UC_ERR_OK)
+                    for (int i = 0; i < 256 && o < (int)sizeof b - 12; i++)
+                        if (w[i] >= 0x40000000u && w[i] < 0x60000000u) o += snprintf(b + o, sizeof b - (size_t)o, " %08x", w[i]);
+                snprintf(b + (o < (int)sizeof b - 2 ? o : (int)sizeof b - 2), 2, "\n");
+                fputs(b, stderr);
+            }
+        }
+    }
     long r = sys_dispatch(nr, a0, a1, a2, a3, a4, a5);
     if (g_self) g_self->sc_active = 0;
     if (!g_setpc && !g_exit) gwrite(UC_ARM_REG_R0, (uint32_t)r);
