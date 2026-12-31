@@ -2481,16 +2481,18 @@ const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     return &vi;
 }
 int SDL_VideoModeOK(int w, int h, int bpp, Uint32 flags) { (void)w;(void)h;(void)flags; return bpp ? bpp : 16; }
-/* -1 ("any mode") but on Maemo and MeeGo, whose X11 SDL lists the screen's mode: Warmux walks
-   the list without checking for -1 and read from address -1 */
+/* the screen's mode for a fullscreen request, as SDL's fbcon and X11 drivers list it; -1 ("any
+   mode") for a window. Warmux asks with SDL_FULLSCREEN and walks the list without checking for
+   -1: it read from address -1. */
 SDL_Rect **SDL_ListModes(SDL_PixelFormat *fmt, Uint32 flags) {
-    (void)fmt; (void)flags;
-    const char *d = getenv("MAGICEYES_DEVICE");
-    if (!d || (strcmp(d, "maemo") && strcmp(d, "meego"))) return (SDL_Rect **)-1;
+    (void)fmt;
+    if (!(flags & SDL_FULLSCREEN)) return (SDL_Rect **)-1;
     static SDL_Rect r; static SDL_Rect *l[2] = { &r, NULL };
+    const char *d = getenv("MAGICEYES_DEVICE");
+    int maemo = d && (!strcmp(d, "maemo") || !strcmp(d, "meego"));
     const SDL_VideoInfo *vi = SDL_GetVideoInfo();
     r.x = r.y = 0;
-    r.w = (Uint16)(g_screen ? 800 : vi->current_w); r.h = (Uint16)(g_screen ? 480 : vi->current_h);
+    r.w = (Uint16)(maemo ? 800 : vi->current_w); r.h = (Uint16)(maemo ? 480 : vi->current_h);
     return l;
 }
 int SDL_VideoInit(const char *drv, Uint32 flags) { (void)drv;(void)flags; return SDL_Init(0); }
