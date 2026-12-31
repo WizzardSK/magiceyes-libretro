@@ -1129,6 +1129,11 @@ static int deb_prepare(const char *deb, const char *cache_root, char *out, size_
         size_t al = strlen(args);
         snprintf(args + al, sizeof args - al, "%s-local-theme", al ? " " : "");
     }
+    /* Warmux: with no --size it asked for 320x768 (a size from its own list, not the screen) */
+    if (strstr(prog, "/warmux") && !strstr(args, "--size")) {
+        size_t al = strlen(args);
+        snprintf(args + al, sizeof args - al, "%s--size 800x480", al ? " " : "");
+    }
     char *slash = strrchr(prog, '/');
     *slash = 0;
     snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
