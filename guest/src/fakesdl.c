@@ -330,6 +330,7 @@ void *SDL_GL_GetProcAddress(const char *name) { return eglGetProcAddress ? eglGe
 void *SDL_GLES_GetProcAddress(const char *name) { return SDL_GL_GetProcAddress(name); }
 int SDL_GLES_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
+static int g_rot180;   /* Miyoo Mini double-buffered screen: drawn upside down */
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     SDL_Init(0x00000020u);   /* SDL_INIT_VIDEO: SDL_SetVideoMode brings the subsystem up itself */
     if (bpp <= 0) bpp = 16;
@@ -354,7 +355,13 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     else
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
-    fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x\n", w, h, bpp, (unsigned)flags);
+    {   /* Miyoo Mini: a double-buffered hardware screen is the panel's own framebuffer, which is
+           mounted upside down, so such ports draw turned (Hydra Castle Labyrinth); others go
+           through the stock SDL, which turns the picture itself */
+        const char *dv = getenv("MAGICEYES_DEVICE");
+        g_rot180 = dv && !strcmp(dv, "miyoomini") && (flags & 0x40000000u /* SDL_DOUBLEBUF */);
+    }
+    fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x%s\n", w, h, bpp, (unsigned)flags, g_rot180 ? " (turned)" : "");
     /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
        (BeastieWorker): without it the game drew into no context and stayed black */
     if (flags & 0x00000042) sdl_gl_context();
@@ -411,6 +418,12 @@ static void present(SDL_Surface *s) {
             }
         }
     }
+    if (g_rot180)   /* turn the picture half round in place */
+        for (y = 0; y < (h + 1) / 2; y++) {
+            Uint16 *a = dst + y * GP2XSHM_MAXW, *b = dst + (h - 1 - y) * GP2XSHM_MAXW;
+            int n = (y == h - 1 - y) ? w / 2 : w;
+            for (x = 0; x < n; x++) { Uint16 t = a[x]; a[x] = b[w - 1 - x]; b[w - 1 - x] = t; }
+        }
     magiceyes_video_composite(dst, w, h);   /* show the YUV movie layer through colour-keyed UI pixels */
     g_shm->width = w; g_shm->height = h;
     g_shm->frame_seq++;
