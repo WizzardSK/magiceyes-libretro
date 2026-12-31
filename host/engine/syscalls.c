@@ -3064,7 +3064,17 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         uint32_t args[6] = {0}; if (a1) uc_mem_read(g_uc, a1, args, 24);
         switch (a0) {
         case 1:  return FAKESOCK_FD;                       /* SYS_SOCKET */
-        case 2: case 3: case 4: case 14: return 0;         /* bind/connect/listen/setsockopt: ok */
+        case 2: {                                          /* bind: ok; an AF_UNIX name exists afterwards, as on the kernel */
+            /* Qt/Embedded keys its shared memory with ftok() on its socket's file: without the file every key was -1,
+               and the window-region table got the display cache's segment (Zaurus apps drew into an empty clip) */
+            uint8_t sa[110] = {0}; uint32_t alen = args[2] > sizeof sa ? sizeof sa : args[2];
+            if (args[1] && alen > 2 && !uc_mem_read(g_uc, args[1], sa, alen) && sa[0] == 1 && sa[1] == 0 && sa[2]) {
+                char gp[110]; memcpy(gp, sa + 2, alen - 2); gp[alen - 2] = 0;
+                char hp[PATH_MAX]; resolve_io(gp, 1, hp, sizeof hp);
+                FILE *f = fopen(hp, "ab"); if (f) fclose(f);
+            }
+            return 0; }
+        case 3: case 4: case 14: return 0;                 /* connect/listen/setsockopt: ok */
         case 9: case 11: case 16: {                        /* send/sendto/sendmsg: discard */
             if (getenv("ME_SYSLOG")) {
                 if (a0 != 16) { uint32_t buf = args[1], len = args[2];
