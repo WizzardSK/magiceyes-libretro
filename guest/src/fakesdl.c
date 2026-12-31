@@ -2474,14 +2474,25 @@ const SDL_VideoInfo *SDL_GetVideoInfo(void) {
     vi.vfmt = g_screen ? g_screen->format : screen_fmt();
     { const char *d = getenv("MAGICEYES_DEVICE"); int webos = d && !strcmp(d, "webos");
       const char *wm = getenv("MAGICEYES_WEBOS_MODEL"); int pre = webos && wm && !strcmp(wm, "pre");
-      int maemo = d && !strcmp(d, "maemo");
+      int maemo = d && (!strcmp(d, "maemo") || !strcmp(d, "meego"));
       vi.current_w = g_screen ? g_screen->w : pre ? 320 : webos ? 1024 : maemo ? 800 : 320;
       vi.current_h = g_screen ? g_screen->h : pre ? 480 : webos ? 768 : maemo ? 480 : 240; }
     vi.hw_available = 0; vi.wm_available = 1; vi.video_mem = 0x10000;
     return &vi;
 }
 int SDL_VideoModeOK(int w, int h, int bpp, Uint32 flags) { (void)w;(void)h;(void)flags; return bpp ? bpp : 16; }
-SDL_Rect **SDL_ListModes(SDL_PixelFormat *fmt, Uint32 flags) { (void)fmt;(void)flags; return (SDL_Rect **)-1; }
+/* -1 ("any mode") but on Maemo and MeeGo, whose X11 SDL lists the screen's mode: Warmux walks
+   the list without checking for -1 and read from address -1 */
+SDL_Rect **SDL_ListModes(SDL_PixelFormat *fmt, Uint32 flags) {
+    (void)fmt; (void)flags;
+    const char *d = getenv("MAGICEYES_DEVICE");
+    if (!d || (strcmp(d, "maemo") && strcmp(d, "meego"))) return (SDL_Rect **)-1;
+    static SDL_Rect r; static SDL_Rect *l[2] = { &r, NULL };
+    const SDL_VideoInfo *vi = SDL_GetVideoInfo();
+    r.x = r.y = 0;
+    r.w = (Uint16)(g_screen ? 800 : vi->current_w); r.h = (Uint16)(g_screen ? 480 : vi->current_h);
+    return l;
+}
 int SDL_VideoInit(const char *drv, Uint32 flags) { (void)drv;(void)flags; return SDL_Init(0); }
 void SDL_VideoQuit(void) {}
 int SDL_EnableKeyRepeat(int delay, int interval) { (void)delay;(void)interval; return 0; }
