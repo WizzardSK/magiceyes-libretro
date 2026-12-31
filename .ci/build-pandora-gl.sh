@@ -26,13 +26,14 @@ cc(){ $CC -shared -fPIC -O2 -fno-strict-aliasing -std=gnu99 -D_GNU_SOURCE \
    -nostdinc -I "$REPO/guest/src" -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" \
    -isystem "$SYS/usr/include" "$@"; }
 python3 "$REPO/tools/glpass/gen_glpass.py"
-cc -Wl,-soname,libglpass.so -o "$OUT/libglpass.so" "$REPO/guest/src/glpass.c"
+# -Bsymbolic-functions: eglGetProcAddress hands out our own functions, also when a game defines a variable of that name (N9 Protoxide keeps glBindFramebufferOES as a pointer: it got its own variable back and ran its .bss)
+cc -Wl,-soname,libglpass.so -Wl,-Bsymbolic-functions -o "$OUT/libglpass.so" "$REPO/guest/src/glpass.c"
 # LeapFrog Didj (uClibc): libopengles_lite.so, the firmware's GLES 1.1 + EGL library, as glpass.
 # Not linked to any libc (no NEEDED, no glibc symbol versions): its few libc calls bind to the
 # Didj's uClibc at load; DT_HASH (sysv), as its old ld.so knows no GNU hash. The engine serves it
 # from rootfs-eabi/didj.
 mkdir -p "$OUT/didj"
-cc -nostdlib -Wl,--hash-style=sysv -Wl,-z,norelro -Wl,-soname,libopengles_lite.so -o "$OUT/didj/libopengles_lite.so" "$REPO/guest/src/glpass.c" -lgcc
+cc -nostdlib -Wl,--hash-style=sysv -Wl,-z,norelro -Wl,-soname,libopengles_lite.so -Wl,-Bsymbolic-functions -o "$OUT/didj/libopengles_lite.so" "$REPO/guest/src/glpass.c" -lgcc
 readelf -d "$OUT/didj/libopengles_lite.so" | grep -q NEEDED && { echo "libopengles_lite.so has NEEDED"; exit 1; }
 echo > "$W/empty.c"
 for so in libEGL.so libEGL.so.1 libGLES_CM.so libGLES_CM.so.1 libGLESv1_CM.so libGLESv1_CM.so.1 \
@@ -78,7 +79,7 @@ if command -v "$HCC" >/dev/null; then
      --sysroot="$HSYS" -B "$HSYS/usr/lib/$HMA" -L "$HSYS/usr/lib/$HMA" -L "$HSYS/lib/$HMA" -L "$OUT/meego" \
      -nostdinc -I "$REPO/guest/src" -isystem "$HGCCINC" -isystem "$HSYS/usr/include/$HMA" \
      -isystem "$HSYS/usr/include" "$@" "$REPO/.ci/hf/libc_do_syscall.S"; }   # glibc 2.10 has no __libc_do_syscall
-  hcc -Wl,-soname,libglpass.so -o "$OUT/meego/libglpass.so" "$REPO/guest/src/glpass.c"
+  hcc -Wl,-soname,libglpass.so -Wl,-Bsymbolic-functions -o "$OUT/meego/libglpass.so" "$REPO/guest/src/glpass.c"
   for p in libogg-dev libvorbis-dev; do
     curl -sfL "$BASE/$(hdeb_path $p)" -o "$W/h$p.deb"
     dpkg-deb -x "$W/h$p.deb" "$HSYS"
