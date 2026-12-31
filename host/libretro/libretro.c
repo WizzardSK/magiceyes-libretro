@@ -971,7 +971,8 @@ static int json_str(const char *js, const char *key, char *out, size_t cap) {
     out[n] = 0;
     return n > 0;
 }
-static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_t cap) {
+static int desktop_key(const char *path, const char *key, char *out, size_t cap);
+static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_t cap, int *zaurus) {
     const char *base = strrchr(ipk, '/');
 #ifdef _WIN32
     const char *b2 = strrchr(ipk, '\\'); if (b2 > base) base = b2;
@@ -1011,7 +1012,44 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
         if (stat(js, &st) == 0) snprintf(app, sizeof app, "%s", de->d_name);
     }
     if (d) closedir(d);
-    if (!app[0]) { core_log(RETRO_LOG_ERROR, "portux: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
+    if (!app[0]) {
+        /* a Sharp Zaurus package: Qtopia's menu entry opt/QtPalmtop/apps/<group>/<app>.desktop
+           (home/QtPalmtop on some) names the program in bin/; it runs as its own Qt/Embedded
+           server (-qws), from bin/ as Qtopia's launcher starts it */
+        static const char *const tops[] = { "opt/QtPalmtop", "home/QtPalmtop", "usr/QtPalmtop", NULL };
+        char exe[256] = "", top[64] = "";
+        for (int t = 0; tops[t] && !exe[0]; t++) {
+            char ad[PATH_MAX]; snprintf(ad, sizeof ad, "%s/%s/apps", dir, tops[t]);
+            DIR *g = opendir(ad); struct dirent *ge;
+            while (g && !exe[0] && (ge = readdir(g))) {
+                if (ge->d_name[0] == '.') continue;
+                char gd[PATH_MAX]; snprintf(gd, sizeof gd, "%s/%s", ad, ge->d_name);
+                DIR *a = opendir(gd); struct dirent *ae;
+                while (a && !exe[0] && (ae = readdir(a))) {
+                    size_t n = strlen(ae->d_name);
+                    if (n < 9 || strcmp(ae->d_name + n - 8, ".desktop")) continue;
+                    char dp[PATH_MAX]; snprintf(dp, sizeof dp, "%s/%s", gd, ae->d_name);
+                    char ex[256];
+                    if (!desktop_key(dp, "Exec", ex, sizeof ex)) continue;
+                    char *sp = strchr(ex, ' '); if (sp) *sp = 0;
+                    const char *b = strrchr(ex, '/'); b = b ? b + 1 : ex;
+                    char bp[PATH_MAX]; snprintf(bp, sizeof bp, "%s/%s/bin/%s", dir, tops[t], b);
+                    if (stat(bp, &st) == 0) { snprintf(exe, sizeof exe, "%s", b); snprintf(top, sizeof top, "%s", tops[t]); }
+                }
+                if (a) closedir(a);
+            }
+            if (g) closedir(g);
+        }
+        if (!exe[0]) { core_log(RETRO_LOG_ERROR, "portux: %s has no usr/palm/applications/<id>/appinfo.json\n", ipk); return 0; }
+        snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+        if (!(f = fopen(out, "w"))) return 0;
+        /* Qtopia's environment, as Cacko's qpe.sh sets it */
+        fprintf(f, "#!/bin/sh\nexport QTDIR=/home/QtPalmtop\nexport QPEDIR=/home/QtPalmtop\nexport LD_LIBRARY_PATH=/home/QtPalmtop/lib\n"
+                   "export HOME=/home/zaurus\ncd %s/bin\n./%s -qws\n", top, exe);
+        fclose(f);
+        if (zaurus) *zaurus = 1;
+        return 1;
+    }
     size_t n = 0; char *txt = NULL;
     if ((f = fopen(js, "rb"))) {
         txt = calloc(1, 65537);
@@ -1309,6 +1347,24 @@ static void stage_maemo_debs(const char *sysroot) {
         break;
     }
     if (fd) closedir(fd);
+    /* Sharp Zaurus: Cacko's ROM (cacko*.zip, or its initrd.bin) becomes the root filesystem in
+       fw/zaurus (glibc 2.2, Qt/Embedded, Qtopia in home/QtPalmtop), once */
+    char zdest[PATH_MAX], zstamp[PATH_MAX];
+    join_path(zdest, sizeof zdest, sysroot, "firmware/fw/zaurus");
+    snprintf(zstamp, sizeof zstamp, "%s/.firmware", zdest);
+    fd = stat(zstamp, &fs) ? opendir(fwdir) : NULL;
+    for (struct dirent *fe; fd && (fe = readdir(fd)) != NULL; ) {
+        if (strncasecmp(fe->d_name, "cacko", 5) && strcasecmp(fe->d_name, "initrd.bin")) continue;
+        char f[PATH_MAX]; snprintf(f, sizeof f, "%s/%s", fwdir, fe->d_name);
+        if (!fw_is_zaurus(f)) continue;
+        core_log(RETRO_LOG_INFO, "portux: installing the Zaurus system from %s\n", f);
+        if (fw_stage_zaurus(f, zdest) == 0) {
+            FILE *o = fopen(zstamp, "w"); if (o) fclose(o);
+            core_log(RETRO_LOG_INFO, "portux: Zaurus firmware ready\n");
+        } else core_log(RETRO_LOG_WARN, "portux: installing %s failed\n", f);
+        break;
+    }
+    if (fd) closedir(fd);
 }
 
 /* ---- GCW Zero and RetroFW .opk ----
@@ -1541,11 +1597,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (has_ext(gpath, "ipk")) {
         char cache[PATH_MAX];
         join_path(cache, sizeof cache, saveroot, "cache");
-        if (!ipk_prepare(gpath, cache, content_path, sizeof content_path)) return false;
-        me_setenv("MAGICEYES_DEVICE", "webos");
-        /* phone apps (Pre, Pixi) drew on a 320x480 screen and many rotate for themselves;
-           the option says which device this app was made for (an env override wins) */
-        if (!getenv("MAGICEYES_WEBOS_MODEL")) me_setenv("MAGICEYES_WEBOS_MODEL", webos_pre ? "pre" : "touchpad");
+        int zaurus = 0;
+        if (!ipk_prepare(gpath, cache, content_path, sizeof content_path, &zaurus)) return false;
+        if (zaurus) me_setenv("MAGICEYES_DEVICE", "zaurus");
+        else {
+            me_setenv("MAGICEYES_DEVICE", "webos");
+            /* phone apps (Pre, Pixi) drew on a 320x480 screen and many rotate for themselves;
+               the option says which device this app was made for (an env override wins) */
+            if (!getenv("MAGICEYES_WEBOS_MODEL")) me_setenv("MAGICEYES_WEBOS_MODEL", webos_pre ? "pre" : "touchpad");
+        }
         pnd_device_set = 1;
     }
     if (has_ext(gpath, "deb")) {

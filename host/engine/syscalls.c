@@ -170,7 +170,7 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2", "meego" };
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2", "meego", "zaurus" };
         for (int d = 0; d < (int)(sizeof dev / sizeof dev[0]); d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
@@ -215,6 +215,8 @@ static int cand_device_mismatch(int i) {
     }
     /* MeeGo Harmattan runs on the N9's own root filesystem (hard float), nothing else does */
     if (g_meego != (strstr(p, "/fw/meego") != NULL)) return 1;
+    /* the Sharp Zaurus runs on its own root filesystem (Cacko's, glibc 2.2 and Qtopia), nothing else does */
+    if (g_zaurus != (strstr(p, "/fw/zaurus") != NULL)) return 1;
     /* rootfs-armhf (Debian armhf) is the Miyoo Mini's, and its alone (it has an ld-linux.so.3 too) */
     if ((g_device == 7) != (strstr(p, "rootfs-armhf") != NULL)) return 1;
     /* ARM: the MIPS firmware dirs hold an ld-uClibc.so.0 too */
@@ -718,13 +720,30 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
         if (!strncmp(guest, "/usr/palm/applications/", 23)) rest = guest;
         else if (!strncmp(guest, "/media/internal", 15) && (guest[15] == 0 || guest[15] == '/')) rest = guest;
     }
-    else if (g_maemo) {
-        /* Maemo: the package is unpacked at the launcher's dir, so a path the package holds
+    else if (g_maemo || g_zaurus) {
+        /* Maemo (and a Zaurus .ipk, /opt/QtPalmtop): the package is unpacked at the launcher's dir, so a path the package holds
            (/usr/bin/<game>, /opt/<game>, /usr/share/<game>) goes there; the user's home
            /home/user (MyDocs, the game's dot dirs) too, its writes in the save overlay */
         const char *root = g_launcher_dir[0] ? g_launcher_dir : g_game_root;
         int pkg = 0;
-        if (!strncmp(guest, "/home/user", 10) && (guest[10] == 0 || guest[10] == '/')) {
+        /* Zaurus: /opt/QtPalmtop is the firmware's /home/QtPalmtop (a link), so a package's files
+           installed under opt/QtPalmtop are found by both names */
+        if (g_zaurus && !strncmp(guest, "/home/QtPalmtop/", 16)) {
+            char zp[PATH_MAX]; struct stat zs;
+            snprintf(zp, sizeof zp, "%s/opt/QtPalmtop/%s", root, guest + 16);
+            if (stat(zp, &zs) == 0) { snprintf(buf, cap, "%s", zp); return buf; }
+        }
+        if (g_zaurus && !strncmp(guest, "/home/zaurus", 12) && (guest[12] == 0 || guest[12] == '/')) {
+            pkg = 1;   /* Qtopia's home (its Settings), in the save overlay */
+            static char zmade[PATH_MAX];
+            if (strcmp(zmade, root)) {
+                static const char *const dirs[] = { "/home", "/home/zaurus", "/home/zaurus/Settings", "/home/zaurus/Documents", NULL };
+                char d[PATH_MAX];
+                for (int i = 0; dirs[i]; i++) { snprintf(d, sizeof d, "%s%s", root, dirs[i]); ME_MKDIR(d); }
+                snprintf(zmade, sizeof zmade, "%s", root);
+            }
+        }
+        else if (!strncmp(guest, "/home/user", 10) && (guest[10] == 0 || guest[10] == '/')) {
             pkg = 1;
             /* the N900's MyDocs and its media folders exist on every device: games list or write
                them (Images: "Can't open user's Images folder") */

@@ -992,10 +992,54 @@ static unsigned long long ipk_data_member(FILE *f) {
     return 0;
 }
 static int want_all(void *ud, const char *path) { (void)ud; (void)path; return 1; }
+/* the old ipkg format (Sharp Zaurus): the package is a gzipped tar holding debian-binary,
+   control.tar.gz and data.tar.gz, not an ar archive */
+struct mrd { const unsigned char *p; size_t left; };
+static size_t mrd_read(void *ud, void *buf, size_t n) {
+    struct mrd *m = ud;
+    if (n > m->left) n = m->left;
+    memcpy(buf, m->p, n); m->p += n; m->left -= n;
+    return n;
+}
+static int want_data_tgz(void *ud, const char *path) {
+    (void)ud; const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+    return !strcmp(b, "data.tar.gz");
+}
+static int stage_ipk_tgz(FILE *f, const char *destdir) {
+    if (fseek(f, 0, SEEK_END)) return -1;
+    long fsz = ftell(f);
+    if (fsz <= 0 || fseek(f, 0, SEEK_SET)) return -1;
+    struct flim l = { f, (unsigned long long)fsz };
+    struct gzr *g = malloc(sizeof *g), *g2 = malloc(sizeof *g2);
+    int rc = -1;
+    struct collect outer; memset(&outer, 0, sizeof outer);
+    if (g && g2 && gzr_open(g, flim_read, &l) == 0) {
+        if (untar_stream(gzr_read, g, want_data_tgz, collect_cb, &outer) == 0 && !outer.err) {
+            for (int i = 0; i < outer.n && rc != 0; i++) {
+                if (!outer.e[i].data || !outer.e[i].size) continue;
+                struct mrd m = { outer.e[i].data, outer.e[i].size };
+                if (gzr_open(g2, mrd_read, &m) != 0) continue;
+                struct collect c; memset(&c, 0, sizeof c);
+                c.symlinks = 1;
+                if (untar_stream(gzr_read, g2, want_all, collect_cb, &c) == 0 && !c.err && c.n > 0) {
+                    mkdirs(destdir);
+                    rc = stage_collect(&c, destdir, NULL, NULL);
+                }
+                collect_free(&c);
+                mz_inflateEnd(&g2->s);
+            }
+        }
+        mz_inflateEnd(&g->s);
+    }
+    collect_free(&outer);
+    free(g); free(g2);
+    return rc;
+}
 int fw_stage_ipk(const char *ipk, const char *destdir) {
     FILE *f = fopen(ipk, "rb");
     if (!f) return -1;
     struct flim l = { f, ipk_data_member(f) };
+    if (!l.left) { int r = stage_ipk_tgz(f, destdir); fclose(f); return r; }
     struct gzr *g = l.left ? malloc(sizeof *g) : NULL;
     int rc = -1;
     if (g && gzr_open(g, flim_read, &l) == 0) {
@@ -1736,4 +1780,47 @@ static int lf_finish(const char *file, const char *destdir, const char *platform
     if (stat(a, &st) != 0) return -3;   /* a language pack is missing: install again once it is there */
     snprintf(a, sizeof a, "%s/LF/Base/bin/AppManager", destdir);
     return stat(a, &st) == 0 && st.st_size > 0 ? 0 : -1;
+}
+
+/* Sharp Zaurus: Cacko's ROM zip (Cacko 1.23 for the SL-C7x0/C860), whose initrd.bin is the root
+   filesystem as a JFFS2 image: glibc 2.2, Qt/Embedded 2.3 and Qtopia 1.5 in home/QtPalmtop.
+   A bare initrd.bin does too. */
+static unsigned char *zaurus_image(const char *file, size_t *n) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (mz_zip_reader_init_file(&z, file, 0)) {
+        unsigned char *img = mz_zip_reader_extract_file_to_heap(&z, "initrd.bin", n, 0);
+        mz_zip_reader_end(&z);
+        return img;
+    }
+    unsigned char *img = slurp(file, n);
+    return img;
+}
+int fw_is_zaurus(const char *file) {
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    unsigned char h[4] = {0};
+    size_t k = fread(h, 1, 4, f);
+    fclose(f);
+    if (k == 4 && h[0] == 0x85 && h[1] == 0x19) return 1;   /* a bare JFFS2 initrd.bin */
+    if (k < 4 || memcmp(h, "PK\3\4", 4)) return 0;
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, file, 0)) return 0;
+    int ok = mz_zip_reader_locate_file(&z, "initrd.bin", NULL, 0) >= 0;
+    mz_zip_reader_end(&z);
+    return ok;
+}
+int fw_stage_zaurus(const char *file, const char *destdir) {
+    size_t n = 0; unsigned char *img = zaurus_image(file, &n);
+    if (!img) return -1;
+    struct collect c; memset(&c, 0, sizeof c);
+    c.symlinks = 1;   /* its links (/opt/QtPalmtop -> ../home/QtPalmtop) are relative */
+    int rc = -1;
+    if (jffs2_detect(img, n) && jffs2_mem(img, n, collect_cb, &c) == 0 && find_ent(&c, "lib/ld-linux.so.2") >= 0 &&
+        find_ent(&c, "home/QtPalmtop/lib/libqte.so.2") >= 0) {
+        mkdirs(destdir);
+        rc = stage_collect(&c, destdir, NULL, NULL);
+    }
+    collect_free(&c);
+    free(img);
+    return rc;
 }

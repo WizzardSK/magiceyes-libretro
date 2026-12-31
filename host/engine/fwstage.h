@@ -84,5 +84,8 @@ int fw_is_maemo(const char *file);
 int fw_stage_maemo(const char *file, const char *destdir);
 int fw_is_meego(const char *file);
 int fw_stage_meego(const char *file, const char *destdir);
+/* Sharp Zaurus: Cacko's ROM zip (initrd.bin, a JFFS2 root filesystem) unpacked into destdir */
+int fw_is_zaurus(const char *file);
+int fw_stage_zaurus(const char *file, const char *destdir);
 
 #endif
