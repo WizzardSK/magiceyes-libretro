@@ -748,10 +748,10 @@ static int mm_prepare_7z(const char *arc, const char *cache_root, char *out, siz
     /* the folder above Roms/ (most have none) */
     char pre[PATH_MAX]; snprintf(pre, sizeof pre, "%s", sc + strlen(dir) + 1);
     *strstr(pre, "Roms/PORTS/Shortcuts/") = 0;
-    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    /* the launcher goes into the game's folder: the script follower splits on spaces, so no cd */
+    snprintf(out, cap, "%s/%sRoms/PORTS/Games/%s/.magiceyes-launch.gpe", dir, pre, gdir);
     if (!(f = fopen(out, "w"))) return 0;
-    fprintf(f, "#!/bin/sh\ncd \"%sRoms/PORTS/Games/%s\"\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
-            pre, gdir, exe, args[0] ? " " : "", args);
+    fprintf(f, "#!/bin/sh\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n", exe, args[0] ? " " : "", args);
     fclose(f);
     core_log(RETRO_LOG_INFO, "portux: Miyoo Mini port %s: %sRoms/PORTS/Games/%s/%s %s\n", base, pre, gdir, exe, args);
     return 1;
@@ -811,10 +811,9 @@ static int mm_prepare(const char *zip, const char *cache_root, char *out, size_t
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     mz_zip_reader_end(&z);
-    snprintf(out, cap, "%s/.magiceyes-launch.gpe", dir);
+    snprintf(out, cap, "%s/Roms/PORTS/Games/%s/.magiceyes-launch.gpe", dir, gdir);
     if (!(f = fopen(out, "w"))) return 0;
-    fprintf(f, "#!/bin/sh\ncd \"Roms/PORTS/Games/%s\"\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n",
-            gdir, exe, args[0] ? " " : "", args);
+    fprintf(f, "#!/bin/sh\nexport LD_LIBRARY_PATH=./lib:$LD_LIBRARY_PATH\n./%s%s%s\n", exe, args[0] ? " " : "", args);
     fclose(f);
     core_log(RETRO_LOG_INFO, "portux: Miyoo Mini port %s: Roms/PORTS/Games/%s/%s %s\n", base, gdir, exe, args);
     return 1;
