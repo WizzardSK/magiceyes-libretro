@@ -406,7 +406,7 @@ void deliver_signals(void) {
         t->tid, t->has_sigsave, (unsigned long long)t->sig_pending,
         (unsigned long long)t->sig_blocked,
         (unsigned long long)(t->sig_pending & ~t->sig_blocked));
-    if (!t || t->has_sigsave) return;
+    if (!t || t->has_sigsave >= ME_SIGFRAMES) return;
     uint64_t deliv = t->sig_pending & ~t->sig_blocked;
     if (!deliv) return;
     int sig = 0;
@@ -416,8 +416,17 @@ void deliver_signals(void) {
     if (g_siglog) fprintf(stderr, "SIG t%d deliver sig=%d handler=%08x%s\n",
         t->tid, sig, h, (h == 0 || h == 1) ? " -> DROP (SIG_DFL/IGN)" : "");
     if (h == 0 || h == 1) return;               /* SIG_DFL / SIG_IGN: drop */
-    for (int i = 0; i < g_nsregs; i++) t->sigsave[i] = gread(g_sregs[i]);
-    t->has_sigsave = 1;
+    int d = t->has_sigsave;
+    for (int i = 0; i < g_nsregs; i++) t->sigsave[d][i] = gread(g_sregs[i]);
+    /* the frame keeps the mask to restore (sigsuspend's own while it waited); the handler runs
+       with the signal and its sa_mask blocked, as the kernel does */
+    if (t->susp_active) { t->sigmask_frame[d] = t->susp_oldmask; t->susp_active = 0; }
+    else t->sigmask_frame[d] = t->sig_blocked;
+    t->sigmask_valid[d] = 1;
+    t->sig_blocked |= g_sigact[sig].mask;
+    if (!(g_sigact[sig].flags & 0x40000000u /* SA_NODEFER */)) t->sig_blocked |= 1ULL << (sig - 1);
+    t->sig_blocked &= ~((1ULL << 8) | (1ULL << 18));   /* SIGKILL, SIGSTOP */
+    t->has_sigsave = d + 1;
     if (g_arch == ME_ARCH_MIPS) mips_enter_handler(h, sig);
     else {
         gwrite(UC_ARM_REG_R0, (uint32_t)sig);

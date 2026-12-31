@@ -346,6 +346,7 @@ enum { BLK_NONE = 0, BLK_FUTEX, BLK_SIG };
                                     (Also un-aliases it from the dirfd range: it used to be
                                     0x30000001 = DIRFD_BASE+1.) */
 
+#define ME_SIGFRAMES 4   /* nested signal handler frames per thread (Boehm GC: the restart signal arrives inside the suspend handler) */
 struct thread {
     uc_engine *uc;          /* this guest thread's CPU */
     pthread_t th;           /* host thread (0 for the main thread) */
@@ -356,7 +357,9 @@ struct thread {
     uint64_t sigwait_set;   /* the signals it waits for in rt_sigtimedwait (0 = none) */
     uint32_t fx_wait;       /* the futex word it is blocked on in FUTEX_WAIT (0 = none) */
     int32_t  sig_code[65];  /* si_code of each pending signal: SI_USER (kill) or SI_TKILL (tkill/tgkill) */
-    uint32_t sigsave[40];   /* g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
+    uint32_t sigsave[ME_SIGFRAMES][40];   /* per handler frame (has_sigsave = depth): g_sregs (ARM r0..r15 + cpsr; MIPS r0..r31, pc, hi, lo), restored by (rt_)sigreturn */
+    uint64_t sigmask_frame[ME_SIGFRAMES]; /* the mask (rt_)sigreturn puts back, as the kernel keeps it in the frame */
+    int sigmask_valid[ME_SIGFRAMES];      /* 0 for a frame loaded from an old savestate */
     int enoent_streak;      /* consecutive failed opens -> back off (music worker) */
     uint32_t last_pc;       /* diagnostics */
     /* Syscall-in-flight record, filled on every SVC entry (intr_cb) and cleared on return. Two

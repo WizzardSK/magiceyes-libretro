@@ -249,8 +249,8 @@ static void cpu_save(struct sbuf *b, int idx, struct thread *t) {
     sb_u64(b, restart ? t->susp_oldmask : t->sig_blocked);
     sb_u64(b, t->susp_oldmask);
     sb_u32(b, (uint32_t)(restart ? 0 : t->susp_active));
-    sb_u32(b, (uint32_t)t->has_sigsave);
-    for (int i = 0; i < 17; i++) sb_u32(b, t->sigsave[i]);
+    sb_u32(b, (uint32_t)(t->has_sigsave > 0));   /* the outermost frame (the format has one) */
+    for (int i = 0; i < 17; i++) sb_u32(b, t->sigsave[0][i]);
     sb_u32(b, (uint32_t)t->enoent_streak);
     sb_u32(b, t->last_pc);
     for (int i = 0; i < 8; i++) sb_f64(b, t->fpa[i]);
@@ -725,7 +725,7 @@ uint32_t engine_restore_state_apply(const char *path) {
         t->sig_pending = rc->sig_pending; t->sig_blocked = rc->sig_blocked;
         t->susp_oldmask = rc->susp_oldmask;
         t->susp_active = rc->susp_active; t->has_sigsave = rc->has_sigsave;
-        memcpy(t->sigsave, rc->sigsave, sizeof t->sigsave);
+        memcpy(t->sigsave[0], rc->sigsave, sizeof rc->sigsave); t->sigmask_valid[0] = 0;
         t->enoent_streak = rc->enoent_streak;
         t->last_pc = rc->last_pc;
         memcpy(t->fpa, rc->fpa, sizeof t->fpa);

@@ -2549,8 +2549,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 119:  /* sigreturn */
     case 173: { /* rt_sigreturn: restore the pre-handler register state */
         struct thread *t = g_self;
-        if (t->has_sigsave) { for (int i = 0; i < g_nsregs; i++) gwrite(g_sregs[i], t->sigsave[i]);
-                              t->has_sigsave = 0; }
+        if (t->has_sigsave) { int d = --t->has_sigsave;
+                              for (int i = 0; i < g_nsregs; i++) gwrite(g_sregs[i], t->sigsave[d][i]);
+                              if (t->sigmask_valid[d]) t->sig_blocked = t->sigmask_frame[d]; }
         if (t->susp_active) { t->sig_blocked = t->susp_oldmask; t->susp_active = 0; }
         g_setpc = 1;   /* PC/regs restored; don't let intr_cb clobber R0 */
         return 0;
@@ -2701,12 +2702,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                     if ((w >= 0x8000 && w < 0x100000) || (w >= 0x40000000 && w < 0x41000000) || (w >= 0x71000000 && w < 0x71100000)) { fprintf(stderr, " %08x", w); shown++; } }
                 fprintf(stderr, "\n"); } }
             long fr = futex_wait(a0, a2, have ? &abst : NULL);      /* FUTEX_WAIT[_BITSET] */
-            if (fr == -4 && g_self && !g_self->has_sigsave) {
+            if (fr == -4 && g_self && g_self->has_sigsave < ME_SIGFRAMES) {
+                int d0 = g_self->has_sigsave;
                 /* interrupted by a signal (futex_wait): run its handler now, returning EINTR
                    to the wait once it is done, as the kernel does on the way out of the syscall */
                 if (g_arch == ME_ARCH_MIPS) mips_set_sysret(-4); else gwrite(UC_ARM_REG_R0, (uint32_t)-4);
                 deliver_signals();
-                if (g_self->has_sigsave) { g_setpc = 1; return 0; }
+                if (g_self->has_sigsave > d0) { g_setpc = 1; return 0; }
             }
             return fr;
         }
@@ -2843,7 +2845,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 72:    /* sigsuspend (old) */
     case 179: { /* rt_sigsuspend(mask, size) — block until a deliverable signal arrives */
         struct thread *t = g_self;
-        int entered_in_handler = t->has_sigsave;
+        int depth0 = t->has_sigsave;
         t->susp_oldmask = t->sig_blocked; t->susp_active = 1;
         if (nr == 179 && a0) { uint64_t m = 0; uc_mem_read(g_uc, a0, &m, 8); t->sig_blocked = m; }
         else if (nr == 72) t->sig_blocked = a0;
@@ -2860,11 +2862,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             if (g_arch == ME_ARCH_MIPS) mips_set_sysret(-4 /*EINTR*/);
             else gwrite(UC_ARM_REG_R0, (uint32_t)-4 /*EINTR*/);
             deliver_signals();
-            if (t->has_sigsave && !entered_in_handler) break;  /* handler frame pushed;
-                                                                  sigreturn restores the mask */
-            if (entered_in_handler || g_exit) {
-                /* nested sigsuspend inside a handler frame (our single-slot sigsave can't
-                   stack another) or teardown: no sigreturn will restore for us -- do it here. */
+            if (t->has_sigsave > depth0) break;  /* handler frame pushed; its sigreturn restores
+                                                    the pre-suspend mask (kept in the frame) */
+            if (depth0 >= ME_SIGFRAMES || g_exit) {
+                /* no room for another frame, or teardown: no sigreturn will restore for us. */
                 t->sig_blocked = t->susp_oldmask; t->susp_active = 0;
                 break;
             }
