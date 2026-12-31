@@ -159,6 +159,14 @@ static SDL_PixelFormat *make_format(int depth, Uint32 R, Uint32 G, Uint32 B, Uin
         f->palette->ncolors = 256;
         f->palette->colors = (SDL_Color *)calloc(256, sizeof(SDL_Color));
     }
+    /* no masks on a direct-colour depth: SDL 1.2's defaults (SDL_AllocFormat), 565 at 16 bits,
+       else 888. Without them every colour mapped to 0: Zelda Solarus' SDL_CreateRGBSurface(...,
+       16, 0, 0, 0, 0) canvases stayed black under its text */
+    if (depth > 8 && !R && !G && !B) {
+        if (depth == 15) { R = 0x7C00; G = 0x03E0; B = 0x001F; }
+        else if (depth == 16) { R = 0xF800; G = 0x07E0; B = 0x001F; }
+        else { R = 0x00FF0000; G = 0x0000FF00; B = 0x000000FF; }
+    }
     f->Rmask = R; f->Gmask = G; f->Bmask = B; f->Amask = A;
     calc_shift_loss(R, &f->Rshift, &f->Rloss);
     calc_shift_loss(G, &f->Gshift, &f->Gloss);
