@@ -304,6 +304,7 @@ extern me_egl_t eglGetCurrentDisplay(void) __attribute__((weak));
 extern me_egl_t eglGetCurrentSurface(int) __attribute__((weak));
 extern void *eglGetProcAddress(const char *) __attribute__((weak));
 static void push_event(const SDL_Event *e);
+static int dev_orsay(void);
 static int g_gl_attr[32];
 static void sdl_gl_context(void) {
     if (!eglGetDisplay || !eglCreateContext || (eglGetCurrentContext && eglGetCurrentContext())) return;
@@ -329,6 +330,10 @@ void *SDL_GL_GetProcAddress(const char *name) { return eglGetProcAddress ? eglGe
 /* the GLES SDL's own names for them */
 void *SDL_GLES_GetProcAddress(const char *name) { return SDL_GL_GetProcAddress(name); }
 int SDL_GLES_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
+/* Samsung's SDL on the Orsay TVs: SDL_SetVideoMode makes the context, the game asks for ES 2
+   afterwards and swaps with its own name */
+int SDL_GLES_SetAttribute(int attr, int value) { (void)attr; (void)value; return 0; }
+void SDL_GLES_SwapBuffers(void) { SDL_GL_SwapBuffers(); }
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
 static int g_rot180;   /* Miyoo Mini double-buffered screen: drawn upside down */
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
@@ -355,6 +360,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     else
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
+    if (dev_orsay() && g_shm) { g_shm->width = 960; g_shm->height = 540; }   /* 1920x1080 halved (glpass) */
     {   /* Miyoo Mini: the panel is mounted upside down; a 16bpp double-buffered screen is drawn
            turned for it (Hydra Castle Labyrinth), 32bpp ones and the rest are not (Hocoslamfy, Man20s) */
         const char *dv = getenv("MAGICEYES_DEVICE");
@@ -363,7 +369,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x%s\n", w, h, bpp, (unsigned)flags, g_rot180 ? " (turned)" : "");
     /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
        (BeastieWorker): without it the game drew into no context and stayed black */
-    if (flags & 0x00000042) sdl_gl_context();
+    if (dev_orsay() && (flags & 0x00000008)) g_gl_attr[17] = 2;   /* Samsung's SDL_OPENGLES: an ES 2 context */
+    if (flags & 0x00000042 || (dev_orsay() && (flags & 0x00000008))) sdl_gl_context();
     {   /* Maemo/MeeGo: the window just mapped, so real SDL queues it gaining focus and an expose;
            Chromono (N9) waits in SDL_WaitEvent for being active before it draws */
         const char *dv = getenv("MAGICEYES_DEVICE");
@@ -994,6 +1001,35 @@ static Sint16 caanoo_axis(int axis) {
     return 0;
 }
 
+/* Samsung Smart TV (MAGICEYES_DEVICE=orsay): the games draw at 1920x1080 and read the pointer
+   remote as the SDL mouse; the core shows the picture halved, so the pointer is doubled here */
+static int dev_orsay(void) {
+    static int v = -1;
+    if (v < 0) { const char *d = getenv("MAGICEYES_DEVICE"); v = d && !strcmp(d, "orsay"); }
+    return v;
+}
+#define ORSAY_SCALE(v) (dev_orsay() ? (v) * 2 : (v))
+/* the remote's keys: Samsung's SDL puts them past SDL 1.2's SDLK_LAST (SDLK_REMOTE_*) */
+static void pump_orsay_keys(unsigned b) {
+    static const struct { int bit, sym; } map[] = {
+        { GP2X_A, 354 },        /* SDLK_REMOTE_ENTER */
+        { GP2X_B, 345 },        /* SDLK_REMOTE_RETURN */
+        { GP2X_START, 354 },
+        { GP2X_SELECT, 346 },   /* SDLK_REMOTE_EXIT */
+        { GP2X_UP, SDLK_UP }, { GP2X_DOWN, SDLK_DOWN }, { GP2X_LEFT, SDLK_LEFT }, { GP2X_RIGHT, SDLK_RIGHT } };
+    static unsigned prev;
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) {
+        unsigned m = 1u << map[i].bit;
+        if (((b ^ prev) & m) == 0) continue;
+        SDL_Event e; memset(&e, 0, sizeof e);
+        e.type = (b & m) ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.state = (Uint8)((b & m) ? SDL_PRESSED : SDL_RELEASED);
+        e.key.keysym.sym = (SDLKey)map[i].sym;
+        push_event(&e);
+    }
+    prev = b;
+}
+
 /* ---- OpenPandora keyboard ---------------------------------------------------
    Pandora games read the controls as KEYS, the way the device's keyboard driver reports them:
    the d-pad as the cursor keys, A/B/X/Y as Home/End/PageDown/PageUp, L/R as RShift/RCtrl,
@@ -1118,7 +1154,7 @@ static void pump(void) {
     /* touchscreen -> SDL mouse events (Caanoo games read the resistive panel as the SDL mouse).
        The viewer writes touch_x/y (guest pixels) + touch_down. */
     { static int px = -1, py = -1, pd = 0;
-      int tx = g_shm->touch_x, ty = g_shm->touch_y, td = g_shm->touch_down ? 1 : 0;
+      int tx = ORSAY_SCALE(g_shm->touch_x), ty = ORSAY_SCALE(g_shm->touch_y), td = g_shm->touch_down ? 1 : 0;
       if (tx != px || ty != py) {
           SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION;
           e.motion.x = (Uint16)tx; e.motion.y = (Uint16)ty;
@@ -1136,6 +1172,7 @@ static void pump(void) {
     }
     unsigned int b = g_shm->buttons, changed = b ^ g_prev_buttons, i;
     if (dev_pandora()) pump_pandora_keys(b);
+    if (dev_orsay()) pump_orsay_keys(b);
     if (joymap_caanoo()) {
         /* analog-stick motion events from the d-pad bits */
         static Sint16 ax = 0, ay = 0;
@@ -1305,7 +1342,7 @@ int SDL_SYS_JoystickUsbDisconnect(SDL_Joystick *j) { (void)j; return 0; }
 
 /* ------------------------------------------------------------------ mouse */
 Uint8 SDL_GetMouseState(int *x, int *y) {
-    if (g_shm) { if (x) *x = g_shm->touch_x; if (y) *y = g_shm->touch_y;
+    if (g_shm) { if (x) *x = ORSAY_SCALE(g_shm->touch_x); if (y) *y = ORSAY_SCALE(g_shm->touch_y);
                  return (Uint8)(g_shm->touch_down ? SDL_BUTTON_LMASK : 0); }
     if (x) *x = 0; if (y) *y = 0; return 0;
 }

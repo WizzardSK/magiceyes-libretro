@@ -819,6 +819,68 @@ static int mm_prepare(const char *zip, const char *cache_root, char *out, size_t
     return 1;
 }
 
+/* ---- Samsung Smart TV (Orsay) native app ----
+   The app as Samsung's store shipped it, a zip: config.xml (<contents>libmain.so</contents>),
+   libmain.so, game.so and the data. Unpacked into cache/orsay/<name> once (again when the zip
+   changes); orsayrun (rootfs-eabi/pandora, guest/src/fakeorsay.c) is copied beside game.so and
+   runs it as the TV's libmain does: Game_Main(app folder, UDN). out = orsayrun's copy. */
+static int orsay_prepare(const char *zip, const char *cache_root, const char *sysroot, char *out, size_t cap) {
+    mz_zip_archive z; memset(&z, 0, sizeof z);
+    if (!mz_zip_reader_init_file(&z, zip, 0)) return 0;
+    mz_zip_archive_file_stat fs;
+    char pre[PATH_MAX] = ""; int found = 0;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z) && !found; i++) {
+        if (!mz_zip_reader_file_stat(&z, i, &fs) || fs.m_is_directory) continue;
+        size_t n = strlen(fs.m_filename);
+        if (n < 7 || strcmp(fs.m_filename + n - 7, "game.so") || (n > 7 && fs.m_filename[n - 8] != '/')) continue;
+        snprintf(pre, sizeof pre, "%.*s", (int)(n - 7), fs.m_filename);
+        char cx[PATH_MAX]; snprintf(cx, sizeof cx, "%sconfig.xml", pre);
+        if (mz_zip_reader_locate_file(&z, cx, NULL, 0) >= 0) found = 1;
+    }
+    if (!found || strstr(pre, "..")) { mz_zip_reader_end(&z); return 0; }
+    const char *base = strrchr(zip, '/'); base = base ? base + 1 : zip;
+    char dir[PATH_MAX], stamp[PATH_MAX], want[64], have[64] = "";
+    snprintf(dir, sizeof dir, "%s/orsay/%s", cache_root, base);
+    if (has_ext(dir, "zip")) dir[strlen(dir) - 4] = 0;
+    struct stat zs; stat(zip, &zs);
+    snprintf(want, sizeof want, "%lld %lld", (long long)zs.st_size, (long long)zs.st_mtime);
+    snprintf(stamp, sizeof stamp, "%s/.magiceyes-orsay", dir);
+    FILE *f = fopen(stamp, "r");
+    if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); }
+    if (strcmp(have, want)) {
+        core_log(RETRO_LOG_INFO, "portux: unpacking %s\n", zip);
+        me_mkdirs(dir);
+        size_t pl = strlen(pre);
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+            if (!mz_zip_reader_file_stat(&z, i, &fs)) continue;
+            if (strncmp(fs.m_filename, pre, pl) || strstr(fs.m_filename, "..")) continue;
+            char op[PATH_MAX]; snprintf(op, sizeof op, "%s/%s", dir, fs.m_filename + pl);
+            if (fs.m_is_directory) { me_mkdirs(op); continue; }
+            char pd[PATH_MAX]; snprintf(pd, sizeof pd, "%s", op);
+            char *s2 = strrchr(pd, '/'); if (s2) { *s2 = 0; me_mkdirs(pd); }
+            if (!mz_zip_reader_extract_to_file(&z, i, op, 0)) core_log(RETRO_LOG_WARN, "portux: could not unpack %s\n", fs.m_filename);
+        }
+        if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
+    }
+    mz_zip_reader_end(&z);
+    /* orsayrun, copied every start (a newer runtime replaces it) */
+    char src[PATH_MAX];
+    join_path(src, sizeof src, sysroot, "rootfs-eabi/pandora/orsayrun");
+    snprintf(out, cap, "%s/orsayrun", dir);
+    FILE *in = fopen(src, "rb"), *o = in ? fopen(out, "wb") : NULL;
+    if (!in || !o) {
+        if (in) fclose(in);
+        core_log(RETRO_LOG_ERROR, "portux: %s is missing: the EABI runtime (portux_rootfs-eabi.zip) is too old for Samsung TV apps\n", src);
+        return 0;
+    }
+    char buf[65536]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, o);
+    fclose(in); fclose(o);
+    chmod(out, 0755);
+    core_log(RETRO_LOG_INFO, "portux: Samsung Smart TV app %s\n", base);
+    return 1;
+}
+
 /* value of attribute `name` inside the first <tag ...> element of xml, or "" */
 static void xml_attr(const char *xml, const char *tag, const char *name, char *out, size_t cap) {
     out[0] = 0;
@@ -1689,6 +1751,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         join_path(cache, sizeof cache, saveroot, "cache");
         if (mm_prepare(gpath, cache, content_path, sizeof content_path)) {
             me_setenv("MAGICEYES_DEVICE", "miyoomini");
+            pnd_device_set = 1;
+        }
+        else if (has_ext(gpath, "zip") && orsay_prepare(gpath, cache, sysroot, content_path, sizeof content_path)) {
+            me_setenv("MAGICEYES_DEVICE", "orsay");
             pnd_device_set = 1;
         }
     }

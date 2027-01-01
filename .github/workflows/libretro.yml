@@ -144,6 +144,8 @@ jobs:
           mkdir -p eabi/rootfs-eabi/pandora && cp pandora-libSDL-1.2.so.0 eabi/rootfs-eabi/pandora/libSDL-1.2.so.0
           # ... and EGL/GLES on the host GPU plus an X11 stand-in (engine: host/engine/glpass.c)
           cp pandora-gl/lib* eabi/rootfs-eabi/pandora/
+          # Samsung Smart TV apps: the TV's libmain as a program (engine: rootfs-eabi/pandora)
+          cp pandora-gl/orsayrun eabi/rootfs-eabi/pandora/
           # LeapFrog Didj: its GLES library as glpass (engine: rootfs-eabi/didj)
           mkdir -p eabi/rootfs-eabi/didj && cp pandora-gl/didj/* eabi/rootfs-eabi/didj/
           # MeeGo Harmattan (N9): the hard-float X11 stand-in and EGL/GLES (engine: rootfs-eabi/meego)

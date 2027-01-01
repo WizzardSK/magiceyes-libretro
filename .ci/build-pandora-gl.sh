@@ -50,12 +50,31 @@ done
 cc -Wl,-soname,libvorbisfile.so.3 -o "$OUT/libvorbisfile.so.3" "$REPO/guest/src/fakevorbisfile.c"
 # webOS PDK games: the Palm Development Library (guest/src/fakepdl.c)
 cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
+# Samsung Smart TV (Orsay) apps: liborsay.so (the TV's GPlayer input singletons), orsayrun (the
+# TV's libmain: dlopens game.so, calls Game_Main; guest/src/fakeorsay.c), and the unversioned SDL
+# sonames Samsung's libmain.so needs, as libraries that only need rootfs-eabi's and our SDL
+cc -Wl,-soname,liborsay.so -o "$OUT/liborsay.so" "$REPO/guest/src/fakeorsay.c"
+$CC -O2 -std=gnu99 -D_GNU_SOURCE -DORSAY_MAIN -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector \
+   --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" -L "$OUT" \
+   -nostdinc -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
+   -Wl,--no-as-needed -o "$OUT/orsayrun" "$REPO/guest/src/fakeorsay.c" -lorsay -ldl
+readelf -l "$OUT/orsayrun" | grep -q "ld-linux.so.3" || { echo "orsayrun: wrong interpreter"; exit 1; }
+mkdir -p "$W/stub"
+for so in libSDL-1.2.so.0 libpng12.so.0 libSDL_mixer-1.2.so.0 libSDL_net-1.2.so.0 libSDL_ttf-2.0.so.0; do
+  cc -Wl,-soname,$so -o "$W/stub/$so" "$W/empty.c"
+done
+orsay_so(){ local so=$1; shift; cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$W/stub" "$@"; }
+orsay_so libSDL.so -l:libSDL-1.2.so.0
+orsay_so libSDL_image.so -l:libSDL-1.2.so.0 -l:libpng12.so.0   # IMG_* are in our SDL; game.so takes png_* from here
+orsay_so libSDL_mixer.so -l:libSDL_mixer-1.2.so.0
+orsay_so libSDL_net.so -l:libSDL_net-1.2.so.0
+orsay_so libSDL_ttf.so -l:libSDL_ttf-2.0.so.0
 # libXext (MIT-SHM) and libXxf86vm: what games want of them is in our libX11; the firmware's would
 # need the real one's internals
 for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$OUT" -l:libX11.so.6
 done
-for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so "$OUT"/libvorbisfile.so.3; do
+for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so "$OUT"/libvorbisfile.so.3 "$OUT"/liborsay.so "$OUT"/orsayrun; do
   bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
         | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
   [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }

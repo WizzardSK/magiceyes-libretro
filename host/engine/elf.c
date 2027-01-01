@@ -107,6 +107,7 @@ static uint32_t load_interp(const char *guest_interp) {
    failure (bad path/format) so the caller can go idle instead of killing the GUI process. */
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
+int g_orsay = 0;
 int g_maemo = 0;
 int g_zaurus = 0;
 int g_meego = 0, g_sailfish = 0;    /* MeeGo Harmattan (Nokia N9): Maemo's device on the phone's own hard-float rootfs (fw/meego) */   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
@@ -173,7 +174,7 @@ uint32_t load_elf(const char *path) {
         if (eq_ci(envdev, "miyoomini")) dev = 7;
         else if (eq_ci(envdev, "funkey")) dev = 6;
         else if (eq_ci(envdev, "miyoo") || eq_ci(envdev, "didj") || eq_ci(envdev, "lexplorer") || eq_ci(envdev, "lgs") || eq_ci(envdev, "lpad2") || eq_ci(envdev, "lpad")) dev = 5;   /* the Didj: Miyoo's model, its own fw dir */
-        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego") || eq_ci(envdev, "sailfish")) dev = 3;
+        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "orsay") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego") || eq_ci(envdev, "sailfish")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200") || eq_ci(envdev, "zaurus")) dev = 0;
@@ -212,6 +213,7 @@ uint32_t load_elf(const char *path) {
     }
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
+    g_orsay = dev == 3 && envdev && eq_ci(envdev, "orsay");
     /* Sailfish OS (Jolla): MeeGo's successor, taken the MeeGo way (its own rootfs, hard-float
        stand-ins, Maemo's D-Bus and paths), from fw/sailfish and rootfs-eabi/sailfish */
     g_sailfish = dev == 3 && envdev && eq_ci(envdev, "sailfish");

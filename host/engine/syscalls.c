@@ -759,6 +759,11 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     /* FunKey S: the user partition, HOME (games keep their saves and data there: sdlretro's
        system dir, VVVVVV's data.zip): the game's own dir, its writes in the save overlay */
     else if (g_device == 6 && !strncmp(guest, "/mnt/FunKey", 11) && (guest[11] == 0 || guest[11] == '/')) rest = guest + 11;
+    else if (g_orsay) {
+        /* Samsung Smart TV: the app's folder is /dtv (libmain's game.so) and its writable
+           partitions /mtd_* (saves, downloads): all the game's folder, writes in the save overlay */
+        if ((!strncmp(guest, "/dtv", 4) && (guest[4] == 0 || guest[4] == '/')) || !strncmp(guest, "/mtd_", 5)) rest = guest;
+    }
     else if (g_webos) {
         /* webOS: the app is installed at /usr/palm/applications/<id> (unpacked under the game's
            folder, so the whole path goes there), its files on the USB drive /media/internal */

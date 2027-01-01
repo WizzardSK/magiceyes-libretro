@@ -332,6 +332,25 @@ static void present(struct gsurf *s) {
             return;
         }
         uint16_t *dst = (uint16_t *)g_shm->pixels;
+        if (s->w > GP2XSHM_MAXW || s->h > GP2XSHM_MAXH) {
+            /* larger than the frame buffer (Orsay's 1920x1080): shrunk by a whole factor, each
+               pixel the average of its k x k block */
+            int k = (s->w + GP2XSHM_MAXW - 1) / GP2XSHM_MAXW, kh = (s->h + GP2XSHM_MAXH - 1) / GP2XSHM_MAXH;
+            if (kh > k) k = kh;
+            w = s->w / k; h = s->h / k;
+            for (int y = 0; y < h; y++) {
+                uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
+                for (int x = 0; x < w; x++) {
+                    unsigned r = 0, g = 0, b = 0;
+                    for (int j = 0; j < k; j++) {
+                        const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - (y * k + j)) * s->w + (size_t)x * k);
+                        for (int i = 0; i < k; i++, p += 4) { r += p[0]; g += p[1]; b += p[2]; }
+                    }
+                    r /= (unsigned)(k * k); g /= (unsigned)(k * k); b /= (unsigned)(k * k);
+                    d[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                }
+            }
+        } else
         for (int y = 0; y < h; y++) {
             const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - y) * s->w);
             uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
@@ -411,7 +430,7 @@ static uint32_t egl_call(int op, const uint32_t *a) {
     }
     case EGLP_CreateWindowSurface: {
         if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
-        int id = new_surface(screen_w(), screen_h());
+        int id = g_orsay ? new_surface(1920, 1080) : new_surface(screen_w(), screen_h());   /* the TV's screen, shown halved */
         if (glp_log()) fprintf(stderr, "[glpass] window surface %d: %dx%d\n", id, screen_w(), screen_h());
         return (uint32_t)id;
     }
