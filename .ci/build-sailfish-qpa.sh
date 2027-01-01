@@ -35,6 +35,17 @@ $CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vf
   -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -l:libEGL.so.1 -l:libGLESv2.so.2 -l:libfontconfig.so.1 -l:libfreetype.so.6 \
   -l:libglib-2.0.so.0 -l:libpthread.so.0 \
   -L "/usr/arm-linux-gnueabihf/lib"
+# the svg image format plugin (guest/src/qportux_svg.cpp), found through QT_PLUGIN_PATH=/usr/lib/portux-qpa
+python3 "$REPO/.ci/qpa_meta.py" "$W/qportux_svg_meta.h" org.qt-project.Qt.QImageIOHandlerFactoryInterface SvgPlugin svg svgz
+mkdir -p "$OUT/imageformats"
+$CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16 \
+  --sysroot="$T" -isystem "$GXX" -isystem "$GXX/arm-linux-gnueabihf" \
+  -I "$W" -I "$Q" -I "$Q/QtCore" -I "$Q/QtGui" -I "$Q/QtSvg" -I "$T/usr/include" \
+  -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB -DQT_SVG_LIB \
+  -Wl,-soname,libqportuxsvg.so -o "$OUT/imageformats/libqportuxsvg.so" "$REPO/guest/src/qportux_svg.cpp" \
+  -L "$T/usr/lib" -L "$T/lib" -Wl,--no-undefined -Wl,--as-needed \
+  -l:libQt5Svg.so.5 -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -L "/usr/arm-linux-gnueabihf/lib"
+readelf -d "$OUT/imageformats/libqportuxsvg.so" | grep -E "NEEDED|SONAME"
 readelf -d "$OUT/libqportux.so" | grep -E "NEEDED|SONAME"
 # what the phone's libstdc++ (6.0.32) and glibc (2.41) do not have
 bad=$(readelf -W --dyn-syms "$OUT/libqportux.so" | awk '$7=="UND"{print $8}' \

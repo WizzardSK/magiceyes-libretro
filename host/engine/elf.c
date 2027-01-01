@@ -286,7 +286,7 @@ uint32_t setup_stack(int argc, char **argv) {
        a std::string ctor aborts before the first frame (openglad2x: "basic_string::_S_construct
        NULL not valid"). These mirror what the GP2X firmware exports; harmless to games that ignore
        env. */
-    const char *envs[28]; int nenv = 0;
+    const char *envs[32]; int nenv = 0;
     static char envbuf[28][1024];  /* LD_LIBRARY_PATH can carry launcher + script runtime dirs */
     {   /* HOME and XDG dirs from the launcher script (g_script_env) replace the baseline */
         int home = 0;
@@ -320,6 +320,8 @@ uint32_t setup_stack(int argc, char **argv) {
     if (g_sailfish) {
         envs[nenv++] = "QT_QPA_PLATFORM=portux";
         envs[nenv++] = "QT_QPA_PLATFORM_PLUGIN_PATH=/usr/lib/portux-qpa";
+        /* our svg image format plugin (imageformats/ there): the phone's is not in the SDK target */
+        envs[nenv++] = "QT_PLUGIN_PATH=/usr/lib/portux-qpa";
         envs[nenv++] = "XDG_RUNTIME_DIR=/tmp";
         /* QML's V4 JIT writes Thumb code and flushes it, and the type loader thread that
            compiles the app's QML never got through it (the main thread waited on it forever,
