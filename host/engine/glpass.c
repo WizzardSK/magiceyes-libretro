@@ -48,6 +48,7 @@ static size_t pixels_len(int w, int h, unsigned format, unsigned type) {
     size_t row = ((size_t)w * bpp + (size_t)t_unpack - 1) / (size_t)t_unpack * (size_t)t_unpack;
     return row * (size_t)(h - 1) + (size_t)w * bpp;
 }
+static int g_orsay_vpw, g_orsay_vph;   /* Samsung Smart TV: the largest viewport at 0,0 the game set */
 /* the uploads whose data pointer may need covering: set the override before the call */
 static void glp_cover_call(uint32_t op, const uint32_t *a) {
     t_ovr_g = 0; t_ovr_h = NULL;
@@ -335,10 +336,14 @@ static void present(struct gsurf *s) {
     GetIntegerv(0x8CA6, &fbo);                              /* GL_FRAMEBUFFER_BINDING */
     if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, 0);
     GetIntegerv(0x0D05, &pack); PixelStorei(0x0D05, 4);    /* GL_PACK_ALIGNMENT */
-    int w = s->w < GP2XSHM_MAXW ? s->w : GP2XSHM_MAXW, h = s->h < GP2XSHM_MAXH ? s->h : GP2XSHM_MAXH;
+    /* Samsung Smart TV: the part of the screen the game draws in, the largest viewport at 0,0 it
+       set (Cyberbike's language screen: 960x540 of the 1920x1080 surface) */
+    int sw = s->w, sh = s->h;
+    if (g_orsay && g_orsay_vpw >= 320 && g_orsay_vph >= 180 && g_orsay_vpw <= sw && g_orsay_vph <= sh) { sw = g_orsay_vpw; sh = g_orsay_vph; }
+    int w = sw < GP2XSHM_MAXW ? sw : GP2XSHM_MAXW, h = sh < GP2XSHM_MAXH ? sh : GP2XSHM_MAXH;
     if (!s->rb) s->rb = malloc((size_t)s->w * s->h * 4);
     if (s->rb) {
-        ReadPixels(0, 0, s->w, s->h, 0x1908, 0x1401, s->rb);   /* GL_RGBA, GL_UNSIGNED_BYTE */
+        ReadPixels(0, 0, sw, sh, 0x1908, 0x1401, s->rb);   /* GL_RGBA, GL_UNSIGNED_BYTE */
         if (g_lf_open) {   /* LF1000 (Didj): the frame is the 3D layer, composited with the others */
             int vp[4] = {0, 0, 0, 0};
             GetIntegerv(0x0BA2, vp);                        /* GL_VIEWPORT: where the game drew */
@@ -348,18 +353,18 @@ static void present(struct gsurf *s) {
             return;
         }
         uint16_t *dst = (uint16_t *)g_shm->pixels;
-        if (s->w > GP2XSHM_MAXW || s->h > GP2XSHM_MAXH) {
+        if (sw > GP2XSHM_MAXW || sh > GP2XSHM_MAXH) {
             /* larger than the frame buffer (Orsay's 1920x1080): shrunk by a whole factor, each
                pixel the average of its k x k block */
-            int k = (s->w + GP2XSHM_MAXW - 1) / GP2XSHM_MAXW, kh = (s->h + GP2XSHM_MAXH - 1) / GP2XSHM_MAXH;
+            int k = (sw + GP2XSHM_MAXW - 1) / GP2XSHM_MAXW, kh = (sh + GP2XSHM_MAXH - 1) / GP2XSHM_MAXH;
             if (kh > k) k = kh;
-            w = s->w / k; h = s->h / k;
+            w = sw / k; h = sh / k;
             for (int y = 0; y < h; y++) {
                 uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
                 for (int x = 0; x < w; x++) {
                     unsigned r = 0, g = 0, b = 0;
                     for (int j = 0; j < k; j++) {
-                        const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - (y * k + j)) * s->w + (size_t)x * k);
+                        const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(sh - 1 - (y * k + j)) * sw + (size_t)x * k);
                         for (int i = 0; i < k; i++, p += 4) { r += p[0]; g += p[1]; b += p[2]; }
                     }
                     r /= (unsigned)(k * k); g /= (unsigned)(k * k); b /= (unsigned)(k * k);
@@ -368,7 +373,7 @@ static void present(struct gsurf *s) {
             }
         } else
         for (int y = 0; y < h; y++) {
-            const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(s->h - 1 - y) * s->w);
+            const uint8_t *p = (const uint8_t *)(s->rb + (size_t)(sh - 1 - y) * sw);
             uint16_t *d = dst + (size_t)y * GP2XSHM_MAXW;
             for (int x = 0; x < w; x++, p += 4)
                 d[x] = (uint16_t)(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
@@ -679,6 +684,12 @@ long glp_syscall(uint32_t op, uint32_t argp) {
     }
     BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
     if (op < GLP_NOPS) glp_cover_call(op, a);
+    if (op == GLP_glViewport && g_orsay && a[0] == 0 && a[1] == 0 && (int)a[2] > g_orsay_vpw && (int)a[3] > 0) {
+        /* only the screen's viewports (no frame buffer object bound: not a shadow map or an effect pass) */
+        void (*GetIntegerv)(unsigned, int *) = fn("glGetIntegerv"); int fbo = 0;
+        if (GetIntegerv) GetIntegerv(0x8CA6, &fbo);        /* GL_FRAMEBUFFER_BINDING */
+        if (!fbo) { g_orsay_vpw = (int)a[2]; g_orsay_vph = (int)a[3]; }
+    }
     if (op < GLP_NOPS && g_init > 0 && !t_ctx && g_last_ctx && !t_helper) adopt_context();
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
     else {
