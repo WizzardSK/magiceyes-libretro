@@ -1015,6 +1015,8 @@ static void q_wait(evmatch m, long a, long b, XEvent *out, int peek) {
 
 int XPending(Display *d) { (void)d; qlock(); poll_keys_locked(); int n = g_qn; qunlock(); return n; }
 int XEventsQueued(Display *d, int mode) { (void)mode; return XPending(d); }
+/* the events already read from the server, without reading more (sudoku) */
+int XQLength(Display *d) { (void)d; qlock(); int n = g_qn; qunlock(); return n; }
 int XNextEvent(Display *d, XEvent *e) { (void)d; q_wait(NULL, 0, 0, e, 0); return 0; }
 int XPeekEvent(Display *d, XEvent *e) { (void)d; q_wait(NULL, 0, 0, e, 1); return 0; }
 int XMaskEvent(Display *d, long mask, XEvent *e) { (void)d; q_wait(m_mask, mask, 0, e, 0); return 0; }
