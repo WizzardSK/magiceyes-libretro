@@ -3083,6 +3083,47 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (s.st_dev == 0) s.st_dev = 1;                                /* ld.so keys on (dev,ino) */
         fill_stat64(a1, &s); return 0;
     }
+    case 397: { /* statx(dirfd, path, flags, mask, buf): glibc 2.33 and later stat with nothing
+           else (Sailfish OS: ld.so's "cannot stat shared object: Error 38"). Served by stat64,
+           lstat64 or fstat64 into the (larger) statx buffer, then turned into statx's layout. */
+        if (g_arch == ME_ARCH_MIPS) return LERR(ENOSYS);
+        char p[1024] = {0}; read_cstr(a1, p, sizeof p);
+        long r;
+        if (!p[0] && (a2 & 0x1000 /* AT_EMPTY_PATH */)) r = sys_dispatch(197, a0, a4, 0, 0, 0, 0);
+        else {
+            if ((int)a0 != -100 /* AT_FDCWD */ && p[0] != '/') {
+                /* relative to a directory fd: the host path it was opened at, then the name */
+                const char *dp = hostfd_path((int)a0);
+                if (!dp) return LERR(ENOSYS);
+                char full[PATH_MAX]; snprintf(full, sizeof full, "%s/%s", dp, p);
+                struct stat hs; if ((a2 & 0x100 /* AT_SYMLINK_NOFOLLOW */) ? lstat(full, &hs) : stat(full, &hs)) return LERR(errno);
+                if (hs.st_dev == 0) hs.st_dev = 1;
+                fill_stat64(a4, &hs); r = 0;
+            } else r = sys_dispatch((a2 & 0x100) ? 196 : 195, a1, a4, 0, 0, 0, 0);
+        }
+        if (r < 0) return r;
+        uint8_t st[104], sx[256]; memset(sx, 0, sizeof sx);
+        uc_mem_read(g_uc, a4, st, sizeof st);
+        #define RD32(o) ((uint32_t)st[o] | (uint32_t)st[o+1] << 8 | (uint32_t)st[o+2] << 16 | (uint32_t)st[o+3] << 24)
+        uint64_t dev = RD32(0) | (uint64_t)RD32(4) << 32, rdev = RD32(32) | (uint64_t)RD32(36) << 32;
+        uint32_t w;
+        w = 0x7ff; memcpy(sx + 0, &w, 4);                              /* STATX_BASIC_STATS */
+        memcpy(sx + 4, st + 56, 4);                                    /* blksize */
+        memcpy(sx + 16, st + 20, 4);                                   /* nlink */
+        memcpy(sx + 20, st + 24, 4); memcpy(sx + 24, st + 28, 4);      /* uid, gid */
+        memcpy(sx + 28, st + 16, 2);                                   /* mode */
+        memcpy(sx + 32, st + 96, 8);                                   /* ino */
+        memcpy(sx + 40, st + 48, 8);                                   /* size */
+        memcpy(sx + 48, st + 64, 8);                                   /* blocks */
+        static const int tm[3][2] = { {64, 72}, {96, 88}, {112, 80} }; /* atime, ctime, mtime */
+        for (int k = 0; k < 3; k++) { int64_t sec = (int32_t)RD32(tm[k][1]);
+            memcpy(sx + tm[k][0], &sec, 8); memcpy(sx + tm[k][0] + 8, st + tm[k][1] + 4, 4); }
+        w = (uint32_t)(rdev >> 8) & 0xfff; memcpy(sx + 128, &w, 4); w = (uint32_t)(rdev & 0xff); memcpy(sx + 132, &w, 4);
+        w = (uint32_t)(dev >> 8) & 0xfff;  memcpy(sx + 136, &w, 4); w = (uint32_t)(dev & 0xff);  memcpy(sx + 140, &w, 4);
+        #undef RD32
+        uc_mem_write(g_uc, a4, sx, sizeof sx);
+        return 0;
+    }
     case 145: { /* readv(fd, iov, cnt): uClibc's stdio reads files with it (Miyoo). Each buffer
                    goes through read() above, which knows the devices, pipes and memfds. */
         long tot = 0;
