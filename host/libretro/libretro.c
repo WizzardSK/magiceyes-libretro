@@ -1083,7 +1083,10 @@ static int ipk_prepare(const char *ipk, const char *cache_root, char *out, size_
            comes from "Vga" in QWS_DISPLAY (Fifteen, Go, Minesweep painted nothing without it) */
         fprintf(f, "#!/bin/sh\nexport QTDIR=/home/QtPalmtop\nexport QPEDIR=/home/QtPalmtop\nexport LD_LIBRARY_PATH=/home/QtPalmtop/lib\n"
                    "export QWS_DISPLAY=LinuxFb:Vga:0\n"
-                   "export HOME=/home/zaurus\ncd %s/bin\n%s -qws\n", top, cmd);
+                   "export HOME=/home/zaurus\ncd %s/bin\n%s%s\n", top, cmd,
+                   /* Jeode's evm hands trailing words to the Java program (JCards opened a file
+                      "-qws"); its server role comes from the QApplication hook in the engine */
+                   strstr(cmd, "/evm ") || !strncmp(cmd, "evm ", 4) ? "" : " -qws");
         fclose(f);
         if (zaurus) *zaurus = 1;
         return 1;
