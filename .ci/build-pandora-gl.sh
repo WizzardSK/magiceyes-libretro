@@ -64,7 +64,7 @@ for so in libSDL-1.2.so.0 libpng12.so.0 libSDL_mixer-1.2.so.0 libSDL_net-1.2.so.
   cc -Wl,-soname,$so -o "$W/stub/$so" "$W/empty.c"
 done
 orsay_so(){ local so=$1; shift; cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$W/stub" "$@"; }
-orsay_so libSDL.so -l:libSDL-1.2.so.0
+orsay_so libSDL.so -l:libSDL-1.2.so.0 -lglpass   # Samsung's SDL brought the GLES library: game.so needs it through this one
 orsay_so libSDL_image.so -l:libSDL-1.2.so.0 -l:libpng12.so.0   # IMG_* are in our SDL; game.so takes png_* from here
 orsay_so libSDL_mixer.so -l:libSDL_mixer-1.2.so.0
 orsay_so libSDL_net.so -l:libSDL_net-1.2.so.0
