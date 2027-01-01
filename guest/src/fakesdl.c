@@ -360,7 +360,9 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     else
         g_screen = alloc_surface(flags, w, h, 32, 0xFF0000, 0x00FF00, 0x0000FF, 0);
     if (g_shm) { g_shm->width = w; g_shm->height = h; }
-    if (dev_orsay() && g_shm) { g_shm->width = 960; g_shm->height = 540; }   /* 1920x1080 halved (glpass) */
+    /* Samsung Smart TV: 1920x1080 halved (glpass); a game asking for a 720-line mode (the Cyberbike
+       games' 1024x720) draws at 1280x720, halved 640x360, which glpass takes as that screen's size */
+    if (dev_orsay() && g_shm) { g_shm->width = h == 720 ? 640 : 960; g_shm->height = h == 720 ? 360 : 540; }
     {   /* Miyoo Mini: the panel is mounted upside down; a 16bpp double-buffered screen is drawn
            turned for it (Hydra Castle Labyrinth), 32bpp ones and the rest are not (Hocoslamfy, Man20s) */
         const char *dv = getenv("MAGICEYES_DEVICE");

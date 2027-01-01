@@ -290,8 +290,11 @@ static int screen_h(void) { return g_shm && g_shm->height >= 240 ? (int)g_shm->h
 
 /* Samsung Smart TV: the app's screen. 1920x1080, but an app whose config.xml says 1280x720 (the
    2013 Cyberbike games: Haunted Mine, Popstar 2) draws at that size, which on a 1920x1080 surface
-   left it in the bottom left two thirds. Other sizes there (960x540 apps) draw at 1920x1080. */
+   left it in the bottom left two thirds. Other sizes there (960x540 apps) draw at 1920x1080, but
+   a game that set a 720-line SDL mode (fakesdl: 640x360 in the shared frame) draws at 1280x720
+   too: the Cyberbike games with a 960x540 config.xml (Pop Star Run off, Ostrich Fury). */
 static void orsay_screen(int *w, int *h) {
+    if (g_shm && g_shm->height == 360) { *w = 1280; *h = 720; return; }
     char path[PATH_MAX], buf[8192]; const char *sl = strrchr(g_cur_game, '/'), *bs = strrchr(g_cur_game, '\\');
     if (bs > sl) sl = bs;
     snprintf(path, sizeof path, "%.*s/config.xml", sl ? (int)(sl - g_cur_game) : 1, sl ? g_cur_game : ".");
