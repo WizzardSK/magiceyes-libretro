@@ -39,12 +39,37 @@ static uint32_t glp_call(int op, const uint32_t *a) {
    (weakly) and stops presenting its own screen over the GL frame. */
 int magiceyes_gl_active = 0;
 
+/* Samsung TVs (Orsay) had a Mali/SGX extension list of a few hundred bytes, and Cyberbike 2 copies
+   it into a fixed buffer: the host's (Mesa: ~4 KB) ran over into its globals. There the list keeps
+   only the extensions such a TV had, as far as the host has them. */
+static void orsay_extensions(char *ext) {
+    static const char *const tv[] = { "GL_OES_rgb8_rgba8", "GL_OES_depth24", "GL_OES_packed_depth_stencil",
+        "GL_OES_element_index_uint", "GL_OES_standard_derivatives", "GL_OES_texture_npot",
+        "GL_OES_compressed_ETC1_RGB8_texture", "GL_OES_vertex_half_float", "GL_OES_mapbuffer",
+        "GL_OES_EGL_image", "GL_EXT_texture_format_BGRA8888", "GL_EXT_blend_minmax",
+        "GL_EXT_discard_framebuffer", "GL_OES_get_program_binary", NULL };
+    const char *d = getenv("MAGICEYES_DEVICE");
+    if (!d || strcmp(d, "orsay")) return;
+    char out[512]; size_t o = 0; out[0] = 0;
+    for (int i = 0; tv[i]; i++) {
+        size_t n = strlen(tv[i]);
+        for (const char *p = ext; (p = strstr(p, tv[i])); p += n)
+            if ((p == ext || p[-1] == ' ') && (p[n] == ' ' || !p[n])) {
+                if (o + n + 2 < sizeof out) { memcpy(out + o, tv[i], n); o += n; out[o++] = ' '; out[o] = 0; }
+                break;
+            }
+    }
+    if (o) out[o - 1] = 0;
+    strcpy(ext, out);
+}
+
 /* ---- the handwritten GL calls (see tools/glpass/gen_glpass.py, SPECIAL) ---- */
 const GLubyte *glGetString(GLenum name) {
     static char buf[5][8192];
     int k = name == 0x1F00 ? 0 : name == 0x1F01 ? 1 : name == 0x1F02 ? 2 : name == 0x1F03 ? 3 : 4;
     uint32_t a[3] = { name, (uint32_t)(uintptr_t)buf[k], sizeof buf[k] };
     if (!glp_call(GLP_glGetString, a)) return NULL;
+    if (k == 3) orsay_extensions(buf[k]);
     return (const GLubyte *)buf[k];
 }
 void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *string, const GLint *length) {
