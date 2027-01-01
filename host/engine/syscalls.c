@@ -2044,6 +2044,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         *(uint32_t *)(b + 12) = 0x00080000;  /* f_bfree   */
         *(uint32_t *)(b + 16) = 0x00080000;  /* f_bavail  */
         *(uint32_t *)(b + 36) = 255;         /* f_namelen */
+        if (nr == 99 && a0) {   /* /proc is procfs: Sharp's libsl reads /proc/deviceinfo only then */
+            char sp[16] = {0}; uc_mem_read(g_uc, a0, sp, sizeof sp - 1);
+            if (!strncmp(sp, "/proc", 5) && (sp[5] == 0 || sp[5] == '/')) *(uint32_t *)(b + 0) = 0x9fa0;
+        }
         if (a1) uc_mem_write(g_uc, a1, b, sizeof b); return 0;
     }
     case 24: case 47: case 49: case 50:       /* getuid/getgid/geteuid/getegid */
