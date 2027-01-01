@@ -31,7 +31,7 @@ $CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vf
   -Wl,-soname,libqportux.so -o "$OUT/libqportux.so" "$REPO/guest/src/qportux.cpp" \
   -L "$T/usr/lib" -L "$T/lib" "$T/usr/lib/libQt5PlatformSupport.a" \
   -Wl,--no-undefined -Wl,--as-needed \
-  -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -l:libEGL.so.1 -l:libfontconfig.so.1 -l:libfreetype.so.6 \
+  -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -l:libEGL.so.1 -l:libGLESv2.so.2 -l:libfontconfig.so.1 -l:libfreetype.so.6 \
   -l:libglib-2.0.so.0 -l:libpthread.so.0 \
   -L "/usr/arm-linux-gnueabihf/lib"
 readelf -d "$OUT/libqportux.so" | grep -E "NEEDED|SONAME"
