@@ -57,7 +57,7 @@ cc -Wl,-soname,liborsay.so -o "$OUT/liborsay.so" "$REPO/guest/src/fakeorsay.c"
 $CC -O2 -std=gnu99 -D_GNU_SOURCE -DORSAY_MAIN -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" -L "$OUT" \
    -nostdinc -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
-   -Wl,--no-as-needed -o "$OUT/orsayrun" "$REPO/guest/src/fakeorsay.c" -lorsay -ldl
+   -Wl,--no-as-needed -o "$OUT/orsayrun" "$REPO/guest/src/fakeorsay.c" -lorsay -l:libdl.so.2
 readelf -l "$OUT/orsayrun" | grep -q "ld-linux.so.3" || { echo "orsayrun: wrong interpreter"; exit 1; }
 mkdir -p "$W/stub"
 for so in libSDL-1.2.so.0 libpng12.so.0 libSDL_mixer-1.2.so.0 libSDL_net-1.2.so.0 libSDL_ttf-2.0.so.0; do
