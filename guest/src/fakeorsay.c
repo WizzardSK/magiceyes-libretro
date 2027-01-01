@@ -10,8 +10,9 @@
    singletons the game reaches through their vtables. Angry Birds asks the event manager whether
    the mouse is there (vtable slot 2 must not return 0, else "Mouse device not available"), sets
    its range and cursor shape; the pointer itself then arrives as SDL mouse events. Every slot
-   returns 1 here, the first call of each logged. Gesture recognition is "not available" (NULL),
-   which the games take. */
+   returns 1 here, the first call of each logged. Gesture recognition: an object of the same kind
+   (Angry Birds prints its class name, then hides its help bar through it whether or not it got
+   one: NULL crashed), whose status (slot 2) is RECOG_GESTURE_STOP. */
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,10 +38,21 @@ static void *em_vtbl[2 + NSLOT] = { 0, &em_ti,
     P(48), P(49), P(50), P(51), P(52), P(53), P(54), P(55), P(56), P(57), P(58), P(59), P(60), P(61), P(62), P(63) };
 static struct { void **vptr; char pad[256]; } em = { em_vtbl + 2, {0} };
 
+static int glogged[NSLOT];
+#define G(n) static long gslot##n(void) { if (!glogged[n]) { glogged[n] = 1; fprintf(stderr, "orsay: GPlayer gesture slot %d\n", n); } return 1; }
+G(0) G(1) G(3) G(4) G(5) G(6) G(7) G(8) G(9) G(10) G(11) G(12) G(13) G(14) G(15)
+#undef G
+static long gstatus(void *self, int *status) { (void)self; if (status) *status = 0; return 1; }   /* RECOG_GESTURE_STOP */
+static struct { const void *vt; const char *name; } gr_ti = { NULL, "N25GPlayerGestureRecognition21IGPGestureRecognitionE" };
+static void *gr_vtbl[2 + 16] = { 0, &gr_ti,
+    (void *)gslot0, (void *)gslot1, (void *)gstatus, (void *)gslot3, (void *)gslot4, (void *)gslot5, (void *)gslot6, (void *)gslot7,
+    (void *)gslot8, (void *)gslot9, (void *)gslot10, (void *)gslot11, (void *)gslot12, (void *)gslot13, (void *)gslot14, (void *)gslot15 };
+static struct { void **vptr; char pad[256]; } gr = { gr_vtbl + 2, {0} };
+
 /* GPlayerEventManager::IGPEventManager::GP_GetInstance() */
 void *_ZN19GPlayerEventManager15IGPEventManager14GP_GetInstanceEv(void) { return &em; }
 /* GPlayerGestureRecognition::IGPGestureRecognition::GetInstance() / ReleaseInstance() */
-void *_ZN25GPlayerGestureRecognition21IGPGestureRecognition11GetInstanceEv(void) { return NULL; }
+void *_ZN25GPlayerGestureRecognition21IGPGestureRecognition11GetInstanceEv(void) { return &gr; }
 void _ZN25GPlayerGestureRecognition21IGPGestureRecognition15ReleaseInstanceEv(void) { }
 /* Get_GPlayer_Platform_Version() / Set_USE_GP_Pfm_VER(unsigned) */
 unsigned _Z28Get_GPlayer_Platform_Versionv(void) { return 1001; }
