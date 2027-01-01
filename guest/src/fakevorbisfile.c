@@ -45,7 +45,8 @@ static int vb_open(void *ds, OggVorbis_File *vf, const char *initial, long ibyte
     size_t cap = 1 << 20, n = 0;
     if (cb.seek_func && cb.tell_func) {   /* the size up front, if it can seek */
         long here = cb.tell_func(ds);
-        if (here >= 0 && cb.seek_func(ds, 0, SEEK_END) == 0) {
+        /* >= 0: fseek returns 0, SDL_mixer's SDL_RWops callback the new position (Flare) */
+        if (here >= 0 && cb.seek_func(ds, 0, SEEK_END) >= 0) {
             long end = cb.tell_func(ds);
             cb.seek_func(ds, here, SEEK_SET);
             if (end > here) cap = (size_t)(end - here) + (ibytes > 0 ? (size_t)ibytes : 0) + 1;
