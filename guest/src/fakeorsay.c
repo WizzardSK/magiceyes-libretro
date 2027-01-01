@@ -12,7 +12,7 @@
    its range and cursor shape; the pointer itself then arrives as SDL mouse events. Every slot
    returns 1 here, the first call of each logged. Gesture recognition: an object of the same kind
    (Angry Birds prints its class name, then hides its help bar through it whether or not it got
-   one: NULL crashed), whose status (slot 2) is RECOG_GESTURE_STOP. */
+   one: NULL crashed), whose status (slot 2) is RECOG_GESTURE_MONITOR. */
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +42,7 @@ static int glogged[NSLOT];
 #define G(n) static long gslot##n(void) { if (!glogged[n]) { glogged[n] = 1; fprintf(stderr, "orsay: GPlayer gesture slot %d\n", n); } return 1; }
 G(0) G(1) G(3) G(4) G(5) G(6) G(7) G(8) G(9) G(10) G(11) G(12) G(13) G(14) G(15)
 #undef G
-static long gstatus(void *self, int *status) { (void)self; if (status) *status = 0; return 1; }   /* RECOG_GESTURE_STOP */
+static long gstatus(void *self, int *status) { (void)self; if (status) *status = 2; return 1; }   /* RECOG_GESTURE_MONITOR: a hand is seen (STOP = "Motion Control is switched off") */
 static struct { const void *vt; const char *name; } gr_ti = { NULL, "N25GPlayerGestureRecognition21IGPGestureRecognitionE" };
 static void *gr_vtbl[2 + 16] = { 0, &gr_ti,
     (void *)gslot0, (void *)gslot1, (void *)gstatus, (void *)gslot3, (void *)gslot4, (void *)gslot5, (void *)gslot6, (void *)gslot7,
