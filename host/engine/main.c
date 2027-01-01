@@ -838,7 +838,7 @@ int main(int argc, char **argv) {
                 /* Firmware mode: a game launched from gp2xmenu exited -> return to the menu (real
                    hardware re-execs gp2xmenu on game exit). Only when it was a GAME that ended, not
                    the menu itself (else a menu that quits would loop). */
-                if (g_chain_bin[0] && g_exit && g_exit_code == 0) {   /* BennuGD: bgdc compiled, now bgdi */
+                if (g_chain_bin[0] && g_exit) {   /* BennuGD: bgdc compiled, now bgdi (bgdc exits 1 on success; the script checks nothing) */
                     engine_stop_all_threads();
                     snprintf(g_reload_path, sizeof g_reload_path, "%s", g_chain_bin);
                     g_chain_bin[0] = 0;
