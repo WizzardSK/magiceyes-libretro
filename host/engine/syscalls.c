@@ -2273,6 +2273,12 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 0xf0002: /* __ARM_NR_cacheflush(start, end, flags); r3 = base of the buffer the game
                      just rendered. Double-buffered titles (Payback) flip via this, not OADR. */
         gp2x_cacheflush(a3);
+        /* a JIT's new code (Jeode's Java VM on the Zaurus): every guest thread has its own TB
+           cache and the code is often written by one thread and run by another, so the range is
+           dropped from all of them, not only from the caller's */
+        if (a1 > a0 && a1 - a0 <= (64u << 20))
+            for (int i = 0; i < g_nth; i++)
+                if (g_th[i].uc) uc_ctl_remove_cache(g_th[i].uc, (uint64_t)a0, (uint64_t)a1);
         return 0;
     /* GL render offload: the fake-GLES shim forwards draws here; the engine rasterizes natively. */
     case ME_NR_GL_RESIZE:  glr_resize((int)a0, (int)a1); return 0;
