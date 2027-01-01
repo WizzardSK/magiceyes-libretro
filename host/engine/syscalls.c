@@ -437,6 +437,7 @@ static int pandora_gtk_lists(const char *guest, char *out, size_t cap) {
     return 1;
 }
 
+static void norm_slashes(const char *in, char *out, size_t cap);   /* below, with the game root */
 int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     me_rootfs_init();
     /* A packed binary (UPX: RetroFW's fruity.dge, xump.dge) has no PT_INTERP, so no rootfs was
@@ -493,7 +494,13 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         /* a Sailfish program as its package installs it: the folder above its usr/bin is the
            root, so /usr/share/<name> (SailfishApp's QML, the bundled libs) is the package's own */
         char rp[PATH_MAX]; const char *ub;
+#ifdef _WIN32
+        char rw[PATH_MAX];
+        if (_fullpath(rw, g_cur_game, sizeof rw)) norm_slashes(rw, rp, sizeof rp); else rp[0] = 0;
+        if (rp[0] && (ub = strstr(rp, "/usr/bin/")) && ub > rp) {
+#else
         if (realpath(g_cur_game, rp) && (ub = strstr(rp, "/usr/bin/")) && ub > rp) {
+#endif
             char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%.*s%s", (int)(ub - rp), rp, guest);
             if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
         }
