@@ -471,6 +471,16 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     }
     if (g_device == 3 && !g_webos && !g_meego && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && !g_webos && !g_meego && !g_maemo && pandora_gtk_lists(guest, out, cap)) return 1;
+    if (g_sailfish && guest[0] == '/' && strncmp(guest, "/dev/", 5) && strncmp(guest, "/proc/", 6) &&
+        strncmp(guest, "/sys/", 5) && strncmp(guest, "/tmp", 4) && g_cur_game[0]) {
+        /* a Sailfish program as its package installs it: the folder above its usr/bin is the
+           root, so /usr/share/<name> (SailfishApp's QML, the bundled libs) is the package's own */
+        char rp[PATH_MAX]; const char *ub;
+        if (realpath(g_cur_game, rp) && (ub = strstr(rp, "/usr/bin/")) && ub > rp) {
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%.*s%s", (int)(ub - rp), rp, guest);
+            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+        }
+    }
     if (g_sailfish && !strncmp(guest, "/usr/lib/portux-qpa", 19) && (guest[19] == 0 || guest[19] == '/')) {
         /* our Qt platform plugin's folder (QT_QPA_PLATFORM_PLUGIN_PATH, elf.c) */
         for (int i = 0; i < g_ncand; i++) {
