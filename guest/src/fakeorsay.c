@@ -52,8 +52,10 @@ static struct { void **vptr; char pad[256]; } gr = { gr_vtbl + 2, {0} };
 /* GPlayerOpenAPI::IGPOpenAPI: the TV's information (2013+ games: Robbery Bob, Canimals, Void Runner...).
    Robbery Bob's Game_Main starts with a call of slot 5 that returns a std::string (the caller
    passes where it goes in r0, the object in r1). The real methods are not known: a slot called on
-   the object (r0 == it) returns 0, one returning a string (r1 == it) gives an empty one (the COW
-   std::string's shared empty representation, as libstdc++'s own string() does). */
+   the object (r0 == it) returns 1, one returning a string (r1 == it) gives an empty one (the COW
+   std::string's shared empty representation, as libstdc++'s own string() does). Slot 8 is a
+   status the games take as fine when 1 or 2: at 0 Robbery Bob calls slot 2 with its health
+   server and app ID, and it and Canimals never drew a frame. */
 static struct { void **vptr; char pad[256]; } oa;
 static int ologged[NSLOT];
 static long oslot(int n, void **a0, void *a1) {
@@ -64,7 +66,7 @@ static long oslot(int n, void **a0, void *a1) {
         *a0 = rep ? rep + 3 * sizeof(long) : NULL;
         return (long)a0;
     }
-    return 0;
+    return 1;
 }
 #define O(n) static long oslot##n(void **a0, void *a1) { return oslot(n, a0, a1); }
 O(0) O(1) O(2) O(3) O(4) O(5) O(6) O(7) O(8) O(9) O(10) O(11) O(12) O(13) O(14) O(15)
