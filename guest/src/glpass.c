@@ -41,11 +41,12 @@ int magiceyes_gl_active = 0;
 
 /* Samsung TVs (Orsay) had a Mali/SGX extension list of a few hundred bytes, and Cyberbike 2 copies
    it into a fixed buffer: the host's (Mesa: ~4 KB) ran over into its globals. There the list keeps
-   only the extensions such a TV had, as far as the host has them. */
+   only the extensions such a TV had, as far as the host has them (not GL_OES_mapbuffer: glMapBufferOES
+   is not passed through, and Homerun Battle 3D wrote through its NULL). */
 static void orsay_extensions(char *ext) {
     static const char *const tv[] = { "GL_OES_rgb8_rgba8", "GL_OES_depth24", "GL_OES_packed_depth_stencil",
         "GL_OES_element_index_uint", "GL_OES_standard_derivatives", "GL_OES_texture_npot",
-        "GL_OES_compressed_ETC1_RGB8_texture", "GL_OES_vertex_half_float", "GL_OES_mapbuffer",
+        "GL_OES_compressed_ETC1_RGB8_texture", "GL_OES_vertex_half_float",
         "GL_OES_EGL_image", "GL_EXT_texture_format_BGRA8888", "GL_EXT_blend_minmax",
         "GL_EXT_discard_framebuffer", "GL_OES_get_program_binary", NULL };
     const char *d = getenv("MAGICEYES_DEVICE");
