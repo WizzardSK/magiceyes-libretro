@@ -159,6 +159,12 @@ if command -v "$HCC" >/dev/null; then
   rm -f "$MM/lib/ld-linux.so.3"   # the N9's name: rootfs-armhf is not for so.3 programs
   [ -s "$MM/lib/libc.so.6" ] && [ -s "$MM/usr/lib/libstdc++.so.6" ] || { echo "rootfs-armhf is incomplete"; exit 1; }
   du -sh "$MM"
+  # Sailfish OS: glpass and the EGL/GLES names as built for the N9, copied before the N9's loader
+  # rename below (Sailfish's loader is ld-linux-armhf.so.3), and our Qt platform plugin
+  # (engine: rootfs-eabi/sailfish, the plugin in rootfs-eabi/sailfish/qpa)
+  mkdir -p "$OUT/sailfish/qpa"
+  cp "$OUT"/meego/libglpass.so "$OUT"/meego/libEGL.so* "$OUT"/meego/libGLESv1_CM.so* "$OUT"/meego/libGLESv2.so* "$OUT/sailfish/"
+  bash "$REPO/.ci/build-sailfish-qpa.sh" "$OUT/sailfish/qpa"
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do

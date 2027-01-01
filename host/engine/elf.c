@@ -315,6 +315,13 @@ uint32_t setup_stack(int argc, char **argv) {
        dbus.c). Without it libdbus failed the session bus with an error of no message, and
        dbus-glib's dbus_set_g_error read that NULL: Angry Birds quit after its first textures. */
     if (g_maemo) envs[nenv++] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/session_bus_socket";
+    /* Sailfish OS: no lipstick (its Wayland compositor) here, so Qt takes our platform plugin
+       (guest/src/qportux.cpp, rootfs-eabi/sailfish/qpa), full screen on glpass's EGL */
+    if (g_sailfish) {
+        envs[nenv++] = "QT_QPA_PLATFORM=portux";
+        envs[nenv++] = "QT_QPA_PLATFORM_PLUGIN_PATH=/usr/lib/portux-qpa";
+        envs[nenv++] = "XDG_RUNTIME_DIR=/tmp";
+    }
     /* OpenDingux (GCW Zero, RS-90): SDL's fbcon takes the one LCD mode as its mode list instead of
        probing modes. RetroFW and the Dingoo A320 probe: both take more than one mode (devices.c
        fb_retrofw, fb_a320; the A320 also has an /etc/fb.modes, syscalls.c) */
@@ -418,7 +425,8 @@ uint32_t setup_stack(int argc, char **argv) {
                     have = 1;
                 }
             }
-            if (have) { envs[nenv] = envbuf[nenv]; nenv++; }
+            /* Sailfish's glibc 2.41 system is whole: none of these are missing from it */
+            if (have && !g_sailfish) { envs[nenv] = envbuf[nenv]; nenv++; }
         }
         /* ld.so diagnosis: ME_LD_DEBUG=libs (or =all) forwards as the guest's LD_DEBUG, so the
            glibc dynamic linker narrates its search/binding onto the captured stderr. */

@@ -471,6 +471,14 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
     }
     if (g_device == 3 && !g_webos && !g_meego && pandora_fonts_conf(guest, out, cap)) return 1;
     if (g_device == 3 && !g_webos && !g_meego && !g_maemo && pandora_gtk_lists(guest, out, cap)) return 1;
+    if (g_sailfish && !strncmp(guest, "/usr/lib/portux-qpa", 19) && (guest[19] == 0 || guest[19] == '/')) {
+        /* our Qt platform plugin's folder (QT_QPA_PLATFORM_PLUGIN_PATH, elf.c) */
+        for (int i = 0; i < g_ncand; i++) {
+            if (!strstr(g_cands[i], "rootfs-eabi")) continue;
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/sailfish/qpa%s", g_cands[i], guest + 19);
+            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+        }
+    }
     if (g_meego && (!strncmp(guest, "/lib/", 5) || !strncmp(guest, "/usr/lib/", 9))) {
         /* MeeGo Harmattan (N9): the rootfs is the phone's own (hard-float glibc 2.10); our
            hard-float stand-ins (X11, EGL/GLES passed to the host) from rootfs-eabi/meego win */

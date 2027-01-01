@@ -65,7 +65,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf \
+            g++-arm-linux-gnueabihf qtbase5-dev-tools p7zip-full
           bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
           # the OpenPandora SDL shim too, so a push can be tested before a release
           bash .ci/build-pandora-shim.sh "$PWD/pandora-gl/libSDL-1.2.so.0"
@@ -126,7 +127,8 @@ jobs:
           merge-multiple: true
       - name: OpenPandora SDL shim
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf \
+            g++-arm-linux-gnueabihf qtbase5-dev-tools p7zip-full
           bash .ci/build-pandora-shim.sh "$PWD/pandora-libSDL-1.2.so.0"
           bash .ci/build-pandora-gl.sh "$PWD/pandora-gl"
       - name: libretro-latest
@@ -146,6 +148,8 @@ jobs:
           mkdir -p eabi/rootfs-eabi/didj && cp pandora-gl/didj/* eabi/rootfs-eabi/didj/
           # MeeGo Harmattan (N9): the hard-float X11 stand-in and EGL/GLES (engine: rootfs-eabi/meego)
           mkdir -p eabi/rootfs-eabi/meego && cp pandora-gl/meego/* eabi/rootfs-eabi/meego/
+          # Sailfish OS: EGL/GLES and our Qt platform plugin (engine: rootfs-eabi/sailfish)
+          mkdir -p eabi/rootfs-eabi && cp -r pandora-gl/sailfish eabi/rootfs-eabi/
           (cd eabi && zip -qr9 ../dist/portux_rootfs-eabi.zip rootfs-eabi)
           # the Miyoo Mini's runtime (Debian Buster armhf + our SDL stand-ins), to unpack into system/portux
           (cd pandora-gl && zip -qr9 ../dist/portux_rootfs-armhf.zip rootfs-armhf)
