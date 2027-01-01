@@ -342,6 +342,32 @@ void engine_wake_sigwaiters(void) {
     pthread_mutex_unlock(&g_sigm);
 }
 
+/* Translated code is dropped from another thread's uc by that thread, never from here: removing
+   a block that uc is executing makes Unicorn longjmp to that thread's stack from this one, and
+   glibc aborts ("longjmp causes uninitialized stack frame", Jeode's JIT on the Zaurus). */
+static pthread_mutex_t g_invm = PTHREAD_MUTEX_INITIALIZER;
+void tb_invalidate_all(uint32_t lo, uint32_t hi) {
+    if (hi <= lo) return;
+    for (int i = 0; i < g_nth; i++) {
+        struct thread *t = &g_th[i];
+        if (!t->uc || t->state == TH_DEAD) continue;
+        if (t == g_self) { uc_ctl_remove_cache(t->uc, lo, hi); continue; }
+        pthread_mutex_lock(&g_invm);
+        if (!t->inv_pending) { t->inv_lo = lo; t->inv_hi = hi; }
+        else { if (lo < t->inv_lo) t->inv_lo = lo; if (hi > t->inv_hi) t->inv_hi = hi; }
+        t->inv_pending = 1;
+        pthread_mutex_unlock(&g_invm);
+    }
+}
+void tb_apply_pending(void) {
+    struct thread *t = g_self;
+    if (!t || !t->inv_pending || !g_uc) return;
+    pthread_mutex_lock(&g_invm);
+    uint32_t lo = t->inv_lo, hi = t->inv_hi; t->inv_pending = 0;
+    pthread_mutex_unlock(&g_invm);
+    uc_ctl_remove_cache(g_uc, lo, hi);
+}
+
 /* deliver `sig` to the thread whose tid==pid; wake it if it's sigsuspended. */
 static int g_siglog = -1;
 long send_sig(int pid, int sig) {

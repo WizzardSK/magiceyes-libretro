@@ -205,6 +205,7 @@ void intr_cb(uc_engine *uc, uint32_t intno, void *user) {
        worker. The g_dbg_armed guard stays on the stop_pending/uc_emu_stop checks below, which is
        where it actually saves work. */
     dbg_leave_tcg();
+    tb_apply_pending();
     if (g_self) { g_self->sc_nr = nr; g_self->sc_pc = pc; g_self->sc_active = 0; }
     if (!g_exit && (nr == 78 || nr == 263 || nr == 266)) {
         struct timeval tv; guest_timeofday(&tv);   /* the guest clock -- see devices.c */

@@ -373,6 +373,8 @@ struct thread {
     double   fpa[8];        /* FPA f0-f7 register file (fpa.c) -- see the note there on why this
                                lives here rather than in __thread storage */
     uint32_t fpsr;          /* FPA status register (WFS/RFS) */
+    volatile int inv_pending;   /* code range another thread rewrote, dropped by this thread itself */
+    uint32_t inv_lo, inv_hi;
 };
 struct sigact { uint32_t handler, flags, restorer; uint64_t mask; };
 struct snap { uint64_t begin; uint32_t len; uint8_t *data; };
@@ -400,6 +402,8 @@ void *thread_entry(void *arg);
 int futex_wait(uint32_t uaddr, uint32_t val, const struct timespec *abstime);
 int futex_wake(uint32_t uaddr, int n);
 void futex_wake_all(void);
+void tb_invalidate_all(uint32_t lo, uint32_t hi);   /* drop translated code in [lo,hi) from every thread */
+void tb_apply_pending(void);                        /* the calling thread drops what others queued */
 void engine_wake_sigwaiters(void);   /* broadcast the sigsuspend queue (teardown + debugger pause) */   /* broadcast every wait-queue (teardown: free blocked threads) */
 void sigsuspend_wait(void);
 long sigwait_for(uint64_t set, uint64_t deadline_us);   /* rt_sigtimedwait: the signal, or -11 on timeout */

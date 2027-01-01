@@ -242,8 +242,7 @@ bool fpa_invalid_cb(uc_engine *uc, void *user) {
         if (dp && (op == 13 || op == 15)) fixed &= ~(15u << 16);
         else if (dp && op >= 8 && op <= 11 && (insn & (1u << 20))) fixed &= ~(15u << 12);
         if (fixed != insn && uc_mem_write(uc, pc, &fixed, 4) == UC_ERR_OK) {
-            for (int i = 0; i < g_nth; i++)
-                if (g_th[i].uc) uc_ctl_remove_cache(g_th[i].uc, (uint64_t)pc, (uint64_t)pc + 4);
+            tb_invalidate_all(pc, pc + 4);
             uc_reg_write(uc, UC_ARM_REG_PC, &pc);
             g_fpa_resume = 1;
             return true;

@@ -76,6 +76,7 @@ static int emu_run(uc_engine *uc, uint32_t entry) {
         static __thread uc_engine *counted;
         if (quantum) counted = uc;
         else if (counted == uc) quantum = 0x40000000u;
+        tb_apply_pending();
         e = (int)uc_emu_start(uc, pc, 0, 0, quantum);
         int pause_stop = dbg_consume_pause_stop();
         if (g_exit || g_shutdown) break;
