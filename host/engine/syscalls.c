@@ -2276,9 +2276,14 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         /* a JIT's new code (Jeode's Java VM on the Zaurus): every guest thread has its own TB
            cache and the code is often written by one thread and run by another, so the range is
            dropped from all of them, not only from the caller's */
-        if (a1 > a0 && a1 - a0 <= (64u << 20))
-            for (int i = 0; i < g_nth; i++)
-                if (g_th[i].uc) uc_ctl_remove_cache(g_th[i].uc, (uint64_t)a0, (uint64_t)a1);
+        /* a huge range (Jeode's spans its data to its code heap) drops the whole cache, as the
+           kernel does */
+        if (a1 > a0)
+            for (int i = 0; i < g_nth; i++) {
+                if (!g_th[i].uc) continue;
+                if (a1 - a0 <= (64u << 20)) uc_ctl_remove_cache(g_th[i].uc, (uint64_t)a0, (uint64_t)a1);
+                else uc_ctl_flush_tb(g_th[i].uc);
+            }
         return 0;
     /* GL render offload: the fake-GLES shim forwards draws here; the engine rasterizes natively. */
     case ME_NR_GL_RESIZE:  glr_resize((int)a0, (int)a1); return 0;
