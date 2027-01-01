@@ -174,7 +174,7 @@ static void rootfs_build_cands(void) {
     if (me_writable_root(wr, sizeof wr)) {
         /* dingux, gcw0 and retrofw: /lib/ld-uClibc.so.0, MIPS; miyoo: the same name, ARM;
            funkey: /lib/ld-musl-armhf.so.1; rs90 (OpenDingux 2022): /lib/ld-musl-mipsel-sf.so.1 */
-        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2", "meego", "zaurus" };
+        const char *dev[] = { "wiz", "f100", "f200", "dingux", "gcw0", "retrofw", "miyoo", "funkey", "rs90", "didj", "lexplorer", "lpad", "lgs", "lpad2", "meego", "sailfish", "zaurus" };
         for (int d = 0; d < (int)(sizeof dev / sizeof dev[0]); d++)
             if (g_ncand < NCAND) snprintf(g_cands[g_ncand++], PATH_MAX, "%s/fw/%s", wr, dev[d]);
     }
@@ -218,7 +218,8 @@ static int cand_device_mismatch(int i) {
                strstr(p, "/fw/lpad") != NULL || strstr(p, "/fw/lgs") != NULL || strstr(p, "/fw/lpad2") != NULL;
     }
     /* MeeGo Harmattan runs on the N9's own root filesystem (hard float), nothing else does */
-    if (g_meego != (strstr(p, "/fw/meego") != NULL)) return 1;
+    if ((g_meego && !g_sailfish) != (strstr(p, "/fw/meego") != NULL)) return 1;
+    if (g_sailfish != (strstr(p, "/fw/sailfish") != NULL)) return 1;
     /* the Sharp Zaurus runs on its own root filesystem (Cacko's, glibc 2.2 and Qtopia), nothing else does */
     if (g_zaurus != (strstr(p, "/fw/zaurus") != NULL)) return 1;
     /* rootfs-armhf (Debian armhf) is the Miyoo Mini's, and its alone (it has an ld-linux.so.3 too) */
@@ -453,7 +454,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
        if it has them, else none, as on the device */
     if (!strcmp(guest, "/etc/mime.types") || !strcmp(guest, "/etc/mailcap")) {
         char wr[PATH_MAX], fp[PATH_MAX]; struct stat s1;
-        const char *dn = g_device != 3 ? NULL : g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora";
+        const char *dn = g_device != 3 ? NULL : g_webos ? "webos" : g_sailfish ? "sailfish" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora";
         if (dn && me_writable_root(wr, sizeof wr)) {
             snprintf(fp, sizeof fp, "%s/fw/%s%s", wr, dn, guest);
             if (stat(fp, &s1) == 0) { snprintf(out, cap, "%s", fp); return 1; }
@@ -476,7 +477,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         const char *b = strrchr(guest, '/') + 1;
         for (int i = 0; *b && i < g_ncand; i++) {
             if (!strstr(g_cands[i], "rootfs-eabi")) continue;
-            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/meego/%s", g_cands[i], b);
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/%s/%s", g_cands[i], g_sailfish ? "sailfish" : "meego", b);
             if (stat(pp, &s) == 0 && S_ISREG(s.st_mode)) { snprintf(out, cap, "%s", pp); return 1; }
         }
     }
@@ -495,7 +496,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
         if (!strncmp(b, "libSDL_image", 12) && me_writable_root(wr2, sizeof wr2)) {
             static const char *const dirs[] = { "usr/lib", "lib" };   /* by name: ld.so tries /lib first */
             for (int k = 0; k < 2; k++) {
-                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", dirs[k], b);
+                snprintf(pp, sizeof pp, "%s/fw/%s/%s/%s", wr2, g_webos ? "webos" : g_sailfish ? "sailfish" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", dirs[k], b);
                 if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
             }
         }
@@ -535,7 +536,7 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
                                 strncmp(guest, "/sys/", 5) && strncmp(guest, "/tmp", 4))) ||
             !me_writable_root(wr, sizeof wr))
             return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
-        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", guest);
+        snprintf(hp, sizeof hp, "%s/fw/%s%s", wr, g_webos ? "webos" : g_sailfish ? "sailfish" : g_meego ? "meego" : g_maemo ? "maemo" : "pandora", guest);
         if (stat(hp, &s) != 0) return alsa ? (snprintf(out, cap, "%s", hp), 1) : 0;
         /* ALSA's configuration never comes from the host: a newer alsa.conf than the guest's
            alsa-lib reads ("id of field is not and integer") broke its parser, and libbass then

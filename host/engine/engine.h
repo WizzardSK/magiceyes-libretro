@@ -153,7 +153,7 @@ extern int g_is_dynamic;     /* 1 once load_elf has loaded a dynamically-linked 
 extern int g_eabi;           /* current syscall ABI: 1 = EABI (svc #0), 0 = legacy OABI */
 extern int g_caanoo_dev;     /* 1 if the loaded binary is a Caanoo title (Pollux/DGE sonames) */
 extern volatile int g_me_rotation;   /* picture rotation the guest asked for (0..3 x 90 deg), webOS */
-extern int g_meego;          /* MeeGo Harmattan (N9): g_maemo too, on fw/meego's hard-float rootfs */
+extern int g_meego, g_sailfish;   /* g_sailfish: Sailfish OS, g_meego too, on fw/sailfish */
 extern int g_zaurus;         /* Sharp Zaurus: GP2X (0) with a raw PC keyboard on the tty (Qt/Embedded) */
 extern int g_maemo;          /* Maemo 5 (Nokia N900): the Pandora device (3) with its own firmware dir and paths */
 extern int g_webos;          /* webOS (TouchPad, Pre): the Pandora device (3) with its own firmware dir and paths */

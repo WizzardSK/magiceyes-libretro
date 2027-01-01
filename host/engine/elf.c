@@ -27,6 +27,7 @@ int g_interp_so3 = 0;   /* PT_INTERP is ld-linux.so.3 (EABI rootfs); 0 = OABI ld
    arena (0x40000000..0x70000000) and below the stack (0x80000000-8MB). ld.so + its bss are
    ~120KB; the NEEDED libs are mmap'd into the arena by ld.so itself. */
 #define INTERP_BASE 0x71000000u
+#define PIE_BASE    0x00400000u
 
 /* Map every PT_LOAD of an ELF image already read into `buf` at `bias`, returning the highest
    guest end address. BSS (memsz>filesz) is zeroed explicitly. Perms are relaxed to RWX (ld.so
@@ -108,7 +109,7 @@ int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs
 int g_webos = 0;
 int g_maemo = 0;
 int g_zaurus = 0;
-int g_meego = 0;    /* MeeGo Harmattan (Nokia N9): Maemo's device on the phone's own hard-float rootfs (fw/meego) */   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
+int g_meego = 0, g_sailfish = 0;    /* MeeGo Harmattan (Nokia N9): Maemo's device on the phone's own hard-float rootfs (fw/meego) */   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */
 volatile int g_me_rotation = 0;
 int g_device = 0;       /* viewer-header device, set in load_elf: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo */
 
@@ -172,7 +173,7 @@ uint32_t load_elf(const char *path) {
         if (eq_ci(envdev, "miyoomini")) dev = 7;
         else if (eq_ci(envdev, "funkey")) dev = 6;
         else if (eq_ci(envdev, "miyoo") || eq_ci(envdev, "didj") || eq_ci(envdev, "lexplorer") || eq_ci(envdev, "lgs") || eq_ci(envdev, "lpad2") || eq_ci(envdev, "lpad")) dev = 5;   /* the Didj: Miyoo's model, its own fw dir */
-        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego")) dev = 3;
+        else if (eq_ci(envdev, "pandora") || eq_ci(envdev, "webos") || eq_ci(envdev, "maemo") || eq_ci(envdev, "meego") || eq_ci(envdev, "sailfish")) dev = 3;
         else if (eq_ci(envdev, "caanoo")) dev = 2;
         else if (eq_ci(envdev, "wiz")) dev = 1;
         else if (eq_ci(envdev, "gp2x") || eq_ci(envdev, "f100") || eq_ci(envdev, "f200") || eq_ci(envdev, "zaurus")) dev = 0;
@@ -211,7 +212,10 @@ uint32_t load_elf(const char *path) {
     }
     g_device = dev;
     g_webos = dev == 3 && envdev && eq_ci(envdev, "webos");
-    g_meego = dev == 3 && envdev && eq_ci(envdev, "meego");
+    /* Sailfish OS (Jolla): MeeGo's successor, taken the MeeGo way (its own rootfs, hard-float
+       stand-ins, Maemo's D-Bus and paths), from fw/sailfish and rootfs-eabi/sailfish */
+    g_sailfish = dev == 3 && envdev && eq_ci(envdev, "sailfish");
+    g_meego = dev == 3 && envdev && (eq_ci(envdev, "meego") || g_sailfish);
     g_maemo = dev == 3 && envdev && (eq_ci(envdev, "maemo") || g_meego);   /* MeeGo: Maemo's D-Bus, paths, X11 */
     g_zaurus = dev == 0 && envdev && eq_ci(envdev, "zaurus");
     g_me_rotation = 0;
@@ -227,9 +231,11 @@ uint32_t load_elf(const char *path) {
                          dev == 7 ? "Miyoo Mini" : dev == 6 ? "FunKey S" : dev == 5 ? "Miyoo" : dev == 3 ? (g_webos ? "webOS" : g_maemo ? "N900" : "Pandora") : dev == 2 ? "Caanoo" : dev == 1 ? "Wiz" : "GP2X",
                          interp[0] ? interp : "(static)");
 
-    /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). PIE (ET_DYN main) isn't a GP2X
-       case, so we don't relocate the main image. */
-    uint32_t max_end = map_loads(buf, eh, 0);
+    /* The program loads at its fixed vaddrs (ET_EXEC, bias 0). A PIE (ET_DYN main with an
+       interpreter: Sailfish OS builds every program so) goes at PIE_BASE, low where an ET_EXEC
+       would sit and clear of the mmap arena; ld.so finds the bias from AT_PHDR. */
+    uint32_t mbias = (eh->e_type == ET_DYN && interp[0]) ? PIE_BASE : 0;
+    uint32_t max_end = map_loads(buf, eh, mbias);
     /* GP2X (OABI) dynamic titles read libm double results from FPA f0, which our soft-float rootfs
        libm never writes -> record the double-returning libm PLT stubs so the engine can shim them
        (oabi_libm.c). GP2X-only: EABI (Wiz/Caanoo) titles use AAPCS double args + r0/r1 returns. */
@@ -237,7 +243,7 @@ uint32_t load_elf(const char *path) {
     /* Index the main image's symbols while we still hold the file buffer (it is freed below).
        Unconditional, unlike oabi_libm_scan: a symbol table is useful on every device, and most of
        these titles are stripped so this simply finds nothing and costs nothing. */
-    sym_load_image_buf(buf, sz, 0, path);
+    sym_load_image_buf(buf, sz, mbias, path);
     g_brk_start = g_brk = ALIGN_UP(max_end);
     map_region(g_brk, PAGE, UC_PROT_READ | UC_PROT_WRITE);  /* initial brk page */
 
@@ -246,11 +252,11 @@ uint32_t load_elf(const char *path) {
     for (int i = 0; i < eh->e_phnum; i++)
         if (ph[i].p_type == PT_LOAD && eh->e_phoff >= ph[i].p_offset &&
             eh->e_phoff < ph[i].p_offset + ph[i].p_filesz) {
-            g_phdr_va = ph[i].p_vaddr + (eh->e_phoff - ph[i].p_offset); break;
+            g_phdr_va = mbias + ph[i].p_vaddr + (eh->e_phoff - ph[i].p_offset); break;
         }
-    g_phnum = eh->e_phnum; g_phent = eh->e_phentsize; g_elf_entry = eh->e_entry;
+    g_phnum = eh->e_phnum; g_phent = eh->e_phentsize; g_elf_entry = mbias + eh->e_entry;
 
-    uint32_t entry = eh->e_entry;
+    uint32_t entry = g_elf_entry;
     if (interp[0]) {                         /* dynamic: load + start the interpreter */
         me_rootfs_select(interp);            /* so.2 firmware vs so.3 EABI rootfs */
         uint32_t ie = load_interp(interp);
