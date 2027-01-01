@@ -49,6 +49,37 @@ static void *gr_vtbl[2 + 16] = { 0, &gr_ti,
     (void *)gslot8, (void *)gslot9, (void *)gslot10, (void *)gslot11, (void *)gslot12, (void *)gslot13, (void *)gslot14, (void *)gslot15 };
 static struct { void **vptr; char pad[256]; } gr = { gr_vtbl + 2, {0} };
 
+/* GPlayerOpenAPI::IGPOpenAPI: the TV's information (2013+ games: Robbery Bob, Canimals, Void Runner...).
+   Robbery Bob's Game_Main starts with a call of slot 5 that returns a std::string (the caller
+   passes where it goes in r0, the object in r1). The real methods are not known: a slot called on
+   the object (r0 == it) returns 0, one returning a string (r1 == it) gives an empty one (the COW
+   std::string's shared empty representation, as libstdc++'s own string() does). */
+static struct { void **vptr; char pad[256]; } oa;
+static int ologged[NSLOT];
+static long oslot(int n, void **a0, void *a1) {
+    int sret = (void *)a0 != (void *)&oa && a1 == (void *)&oa;
+    if (!ologged[n]) { ologged[n] = 1; fprintf(stderr, "orsay: GPlayer OpenAPI slot %d%s\n", n, sret ? " (string)" : ""); }
+    if (sret) {
+        char *rep = dlsym(RTLD_DEFAULT, "_ZNSs4_Rep20_S_empty_rep_storageE");
+        *a0 = rep ? rep + 3 * sizeof(long) : NULL;
+        return (long)a0;
+    }
+    return 0;
+}
+#define O(n) static long oslot##n(void **a0, void *a1) { return oslot(n, a0, a1); }
+O(0) O(1) O(2) O(3) O(4) O(5) O(6) O(7) O(8) O(9) O(10) O(11) O(12) O(13) O(14) O(15)
+O(16) O(17) O(18) O(19) O(20) O(21) O(22) O(23) O(24) O(25) O(26) O(27) O(28) O(29) O(30) O(31)
+#undef O
+#define Q(n) (void *)oslot##n
+static struct { const void *vt; const char *name; } oa_ti = { NULL, "N14GPlayerOpenAPI10IGPOpenAPIE" };
+static void *oa_vtbl[2 + 32] = { 0, &oa_ti,
+    Q(0), Q(1), Q(2), Q(3), Q(4), Q(5), Q(6), Q(7), Q(8), Q(9), Q(10), Q(11), Q(12), Q(13), Q(14), Q(15),
+    Q(16), Q(17), Q(18), Q(19), Q(20), Q(21), Q(22), Q(23), Q(24), Q(25), Q(26), Q(27), Q(28), Q(29), Q(30), Q(31) };
+#undef Q
+/* GPlayerOpenAPI::IGPOpenAPI::GetInstance() / ReleaseInstance() */
+void *_ZN14GPlayerOpenAPI10IGPOpenAPI11GetInstanceEv(void) { oa.vptr = oa_vtbl + 2; return &oa; }
+void _ZN14GPlayerOpenAPI10IGPOpenAPI15ReleaseInstanceEv(void) { }
+
 /* GPlayerEventManager::IGPEventManager::GP_GetInstance() */
 void *_ZN19GPlayerEventManager15IGPEventManager14GP_GetInstanceEv(void) { return &em; }
 /* GPlayerGestureRecognition::IGPGestureRecognition::GetInstance() / ReleaseInstance() */
