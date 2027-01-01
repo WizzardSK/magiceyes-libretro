@@ -883,9 +883,9 @@ static void pnd_launch_fixes(const char *name, const char *dir) {
         { "opensonic", "run.sh", "--frame-skip 1", "--frame-skip 0" },   /* every frame drawn: 52 fps, not 26 */
         /* xboard asks for its two chess engines in zenity dialogs; a command substitution's child
            ends at its exec here, so both came back empty and xboard quit on its arguments: the
-           dialogs' preselected gnuchess instead */
-        { "xboard", "scripts/xboard.sh", "chessengine=$(zenity", "chessengine=gnuchess; : $(zenity" },
-        { "xboard", "scripts/xboard.sh", "chessenginetwo=$(zenity", "chessenginetwo=gnuchess; : $(zenity" },
+           dialogs' preselected gnuchess instead, the rest of the line a comment (the script follower took the words of the dialog as the value) */
+        { "xboard", "scripts/xboard.sh", "chessengine=$(zenity", "chessengine=gnuchess # $(zenity" },
+        { "xboard", "scripts/xboard.sh", "chessenginetwo=$(zenity", "chessenginetwo=gnuchess # $(zenity" },
     };
     for (unsigned i = 0; i < sizeof F / sizeof F[0]; i++) {
         if (strncasecmp(name, F[i].pnd, strlen(F[i].pnd))) continue;
