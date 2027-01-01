@@ -240,7 +240,12 @@ void *thread_entry(void *arg) {
     }
     else uc_reg_write(g_uc, UC_MIPS_REG_CP0_USERLOCAL, &t->tls);   /* MIPS: the thread pointer rdhwr $29 reads */
     struct me_fault flt = {0};
-    guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */
+    if (g_trace) fprintf(stderr, "  [t%d] starts at %08x sp=%08x tls=%08x\n", t->tid, t->entry_pc, t->sp, t->tls);
+    int rc = guarded_emu_start(g_uc, t->entry_pc, &flt);    /* run to completion (or catch a host fault) */
+    if (g_trace || (rc && !g_exit)) {
+        uint32_t pc = 0; uc_reg_read(g_uc, g_arch == ME_ARCH_ARM ? UC_ARM_REG_PC : UC_MIPS_REG_PC, &pc);
+        fprintf(stderr, "  [t%d] ends: %s (%d) pc=%08x state=%d\n", t->tid, rc ? uc_strerror((uc_err)rc) : "ok", rc, pc, (int)t->state);
+    }
     if (flt.faulted) {       /* a worker host fault: flag the crash + tear the whole game down */
         fprintf(stderr, "portux: GAME CRASHED (worker host fault) pc=%p addr=%p in %s\n",
                 (void *)flt.pc, (void *)flt.addr, g_cur_game[0] ? g_cur_game : "(unknown)");
