@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     if (chdir(dir) != 0) { perror(dir); return 1; }
     char so[4200]; snprintf(so, sizeof so, "%s/game.so", dir);
     fprintf(stderr, "orsay: loading %s\n", so);
-    void *h = dlopen(so, RTLD_NOW | RTLD_GLOBAL);
+    void *h = dlopen(so, RTLD_LAZY | RTLD_GLOBAL);   /* lazy, as libmain: Cyberbike 2 names a function it never defines (DrawQuadText) */
     if (!h) { fprintf(stderr, "orsay: %s\n", dlerror()); return 1; }
     int (*game_main)(char *, char *) = (int (*)(char *, char *))dlsym(h, "Game_Main");
     if (!game_main) { fprintf(stderr, "orsay: %s\n", dlerror()); return 1; }
