@@ -474,6 +474,13 @@ static int fb_retrofw(void) {
     const char *d = getenv("MAGICEYES_DEVICE");
     return g_device == 4 && d && !strcasecmp(d, "retrofw");
 }
+/* Dingux on the Dingoo A320: besides 320x240 its LCD driver takes 400x240, which titles built
+   with the Dingux SDL wrapper (pang, MrDrillux) ask for and then draw a 320x240 surface into */
+int fb_a320(void) {
+    const char *d = getenv("MAGICEYES_DEVICE");
+    return g_device == 4 && !(d && (!strcasecmp(d, "gcw0") || !strcasecmp(d, "retrofw") ||
+                                    !strcasecmp(d, "rs90")));
+}
 #define FB0_PHYS 0x04000000u
 #define FB1_PHYS 0x04040000u
 #define FB_LEN_  (320 * 240 * 2)
@@ -513,6 +520,7 @@ static void fill_fscreeninfo(uint32_t gbuf, uint32_t smem_start) {
     /* RetroFW: SDL maps the framebuffer once, before any mode is set, so the memory has to hold
        two pages of its largest mode (640x480) from the start */
     if (fb_retrofw() && *(uint32_t *)(b + 20) < 640u * 480u * 2u * 2u) *(uint32_t *)(b + 20) = 640u * 480u * 2u * 2u;
+    if (fb_a320() && *(uint32_t *)(b + 20) < 400u * 240u * 2u * 2u) *(uint32_t *)(b + 20) = 400u * 240u * 2u * 2u;
     *(uint32_t *)(b + 24) = 0;                      /* FB_TYPE_PACKED_PIXELS */
     *(uint32_t *)(b + 32) = g_fb8_mode ? 3 : 2;     /* FB_VISUAL_PSEUDOCOLOR : TRUECOLOR */
     *(uint32_t *)(b + 44) = (uint32_t)g_fbv_w * bypp; /* line_length */
@@ -551,11 +559,12 @@ long fb_ioctl(int fd, uint32_t cmd, uint32_t arg) {
         /* Dingux: the jz4740 LCD has one mode, and its driver writes that mode back into every
            PUT. SDL's fbcon reads the result to build its mode list; accepting every probe made
            it pick 1024x768 for a 320x240 request ("Video mode smaller than requested"). */
-        if (arg && fb_retrofw()) {
+        if (arg && (fb_retrofw() || fb_a320())) {
             /* xres yres xres_v yres_v xoff yoff bpp ... activate @84 */
             uint32_t v[22]; memset(v, 0, sizeof v); uc_mem_read(g_uc, arg, v, sizeof v);
-            int ok = v[6] == 16 && ((v[0] == 320 && v[1] == 240) || (v[0] == 640 && v[1] == 480) ||
-                                    (v[0] == 320 && v[1] == 480));
+            int ok = v[6] == 16 && ((v[0] == 320 && v[1] == 240) ||
+                                    (fb_retrofw() ? (v[0] == 640 && v[1] == 480) || (v[0] == 320 && v[1] == 480)
+                                                  : v[0] == 400 && v[1] == 240));
             if (ok && (v[21] & 0xf) != 2 /* FB_ACTIVATE_TEST */ &&
                 ((int)v[0] != g_fbv_w || (int)v[1] != g_fbv_h)) {
                 g_fbv_w = (int)v[0]; g_fbv_h = (int)v[1]; g_fb_stride = v[0] * 2;

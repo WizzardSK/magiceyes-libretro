@@ -156,6 +156,7 @@ extern int g_zaurus;         /* Sharp Zaurus: GP2X (0) with a raw PC keyboard on
 extern int g_maemo;          /* Maemo 5 (Nokia N900): the Pandora device (3) with its own firmware dir and paths */
 extern int g_webos;          /* webOS (TouchPad, Pre): the Pandora device (3) with its own firmware dir and paths */
 extern int g_device;         /* viewer-header device: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo (set in load_elf) */
+int fb_a320(void);           /* Dingux on the Dingoo A320 (devices.c): 400x240 mode, /etc/fb.modes */
 
 /* ---- GL render offload: glgpu.c dispatches glr_* to the host-GPU (OpenGL) or software (glraster.c)
    backend; the shim forwards draws via the ME_NR_GL_* syscalls ---- */

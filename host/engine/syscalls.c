@@ -1606,6 +1606,11 @@ static int sysfile_open(const char *p) {
     }
     if (!strcmp(p, "/etc/localtime"))
         return memfd_make_bin(TZ_UTC, sizeof TZ_UTC);
+    /* Dingoo A320: SDL's fbcon lists the modes of /etc/fb.modes that the LCD driver takes;
+       400x240 is in none of its built-in probes (devices.c fb_a320) */
+    if (fb_a320() && !strcmp(p, "/etc/fb.modes"))
+        return memfd_make("mode \"400x240\"\n    geometry 400 240 400 480 16\n    timings 0 0 0 0 0 0 0\nendmode\n"
+                          "mode \"320x240\"\n    geometry 320 240 320 480 16\n    timings 0 0 0 0 0 0 0\nendmode\n");
     /* /proc/self/{stat,maps} + /proc/stat MUST be faked, not passed to the host: on a Linux
        host the guest otherwise reads the ENGINE's own procfs. abuse-wiz's libgc (Boehm GC)
        derives its stack bottom from /proc/self/stat field 28 (startstack); the host's 64-bit

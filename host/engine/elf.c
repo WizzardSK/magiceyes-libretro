@@ -308,9 +308,12 @@ uint32_t setup_stack(int argc, char **argv) {
        dbus.c). Without it libdbus failed the session bus with an error of no message, and
        dbus-glib's dbus_set_g_error read that NULL: Angry Birds quit after its first textures. */
     if (g_maemo) envs[nenv++] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/session_bus_socket";
-    /* Dingux: SDL's fbcon takes the one LCD mode as its mode list instead of probing modes */
-    if (g_device == 4 && !(getenv("MAGICEYES_DEVICE") && !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
-        envs[nenv++] = "SDL_FB_BROKEN_MODES=1";   /* RetroFW: several modes (devices.c fb_retrofw) */
+    /* OpenDingux (GCW Zero, RS-90): SDL's fbcon takes the one LCD mode as its mode list instead of
+       probing modes. RetroFW and the Dingoo A320 probe: both take more than one mode (devices.c
+       fb_retrofw, fb_a320; the A320 also has an /etc/fb.modes, syscalls.c) */
+    if (g_device == 4 && getenv("MAGICEYES_DEVICE") && (!strcasecmp(getenv("MAGICEYES_DEVICE"), "gcw0") ||
+                                                        !strcasecmp(getenv("MAGICEYES_DEVICE"), "rs90")))
+        envs[nenv++] = "SDL_FB_BROKEN_MODES=1";
     /* GCW Zero and RetroFW: their SDL's fbcon video fails without a mouse device (none has one) */
     if (g_device == 4 && getenv("MAGICEYES_DEVICE") && (!strcasecmp(getenv("MAGICEYES_DEVICE"), "gcw0") ||
                                                         !strcasecmp(getenv("MAGICEYES_DEVICE"), "retrofw")))
