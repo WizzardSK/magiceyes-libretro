@@ -570,6 +570,11 @@ long fb_ioctl(int fd, uint32_t cmd, uint32_t arg) {
                 g_fbv_w = (int)v[0]; g_fbv_h = (int)v[1]; g_fb_stride = v[0] * 2;
                 fprintf(stderr, "fbdev: mode %ux%u\n", v[0], v[1]);
             }
+            /* A320: refuse other modes, untouched. fbcon probes each fb.modes entry at every depth
+               in ONE struct and keeps whatever a successful PUT wrote back, so writing 320x240/16
+               back turned the 400x240 probes into 320x240 ones and listed 320x240 at 8/24/32bpp
+               too (meritous then got an 8bpp screen). */
+            if (!ok && fb_a320()) return -22;
             if (!ok) fill_vscreeninfo(arg);
             return 0;
         }
