@@ -1574,6 +1574,17 @@ static int sysfile_open(const char *p) {
         if (!strcmp(k, "vendor")) return memfd_make("SHARP\n");
         if (!strcmp(k, "filever")) return memfd_make("1.00\n");
     }
+    /* GP2X, Wiz, Caanoo: the device's memory, not the host's. Fenix's MEMORY_FREE turns the
+       kB into bytes in 32 bits, so a host's gigabytes overflowed and the Nazca games, which check
+       the free memory at start, quit after loading their data */
+    if (g_device <= 2 && !strcmp(p, "/proc/meminfo")) {
+        static char mi[256];
+        unsigned tot = g_device == 2 ? 126000 : 56000, fre = tot / 2;
+        snprintf(mi, sizeof mi, "MemTotal:       %u kB\nMemFree:        %u kB\nBuffers:        1024 kB\n"
+                 "Cached:         4096 kB\nSwapCached:        0 kB\nSwapTotal:         0 kB\nSwapFree:          0 kB\n",
+                 tot, fre);
+        return memfd_make(mi);
+    }
     if (!strcmp(p, "/proc/sys/kernel/version"))
         return memfd_make("#1 PREEMPT Mon Jan 1 00:00:00 UTC 2008\n");
     if (!strcmp(p, "/proc/sys/kernel/osrelease") || !strcmp(p, "/proc/version"))
