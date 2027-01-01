@@ -27,7 +27,8 @@ $CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vf
   -I "$REPO/guest/src" -I "$W" -I "$Q" -I "$Q/QtCore" -I "$Q/QtGui" \
   -I "$Q/QtCore/$V" -I "$Q/QtCore/$V/QtCore" -I "$Q/QtGui/$V" -I "$Q/QtGui/$V/QtGui" \
   -I "$Q/QtPlatformSupport/$V" -I "$Q/QtPlatformSupport/$V/QtPlatformSupport" \
-  -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB \
+  -I "$T/usr/include/freetype2" -I "$T/usr/include" \
+  -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB -DQ_FONTCONFIGDATABASE \
   -Wl,-soname,libqportux.so -o "$OUT/libqportux.so" "$REPO/guest/src/qportux.cpp" \
   -L "$T/usr/lib" -L "$T/lib" "$T/usr/lib/libQt5PlatformSupport.a" \
   -Wl,--no-undefined -Wl,--as-needed \

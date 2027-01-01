@@ -321,6 +321,10 @@ uint32_t setup_stack(int argc, char **argv) {
         envs[nenv++] = "QT_QPA_PLATFORM=portux";
         envs[nenv++] = "QT_QPA_PLATFORM_PLUGIN_PATH=/usr/lib/portux-qpa";
         envs[nenv++] = "XDG_RUNTIME_DIR=/tmp";
+        /* QML's V4 JIT writes Thumb code and flushes it, and the type loader thread that
+           compiles the app's QML never got through it (the main thread waited on it forever,
+           harbour-lines); the interpreter runs the same QML */
+        if (nenv < 27) envs[nenv++] = "QV4_FORCE_INTERPRETER=1";
     }
     /* OpenDingux (GCW Zero, RS-90): SDL's fbcon takes the one LCD mode as its mode list instead of
        probing modes. RetroFW and the Dingoo A320 probe: both take more than one mode (devices.c
