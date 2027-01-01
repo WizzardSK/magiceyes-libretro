@@ -2957,6 +2957,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             }
             uint32_t cpsr; uc_reg_read(g_uc, UC_ARM_REG_CPSR, &cpsr);
             uc_reg_write(c->uc, UC_ARM_REG_CPSR, &cpsr);
+            /* Unicorn starts in Thumb state only from an odd address, whatever the CPSR says:
+               Sailfish's glibc (2.41) makes its threads in Thumb code */
+            if (cpsr & 0x20) c->entry_pc |= 1;
             uc_reg_write(c->uc, UC_ARM_REG_SP, &c->sp);
             uint32_t zero = 0; uc_reg_write(c->uc, UC_ARM_REG_R0, &zero);   /* child fork()==0 */
         }
