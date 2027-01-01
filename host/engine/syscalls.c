@@ -1549,6 +1549,13 @@ static void zaurus_note_lib(const char *path) {
     zaurus_qapp_hook(g_uc);
 }
 
+/* The OpenPandora runs its programs as the user "pandora" (1000), not root: Freeciv and
+   Interactive Fiction refuse to start as root. Everything else keeps root. */
+static uint32_t pandora_uid(void) {
+    const char *d = getenv("MAGICEYES_DEVICE");
+    return d && !strcasecmp(d, "pandora") ? 1000 : 0;
+}
+
 /* Minimal TZif (v1) for UTC — the guest's glibc opens /etc/localtime; a host without it (no
    /proc/etc on Windows) returns ENOENT and the game's init gets stuck re-polling. */
 static const unsigned char TZ_UTC[] = {
@@ -2076,9 +2083,9 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     }
     case 24: case 47: case 49: case 50:       /* getuid/getgid/geteuid/getegid */
     case 199: case 200: case 201: case 202:   /* ...32 variants */
-        return 0;
+        return pandora_uid();
     case 165: case 171: case 209: case 211: { /* getres[ug]id(+32): real/effective/saved id, all root */
-        uint32_t z = 0;
+        uint32_t z = pandora_uid();
         if (a0) uc_mem_write(g_uc, a0, &z, 4);
         if (a1) uc_mem_write(g_uc, a1, &z, 4);
         if (a2) uc_mem_write(g_uc, a2, &z, 4);
