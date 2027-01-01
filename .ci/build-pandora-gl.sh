@@ -196,6 +196,8 @@ if command -v "$HCC" >/dev/null; then
   mkdir -p "$OUT/sailfish/qpa"
   cp "$OUT"/meego/libglpass.so "$OUT"/meego/libEGL.so* "$OUT"/meego/libGLESv1_CM.so* "$OUT"/meego/libGLESv2.so* "$OUT/sailfish/"
   bash "$REPO/.ci/build-sailfish-qpa.sh" "$OUT/sailfish/qpa"
+  # the device's dconf database (dconf compile of guest/data/sailfish-device.keyfile)
+  cp "$REPO/guest/data/sailfish-vendor-variant.gvdb" "$OUT/sailfish/dconf-vendor-variant"
   for f in "$OUT"/meego/libglpass.so "$OUT"/meego/libX11.so.6 "$OUT"/meego/libSDL-1.2.so.0 \
            "$OUT"/meego/libSDL_image-1.2.so.0 "$OUT"/meego/libSDL_ttf-2.0.so.0 "$OUT"/meego/libSDL_net-1.2.so.0 \
            "$OUT"/meego/libSDL_mixer-1.2.so.0 "$OUT"/meego/libpulse.so.0; do

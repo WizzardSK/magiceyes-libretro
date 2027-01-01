@@ -505,6 +505,15 @@ int me_rootfs_resolve(const char *guest, char *out, size_t cap) {
             if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
         }
     }
+    if (g_sailfish && !strcmp(guest, "/etc/dconf/db/vendor-variant")) {
+        /* the device's dconf settings (Silica's pixel ratio, allowed orientations, screen rotation):
+           a phone's device package brings them, the SDK target has an empty database */
+        for (int i = 0; i < g_ncand; i++) {
+            if (!strstr(g_cands[i], "rootfs-eabi")) continue;
+            char pp[PATH_MAX]; snprintf(pp, sizeof pp, "%s/sailfish/dconf-vendor-variant", g_cands[i]);
+            if (stat(pp, &s) == 0) { snprintf(out, cap, "%s", pp); return 1; }
+        }
+    }
     if (g_sailfish && !strncmp(guest, "/usr/lib/portux-qpa", 19) && (guest[19] == 0 || guest[19] == '/')) {
         /* our Qt platform plugin's folder (QT_QPA_PLATFORM_PLUGIN_PATH, elf.c) */
         for (int i = 0; i < g_ncand; i++) {

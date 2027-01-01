@@ -82,8 +82,8 @@ public:
     QRect geometry() const override { return QRect(0, 0, scr_w, scr_h); }
     int depth() const override { return 32; }
     QImage::Format format() const override { return QImage::Format_RGB32; }
-    /* a 4.5" phone's panel at this size: Silica sizes things in pixels, the fonts in points */
-    QSizeF physicalSize() const override { return QSizeF(scr_w * 0.1, scr_h * 0.1); }
+    /* a 4.5" 16:9 phone's panel (Jolla): Silica sizes things in pixels, the fonts in points */
+    QSizeF physicalSize() const override { return QSizeF(56.0, 99.6); }
     Qt::ScreenOrientation nativeOrientation() const override { return Qt::PortraitOrientation; }
     Qt::ScreenOrientation orientation() const override { return Qt::PortraitOrientation; }
     qreal refreshRate() const override { return 60; }

@@ -1,0 +1,7 @@
+# the device settings a phone's device package brings (dconf compile OUT DIR-with-this-file; -> sailfish-vendor-variant.gvdb)
+[desktop/sailfish/silica]
+theme_pixel_ratio=1.0
+default_allowed_orientations=1
+
+[desktop/jolla/components]
+screen_rotation_angle=0
