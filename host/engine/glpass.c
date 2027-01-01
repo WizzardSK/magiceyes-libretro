@@ -288,6 +288,19 @@ static int cfg_matches(const struct vcfg *c, const EGLint *att, int n) {
 static int screen_w(void) { return g_shm && g_shm->width >= 320 ? (int)g_shm->width : 800; }
 static int screen_h(void) { return g_shm && g_shm->height >= 240 ? (int)g_shm->height : 480; }
 
+/* Samsung Smart TV: the app's screen. 1920x1080, but an app whose config.xml says 1280x720 (the
+   2013 Cyberbike games: Haunted Mine, Popstar 2) draws at that size, which on a 1920x1080 surface
+   left it in the bottom left two thirds. Other sizes there (960x540 apps) draw at 1920x1080. */
+static void orsay_screen(int *w, int *h) {
+    char path[PATH_MAX], buf[8192]; const char *sl = strrchr(g_cur_game, '/'), *bs = strrchr(g_cur_game, '\\');
+    if (bs > sl) sl = bs;
+    snprintf(path, sizeof path, "%.*s/config.xml", sl ? (int)(sl - g_cur_game) : 1, sl ? g_cur_game : ".");
+    FILE *f = fopen(path, "rb"); if (!f) return;
+    size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+    const char *a = strstr(buf, "<width>"), *b = strstr(buf, "<height>");
+    if (a && b && atoi(a + 7) == 1280 && atoi(b + 8) == 720) { *w = 1280; *h = 720; }
+}
+
 static int new_surface(int w, int h) {
     EGLint att[] = { EGL_WIDTH, w, EGL_HEIGHT, h, EGL_NONE };
     EGLSurface s = E.CreatePbufferSurface(g_hdpy, g_hcfg, att);
@@ -430,7 +443,9 @@ static uint32_t egl_call(int op, const uint32_t *a) {
     }
     case EGLP_CreateWindowSurface: {
         if (!host_init()) { t_err = EGL_NOT_INITIALIZED; return 0; }
-        int id = g_orsay ? new_surface(1920, 1080) : new_surface(screen_w(), screen_h());   /* the TV's screen, shown halved */
+        int ow = 1920, oh = 1080;
+        if (g_orsay) orsay_screen(&ow, &oh);
+        int id = g_orsay ? new_surface(ow, oh) : new_surface(screen_w(), screen_h());   /* the TV's screen, shown halved */
         if (glp_log()) fprintf(stderr, "[glpass] window surface %d: %dx%d\n", id, screen_w(), screen_h());
         return (uint32_t)id;
     }
