@@ -1574,9 +1574,8 @@ static int sysfile_open(const char *p) {
         if (!strcmp(k, "vendor")) return memfd_make("SHARP\n");
         if (!strcmp(k, "filever")) return memfd_make("1.00\n");
     }
-    /* GP2X, Wiz, Caanoo: the device's memory, not the host's. Fenix's MEMORY_FREE turns the
-       kB into bytes in 32 bits, so a host's gigabytes overflowed and the Nazca games, which check
-       the free memory at start, quit after loading their data */
+    /* GP2X, Wiz, Caanoo: the device's memory, not the host's gigabytes, which a 32-bit title
+       turning kB into bytes (Fenix's MEMORY_FREE) overflows */
     if (g_device <= 2 && !strcmp(p, "/proc/meminfo")) {
         static char mi[256];
         unsigned tot = g_device == 2 ? 126000 : 56000, fre = tot / 2;
