@@ -232,6 +232,23 @@ bool fpa_invalid_cb(uc_engine *uc, void *user) {
     uint32_t pc = 0, insn = 0;
     uc_reg_read(uc, UC_ARM_REG_PC, &pc);
     if (uc_mem_read(uc, pc, &insn, 4) != UC_ERR_OK) return false;
+    {   /* A data-processing instruction with a should-be-zero field set: Rn of MOV/MVN, Rd of
+           TST/TEQ/CMP/CMN. ARM cores ignore it, Unicorn's decoder refuses it (Jeode's JIT on the
+           Zaurus emits "mov r5, r5, lsl #1" with Rn = r5). Cleared in memory and run again. */
+        uint32_t op = (insn >> 21) & 15, fixed = insn, cpsr = 0;
+        uc_reg_read(uc, UC_ARM_REG_CPSR, &cpsr);
+        int dp = !(cpsr & 0x20) && ((insn >> 26) & 3) == 0 && (insn >> 28) != 15 &&
+                 !(!(insn & (1u << 25)) && (insn & 0x90) == 0x90);   /* not multiply / extra load-store */
+        if (dp && (op == 13 || op == 15)) fixed &= ~(15u << 16);
+        else if (dp && op >= 8 && op <= 11 && (insn & (1u << 20))) fixed &= ~(15u << 12);
+        if (fixed != insn && uc_mem_write(uc, pc, &fixed, 4) == UC_ERR_OK) {
+            for (int i = 0; i < g_nth; i++)
+                if (g_th[i].uc) uc_ctl_remove_cache(g_th[i].uc, (uint64_t)pc, (uint64_t)pc + 4);
+            uc_reg_write(uc, UC_ARM_REG_PC, &pc);
+            g_fpa_resume = 1;
+            return true;
+        }
+    }
     if (!fpa_emulate(uc, pc, insn)) return false;      /* genuinely invalid: let Unicorn error */
     g_fpa_n++; g_fpa_ops++;
     pc += 4;
