@@ -26,6 +26,8 @@
    pushed after argv[0] by engine_load_game. Reset per resolve_input. */
 char g_launch_args[8][256];
 int  g_launch_nargs = 0;
+char g_chain_bin[4096] = {0};
+char g_chain_arg[256] = {0};
 #define ME_SCRIPT_SEP " \t\r\n;|&\"'`"
 
 /* The dir the launcher script would run the game FROM on device: the script's own dir plus any
@@ -316,15 +318,31 @@ static void csbwin_default_dungeon(const char *cwd) {
     snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "--gamsav");
     snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", pick);
 }
-static void bgdi_default_dcb(const char *cwd) {
-    DIR *d = opendir(cwd); if (!d) return;
-    struct dirent *de; char found[256] = {0}; int n = 0;
+/* No .dcb at all: the script compiles the game first ("for prg in *.prg; do bgdc $prg; bgdi
+   $name; done", EpicRocks, SmallBall and the other Caanoo/Wiz BennuGD titles ship only source).
+   Run bgdc on the one .prg, then bgdi on its output (main.c's g_chain_bin on bgdc's exit).
+   Returns 1 when out was switched to bgdc. */
+static int bgdi_default_dcb(const char *cwd, char *out, size_t cap) {
+    DIR *d = opendir(cwd); if (!d) return 0;
+    struct dirent *de; char found[256] = {0}, prg[256] = {0}; int n = 0, np = 0;
     while ((de = readdir(d))) {
         const char *ext = strrchr(de->d_name, '.');
         if (ext && !strcasecmp(ext, ".dcb")) { n++; snprintf(found, sizeof found, "%s", de->d_name); }
+        if (ext && !strcasecmp(ext, ".prg")) { np++; snprintf(prg, sizeof prg, "%s", de->d_name); }
     }
     closedir(d);
-    if (n == 1) snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", found);
+    if (n == 1) { snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", found); return 0; }
+    if (n || np != 1) return 0;
+    char bgdc[PATH_MAX]; struct stat st;
+    snprintf(bgdc, sizeof bgdc, "%s", out);
+    char *sl = strrchr(bgdc, '/');
+    snprintf(sl ? sl + 1 : bgdc, sizeof bgdc - (size_t)(sl ? sl + 1 - bgdc : 0), "bgdc");
+    if (stat(bgdc, &st) || !S_ISREG(st.st_mode) || strlen(bgdc) >= cap) return 0;
+    snprintf(g_chain_bin, sizeof g_chain_bin, "%s", out);
+    snprintf(g_chain_arg, sizeof g_chain_arg, "%.*s", (int)(strrchr(prg, '.') - prg), prg);
+    snprintf(out, cap, "%s", bgdc);
+    snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", prg);
+    return 1;
 }
 
 /* One pass over one script file: track relative `cd`s, harvest lib-dir assignments, and follow
@@ -659,8 +677,16 @@ static const char *scan_script_file(const char *gpe, char *cwd, struct gpelist *
                     if (strchr(a, '$')) continue;      /* unexpandable shell variable */
                     snprintf(g_launch_args[g_launch_nargs++], sizeof g_launch_args[0], "%s", a);
                 }
-                if (g_launch_nargs == 0 && !strcasecmp(path_base(out), "bgdi"))
-                    bgdi_default_dcb(cwd);
+                if (!strcasecmp(path_base(out), "bgdi")) {
+                    /* args that name no file are leftovers of an unexpanded `...` ("basename") */
+                    if (g_launch_nargs == 1) {
+                        char p1[PATH_MAX], p2[PATH_MAX]; struct stat as;
+                        snprintf(p1, sizeof p1, "%s/%s", cwd, g_launch_args[0]);
+                        snprintf(p2, sizeof p2, "%s/%s.dcb", cwd, g_launch_args[0]);
+                        if (stat(p1, &as) && stat(p2, &as)) g_launch_nargs = 0;
+                    }
+                    if (g_launch_nargs == 0) bgdi_default_dcb(cwd, out, cap);
+                }
                 if (g_launch_nargs == 0 && !strcasecmp(path_base(out), "CsbWin"))
                     csbwin_default_dungeon(cwd);
                 snprintf(g_launch_cwd, PATH_MAX, "%s", cwd);
@@ -1094,6 +1120,7 @@ static int extract_zip(const char *zip, char *destbuf, size_t cap) {
 
 const char *resolve_input(const char *in, char *out, size_t cap) {
     g_launch_nargs = 0;   /* fresh per load; populated if we follow a launcher script with args */
+    g_chain_bin[0] = 0;
     {   /* Leapster Explorer: AppManager <program> <log level> starts the game without the firmware's menu */
         const char *lx = getenv("MAGICEYES_LEX_LAUNCH"), *b = strrchr(in, '/'), *b2 = strrchr(in, '\\');
         if (b2 > b) b = b2;

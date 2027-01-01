@@ -97,6 +97,8 @@ void syscalls_reset(void);                          /* close host fds, free memf
 const char *resolve_input(const char *in, char *out, size_t cap);  /* NULL + message on error */
 extern char g_launch_args[8][256];  /* launcher-script args to forward to the guest argv */
 extern int  g_launch_nargs;
+extern char g_chain_bin[4096];      /* run next when the game exits (BennuGD: bgdc, then bgdi) */
+extern char g_chain_arg[256];
 /* Content identity (loader.c). g_game_key/g_game_key_hex are the running title's 64-bit FNV-1a,
    set for EVERY title on each resolve_input (0 if the binary could not be re-read). Savestates
    use it to refuse loading into a different game; the GPEComp cache uses the same hash to key a
