@@ -172,6 +172,7 @@ void uc_hook_std(uc_engine *u) {
     }
     if (!g_pchook) { const char *e = getenv("ME_PCHOOK"); if (e) g_pchook = strtoul(e, NULL, 0); }
     if (g_pchook) uc_hook_add(u, &h, UC_HOOK_CODE, pchook_cb, NULL, g_pchook, g_pchook);
+    zaurus_qapp_hook(u);   /* syscalls.c: Qt/E apps are their own server on the Zaurus */
     if (!g_looppc_on) { const char *e = getenv("ME_LOOPPC"); if (e) { g_looppc_on = 1; g_looppc_from = strtoul(e, NULL, 0); } }
     if (g_looppc_on) uc_hook_add(u, &h, UC_HOOK_BLOCK, looppc_cb, NULL, 1, 0);
     uc_hook_add(u, &h, UC_HOOK_MEM_READ_UNMAPPED | UC_HOOK_MEM_WRITE_UNMAPPED

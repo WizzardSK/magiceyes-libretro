@@ -1525,6 +1525,30 @@ void syscalls_reset(void) {
         if (g_memf[i].used) { free(g_memf[i].data); g_memf[i].used = 0; g_memf[i].data = NULL; }
 }
 
+/* Sharp Zaurus: no Qtopia server (qpe) runs beside the program, which is its own Qt/Embedded server
+   (the launcher's -qws). A program that builds its QApplication as a client in code, whatever its
+   command line says (Jeode's Java VM, QPEApplication(..., GuiClient)), would find no server and
+   quit: its libqte's QApplication(int&, char**, Type) is made to build a server (Type 2) instead. */
+uint32_t g_zaurus_qapp;
+static void zaurus_qapp_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
+    (void)addr; (void)size; (void)user;
+    uint32_t t = 0; uc_reg_read(uc, UC_ARM_REG_R3, &t);
+    if (t == 1) { t = 2; uc_reg_write(uc, UC_ARM_REG_R3, &t); }
+}
+void zaurus_qapp_hook(uc_engine *u) {
+    if (!g_zaurus_qapp) return;
+    uc_hook h; uc_hook_add(u, &h, UC_HOOK_CODE, zaurus_qapp_cb, NULL, g_zaurus_qapp, g_zaurus_qapp);
+}
+static void zaurus_note_lib(const char *path) {
+    if (!g_zaurus || g_zaurus_qapp || !path) return;
+    const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+    if (strncmp(b, "libqte.so", 9)) return;
+    uint32_t a = 0, sz = 0;
+    if (!sym_find("__12QApplicationRiPPcQ212QApplication4Type", &a, &sz) || !a) return;
+    g_zaurus_qapp = a & ~1u;
+    zaurus_qapp_hook(g_uc);
+}
+
 /* Minimal TZif (v1) for UTC — the guest's glibc opens /etc/localtime; a host without it (no
    /proc/etc on Windows) returns ENOENT and the game's init gets stuck re-polling. */
 static const unsigned char TZ_UTC[] = {
@@ -1837,7 +1861,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         /* glibc 2.3.6's ld.so (the Wiz/GP2X rootfs) loads shared objects through old_mmap, NOT
            mmap2 -- hooking only mmap2 indexed no libraries at all. m[5] is a BYTE offset here. */
         if (fd >= 0 && m[5] == 0 && r > 0 && (long)r < 0x7fffffffL)
-            sym_note_lib(hostfd_path(fd), (uint32_t)r);
+            { sym_note_lib(hostfd_path(fd), (uint32_t)r); zaurus_note_lib(hostfd_path(fd)); }
         return r;
     }
     case 192: { /* mmap2: a4=fd, a5=pgoff (4096 units) */
@@ -1868,7 +1892,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
            mapping is fragile anyway. sym_note_lib validates the ELF magic, so a non-ELF file
            mapped at offset 0 is simply ignored. */
         if (fd >= 0 && a5 == 0 && r > 0 && (long)r < 0x7fffffffL)
-            sym_note_lib(hostfd_path(fd), (uint32_t)r);
+            { sym_note_lib(hostfd_path(fd), (uint32_t)r); zaurus_note_lib(hostfd_path(fd)); }
         if (fd >= 0 && getenv("ME_MMAPLOG")) { /* file-backed map: print base+len+fd(+path) for the lib layout */
             char lp[256] = "?";
 #ifndef _WIN32                                 /* /proc/self/fd readlink is a Linux-only triage aid */

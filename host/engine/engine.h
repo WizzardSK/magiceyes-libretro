@@ -394,6 +394,7 @@ extern int g_send_code;     /* si_code the next send_sig gives its signal (0 = S
 #include "arch.h"   /* g_sregs, g_nsregs */
 extern int g_threaddump;
 void uc_hook_std(uc_engine *u);
+void zaurus_qapp_hook(uc_engine *u);   /* syscalls.c */
 uc_engine *uc_new_thread(void);
 void *thread_entry(void *arg);
 int futex_wait(uint32_t uaddr, uint32_t val, const struct timespec *abstime);
