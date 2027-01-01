@@ -716,6 +716,9 @@ static const char *sd_game_rewrite(const char *guest, char *buf, size_t cap) {
     }
     if (!strncmp(guest, "/mnt/sd", 7) && (guest[7] == 0 || guest[7] == '/')) rest = guest + 7;
     else if (!strncmp(guest, "/mnt/nand", 9) && (guest[9] == 0 || guest[9] == '/')) rest = guest + 9;
+    /* FunKey S: the user partition, HOME (games keep their saves and data there: sdlretro's
+       system dir, VVVVVV's data.zip): the game's own dir, its writes in the save overlay */
+    else if (g_device == 6 && !strncmp(guest, "/mnt/FunKey", 11) && (guest[11] == 0 || guest[11] == '/')) rest = guest + 11;
     else if (g_webos) {
         /* webOS: the app is installed at /usr/palm/applications/<id> (unpacked under the game's
            folder, so the whole path goes there), its files on the USB drive /media/internal */

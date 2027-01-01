@@ -287,7 +287,8 @@ uint32_t setup_stack(int argc, char **argv) {
         for (const char *p = g_script_env; *p && nenv < 20; p += strlen(p) + 1) {
             envs[nenv++] = p; if (!strncmp(p, "HOME=", 5)) home = 1;
         }
-        if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : g_zaurus ? "HOME=/home/zaurus" : "HOME=/tmp";
+        if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : g_zaurus ? "HOME=/home/zaurus"
+                                   : g_device == 6 ? "HOME=/mnt/FunKey" : "HOME=/tmp";   /* FunKey-OS root's .profile */
     }
     if (g_zaurus) {   /* Zaurus: Cacko's qpe.sh environment (Qtopia in /home/QtPalmtop, rotated VGA) */
         envs[nenv++] = "QTDIR=/home/QtPalmtop";
