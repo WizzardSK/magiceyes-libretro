@@ -1698,10 +1698,76 @@ void *XCreateRegion(void) { return calloc(1, 64); }
 int XDestroyRegion(void *r) { free(r); return 1; }
 int XEmptyRegion(void *r) { (void)r; return 1; }
 int XClipBox(void *r, void *rect) { (void)r; if (rect) memset(rect, 0, 8); return 1; }
-void *XLoadQueryFont(Display *d, const char *n) { (void)d; (void)n; return NULL; }
-void *XQueryFont(Display *d, unsigned long f) { (void)d; (void)f; return NULL; }
-unsigned long XLoadFont(Display *d, const char *n) { (void)d; (void)n; return 0; }
-char **XListFonts(Display *d, const char *p, int max, int *n) { (void)d; (void)p; (void)max; if (n) *n = 0; return NULL; }
+/* Core fonts: every name is X's "fixed" (misc-fixed 6x13, ISO 8859-1), drawn from a built-in
+   bitmap. Without a font XLoadQueryFont gave NULL and the apps drew no text at all (sudoku: no
+   digits, then a NULL read behind "bad font: fixed"). */
+#include "fixed6x13.h"
+typedef struct { short lbearing, rbearing, width, ascent, descent; unsigned short attributes; } FakeXCharStruct;
+typedef struct {
+    void *ext_data; unsigned long fid; unsigned direction, min_char_or_byte2, max_char_or_byte2, min_byte1, max_byte1;
+    Bool all_chars_exist; unsigned default_char; int n_properties; void *properties;
+    FakeXCharStruct min_bounds, max_bounds, *per_char; int ascent, descent;
+} FakeXFontStruct;
+#define FIXED_FID 0x7f0001UL
+static FakeXFontStruct g_fixed = {
+    NULL, FIXED_FID, 0, 0, 255, 0, 0, True, ' ', 0, NULL,
+    { 0, 6, 6, 11, 2, 0 }, { 0, 6, 6, 11, 2, 0 }, NULL, 11, 2
+};
+void *XLoadQueryFont(Display *d, const char *n) { (void)d; (void)n; return &g_fixed; }
+void *XQueryFont(Display *d, unsigned long f) { (void)d; (void)f; return &g_fixed; }
+unsigned long XLoadFont(Display *d, const char *n) { (void)d; (void)n; return FIXED_FID; }
+char **XListFonts(Display *d, const char *p, int max, int *n) {
+    (void)d; (void)p; (void)max;
+    static char *names[] = { "fixed", NULL };
+    if (n) *n = 1;
+    return names;
+}
+int XTextWidth(void *f, const char *s, int n) { (void)f; (void)s; return 6 * (n > 0 ? n : 0); }
+int XTextWidth16(void *f, const void *s, int n) { (void)f; (void)s; return 6 * (n > 0 ? n : 0); }
+static void text_extents(int n, int *dir, int *asc, int *desc, FakeXCharStruct *o) {
+    if (n < 0) n = 0;
+    if (dir) *dir = 0;
+    if (asc) *asc = 11;
+    if (desc) *desc = 2;
+    if (o) { o->lbearing = 0; o->rbearing = o->width = (short)(6 * n); o->ascent = 11; o->descent = 2; o->attributes = 0; }
+}
+int XTextExtents(void *f, const char *s, int n, int *dir, int *asc, int *desc, FakeXCharStruct *o) {
+    (void)f; (void)s; text_extents(n, dir, asc, desc, o); return 1;
+}
+int XTextExtents16(void *f, const void *s, int n, int *dir, int *asc, int *desc, FakeXCharStruct *o) {
+    (void)f; (void)s; text_extents(n, dir, asc, desc, o); return 1;
+}
+/* glyph c with its baseline at y: each row's set bits as spans painted with the GC */
+static void draw_glyph(const Target *t, const FakeGC *g, int x, int y, unsigned c) {
+    if (c < 32) return;
+    const unsigned char *rows = fixed6x13[c - 32];
+    for (int r = 0; r < 13; r++) {
+        unsigned b = rows[r];
+        for (int cx = 0; cx < 6;) {
+            if (!(b & (0x80u >> cx))) { cx++; continue; }
+            int e = cx;
+            while (e < 6 && (b & (0x80u >> e))) e++;
+            span(t, g, y - 11 + r, x + cx, x + e);
+            cx = e;
+        }
+    }
+}
+static int draw_text(Display *d, Drawable w, FakeGC *g, int x, int y, const unsigned char *s, int n, int step, int image) {
+    Target t; if (!target_of(w, &t)) return 1;
+    if (!g) g = d->gc;
+    if (image && n > 0) {
+        /* XDrawImageString: the text's box in the background first, as a plain copy */
+        FakeGC bg = *g; bg.fg = g->bg; bg.func = 3; bg.fill_style = 0;
+        fill_rect(&t, &bg, x, y - 11, 6 * n, 13);
+    }
+    for (int i = 0; s && i < n; i++) draw_glyph(&t, g, x + 6 * i, y, s[i * step + step - 1]);
+    target_done(&t); return 1;
+}
+int XDrawString(Display *d, Drawable w, FakeGC *g, int x, int y, const char *s, int n) { return draw_text(d, w, g, x, y, (const unsigned char *)s, n, 1, 0); }
+int XDrawImageString(Display *d, Drawable w, FakeGC *g, int x, int y, const char *s, int n) { return draw_text(d, w, g, x, y, (const unsigned char *)s, n, 1, 1); }
+/* XChar2b: byte1, byte2; ISO 8859-1 is all in byte2 */
+int XDrawString16(Display *d, Drawable w, FakeGC *g, int x, int y, const void *s, int n) { return draw_text(d, w, g, x, y, (const unsigned char *)s, n, 2, 0); }
+int XDrawImageString16(Display *d, Drawable w, FakeGC *g, int x, int y, const void *s, int n) { return draw_text(d, w, g, x, y, (const unsigned char *)s, n, 2, 1); }
 char **XGetFontPath(Display *d, int *n) { (void)d; if (n) *n = 0; return NULL; }
 Bool XGetFontProperty(void *f, Atom a, unsigned long *v) { (void)f; (void)a; if (v) *v = 0; return False; }
 void *XCreateFontSet(Display *d, const char *b, char ***miss, int *nmiss, char **def) {
@@ -1759,7 +1825,6 @@ NOP(XAllowEvents) NOP(XGrabButton) NOP(XUngrabButton) NOP(XGrabKey) NOP(XUngrabK
 NOP(XRemoveFromSaveSet) NOP(XRestackWindows) NOP(XSetDashes)
 NOP(XSetFont) NOP(XSetSubwindowMode)
 NOP(XShapeCombineMask) NOP(XShapeCombineRegion)
-NOP(XDrawString16) NOP(XDrawString)
 NOP(XFreeFont) NOP(XFreeFontNames) NOP(XFreeFontPath) NOP(XFreeFontSet)
 NOP(XSetICValues) NOP(XSetIMValues) NOP(XUnionRectWithRegion) NOP(XUnloadFont)
 NOP(XIntersectRegion) NOP(XUnionRegion) NOP(XSetRegion) NOP(XOffsetRegion)
@@ -2257,7 +2322,6 @@ ZERO(XBaseFontNameListOfFontSet) ZERO(XFontsOfFontSet)
 ZERO(XmbSetWMProperties) ZERO(XmbDrawString) ZERO(XmbTextEscapement) ZERO(XmbTextExtents)
 ZERO(XwcDrawString) ZERO(XwcTextEscapement) ZERO(XwcTextExtents) ZERO(XwcFreeStringList)
 ZERO(XwcTextListToTextProperty) ZERO(XwcTextPropertyToTextList)
-ZERO(XTextExtents) ZERO(XTextExtents16) ZERO(XTextWidth) ZERO(XTextWidth16)
 
 /* libhildon and QtGui ask a window's WM_PROTOCOLS back; no window manager reads them here */
 Status XGetWMProtocols(Display *d, Window w, Atom **protocols, int *count) {
@@ -2267,7 +2331,7 @@ char *XDisplayString(Display *d) { (void)d; return ":0.0"; }
 /* the rest of what Maemo's libraries link: contexts, regions, image strings, input methods */
 ZERO(XPeekIfEvent) ZERO(XGetClassHint) ZERO(Xutf8LookupString) ZERO(XwcLookupString) ZERO(XFreeFontInfo)
 ZERO(XShmGetImage) ZERO(XGetExtensionVersion) ZERO(XSubtractRegion) ZERO(XEqualRegion) ZERO(XRectInRegion)
-ZERO(XDrawImageString) ZERO(XDrawImageString16) ZERO(XwcDrawImageString) ZERO(XSaveContext) ZERO(XFindContext)
+ZERO(XwcDrawImageString) ZERO(XSaveContext) ZERO(XFindContext)
 ZERO(XDeleteContext) ZERO(XGetICValues) ZERO(XDisplayOfIM) ZERO(XExtentsOfFontSet) ZERO(XFetchBuffer)
 ZERO(XStoreBytes) ZERO(XRotateBuffers) ZERO(XSetWindowBorderPixmap) ZERO(XChangeActivePointerGrab)
 ZERO(XReadBitmapFileData) ZERO(Xutf8TextPropertyToTextList) ZERO(XCreateGlyphCursor) ZERO(XRecolorCursor)
