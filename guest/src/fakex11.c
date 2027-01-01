@@ -2315,3 +2315,85 @@ int pclose(FILE *f) {
     for (int i = 0; i < NOWN; i++) if (f && g_own[i] == f) { g_own[i] = NULL; fclose(f); return 0; }
     return fclose(f);   /* glibc's pclose is its fclose: the stream's close hook reaps the child */
 }
+
+/* ---- Xrm, the resource manager: the Xt toolkit (xboard, asciiportal) is built on it. Quarks
+   are real; a database holds no resources, so every lookup misses and Xt takes its defaults, as
+   on a device with no .Xdefaults and no RESOURCE_MANAGER property. */
+typedef int XrmQuark, XrmBinding;
+typedef struct { unsigned int size; XPointer addr; } XrmValue;
+typedef struct { int unused; } XrmDb;
+static XrmDb g_xrm_db;          /* every database is this one: nothing is ever freed */
+static void *g_xrm_display_db;
+static char **g_quarks; static int g_nquarks;   /* quark q is g_quarks[q - 1] */
+static pthread_mutex_t g_xrm_m = PTHREAD_MUTEX_INITIALIZER;
+
+void XrmInitialize(void) {}
+XrmQuark XrmStringToQuark(const char *s) {
+    if (!s) return 0;
+    pthread_mutex_lock(&g_xrm_m);
+    for (int i = 0; i < g_nquarks; i++)
+        if (g_quarks[i] && !strcmp(g_quarks[i], s)) { pthread_mutex_unlock(&g_xrm_m); return i + 1; }
+    if (!(g_nquarks & 255)) g_quarks = realloc(g_quarks, (g_nquarks + 256) * sizeof *g_quarks);
+    g_quarks[g_nquarks++] = strdup(s);
+    int q = g_nquarks;
+    pthread_mutex_unlock(&g_xrm_m);
+    return q;
+}
+XrmQuark XrmPermStringToQuark(const char *s) { return XrmStringToQuark(s); }
+XrmQuark XrmUniqueQuark(void) {
+    pthread_mutex_lock(&g_xrm_m);
+    if (!(g_nquarks & 255)) g_quarks = realloc(g_quarks, (g_nquarks + 256) * sizeof *g_quarks);
+    g_quarks[g_nquarks++] = NULL;
+    int q = g_nquarks;
+    pthread_mutex_unlock(&g_xrm_m);
+    return q;
+}
+char *XrmQuarkToString(XrmQuark q) {
+    pthread_mutex_lock(&g_xrm_m);
+    char *s = q > 0 && q <= g_nquarks ? g_quarks[q - 1] : NULL;
+    pthread_mutex_unlock(&g_xrm_m);
+    return s;
+}
+/* "a.b*c" -> quarks a, b, c, bindings tight, tight, loose; ends with quark 0 */
+void XrmStringToBindingQuarkList(const char *name, XrmBinding *bindings, XrmQuark *quarks) {
+    char part[256]; int n = 0, k = 0; XrmBinding b = 0;
+    for (const char *p = name; p; p++) {
+        if (*p == '.' || *p == '*' || !*p) {
+            if (k) { part[k] = 0; bindings[n] = b; quarks[n++] = XrmStringToQuark(part); k = 0; b = 0; }
+            if (*p == '*') b = 1;
+            if (!*p) break;
+        } else if (k < (int)sizeof part - 1) part[k++] = *p;
+    }
+    quarks[n] = 0;
+}
+void *XrmGetStringDatabase(const char *data) { (void)data; return &g_xrm_db; }
+void *XrmGetFileDatabase(const char *file) { (void)file; return NULL; }
+void XrmDestroyDatabase(void *db) { (void)db; }
+void XrmSetDatabase(Display *d, void *db) { (void)d; g_xrm_display_db = db; }
+void *XrmGetDatabase(Display *d) { (void)d; return g_xrm_display_db; }
+void XrmMergeDatabases(void *src, void **target) { if (target && !*target) *target = src; }
+void XrmCombineDatabase(void *src, void **target, Bool override) { (void)override; if (target && !*target) *target = src; }
+Status XrmCombineFileDatabase(const char *file, void **target, Bool override) { (void)file; (void)target; (void)override; return 0; }
+void XrmPutLineResource(void **db, const char *line) { (void)line; if (db && !*db) *db = &g_xrm_db; }
+void XrmPutStringResource(void **db, const char *spec, const char *value) { (void)spec; (void)value; if (db && !*db) *db = &g_xrm_db; }
+void XrmQPutResource(void **db, XrmBinding *b, XrmQuark *q, XrmQuark type, XrmValue *v) { (void)b; (void)q; (void)type; (void)v; if (db && !*db) *db = &g_xrm_db; }
+void XrmParseCommand(void **db, void *table, int count, const char *name, int *argc, char **argv) {
+    (void)table; (void)count; (void)name; (void)argc; (void)argv; if (db && !*db) *db = &g_xrm_db;
+}
+Bool XrmGetResource(void *db, const char *name, const char *cls, char **type, XrmValue *v) {
+    (void)db; (void)name; (void)cls; if (type) *type = NULL; if (v) { v->size = 0; v->addr = NULL; } return 0;
+}
+Bool XrmQGetResource(void *db, XrmQuark *names, XrmQuark *classes, XrmQuark *type, XrmValue *v) {
+    (void)db; (void)names; (void)classes; if (type) *type = 0; if (v) { v->size = 0; v->addr = NULL; } return 0;
+}
+/* True with an empty list: False means "the list is too small" and Xt grows it and asks again */
+Bool XrmQGetSearchList(void *db, XrmQuark *names, XrmQuark *classes, void **list, int len) {
+    (void)db; (void)names; (void)classes; if (list && len > 0) list[0] = NULL; return 1;
+}
+Bool XrmQGetSearchResource(void **list, XrmQuark name, XrmQuark cls, XrmQuark *type, XrmValue *v) {
+    (void)list; (void)name; (void)cls; if (type) *type = 0; if (v) { v->size = 0; v->addr = NULL; } return 0;
+}
+Bool XrmEnumerateDatabase(void *db, XrmQuark *names, XrmQuark *classes, int mode,
+                          Bool (*proc)(void *, XrmBinding *, XrmQuark *, XrmQuark *, XrmValue *, XPointer), XPointer arg) {
+    (void)db; (void)names; (void)classes; (void)mode; (void)proc; (void)arg; return 0;
+}
