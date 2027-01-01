@@ -375,18 +375,22 @@ uint32_t setup_stack(int argc, char **argv) {
                firmware libpng preloaded over it: the preload's unversioned png symbols would win
                the global scope and re-create the exact mixed-stack image failures the bundled
                copy exists to avoid. Probe the game dirs once. */
-            int game_libpng = 0;
+            /* Likewise a bundled libgcc_s: Open2x/OpenWiz builds (CGenius, Abuse, SuperTux, SMW,
+               openggs) need GCC_4.2.0, which the Wiz firmware's /lib copy lacks, and ship their own */
+            int game_libpng = 0, game_libgcc = 0;
             {
                 const char *dirs[] = { ".", "lib", "libs",
                                        g_launcher_dir[0] ? g_launcher_dir : NULL,
                                        g_launch_cwd[0] ? g_launch_cwd : NULL };
-                for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]) && !game_libpng; i++) {
+                for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]); i++) {
                     if (!dirs[i]) continue;
                     DIR *dp = opendir(dirs[i]);
                     if (!dp) continue;
                     struct dirent *de;
-                    while ((de = readdir(dp)))
-                        if (!strncmp(de->d_name, "libpng", 6)) { game_libpng = 1; break; }
+                    while ((de = readdir(dp))) {
+                        if (!strncmp(de->d_name, "libpng", 6)) game_libpng = 1;
+                        if (!strncmp(de->d_name, "libgcc_s", 8)) game_libgcc = 1;
+                    }
                     closedir(dp);
                 }
             }
@@ -396,6 +400,7 @@ uint32_t setup_stack(int argc, char **argv) {
             int have = 0;
             for (int i = 0; i < (int)(sizeof pre / sizeof pre[0]); i++) {
                 if (game_libpng && strstr(pre[i], "libpng")) continue;
+                if (game_libgcc && strstr(pre[i], "libgcc_s")) continue;
                 if (me_rootfs_resolve(pre[i], phost, sizeof phost) &&
                     stat(phost, &ps) == 0 && S_ISREG(ps.st_mode)) {
                     off += (size_t)snprintf(envbuf[nenv] + off, sizeof envbuf[0] - off,
