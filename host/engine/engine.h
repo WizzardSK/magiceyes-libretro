@@ -333,6 +333,7 @@ void mmsp2_read_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
 enum { TH_FREE = 0, TH_RUN, TH_BLOCKED, TH_SLEEPING, TH_DEAD };
 enum { BLK_NONE = 0, BLK_FUTEX, BLK_SIG };
 #define ME_CLONE_VM            0x00000100
+#define ME_CLONE_VFORK         0x00004000
 #define ME_CLONE_PARENT_SETTID 0x00100000
 #define ME_CLONE_CHILD_CLEARTID 0x00200000
 #define ME_CLONE_CHILD_SETTID  0x01000000

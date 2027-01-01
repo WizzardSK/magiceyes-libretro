@@ -74,6 +74,10 @@ static void guest_tmp_base(char *out, size_t cap) {
     }
     snprintf(out, cap, "%s", base);
 }
+/* per thread slot: a child of a CLONE_VFORK clone that has not exec'd or exited yet, and the
+   flag its parent waits on (kept out of struct thread, whose size the savestates check) */
+static int g_vfork_child[MAXTH];
+static volatile int g_vfork_done[MAXTH];
 void rewrite_guest_path(const char *in, char *out, size_t cap) {
     const char *rest = NULL;
     if (!strncmp(in, "/tmp/", 5)) {
@@ -1740,6 +1744,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (g_self != &g_th[0]) {
             if (g_trace) fprintf(stderr, "  [thread %d exit]\n", g_self->tid);
             g_self->state = TH_DEAD;
+            g_vfork_done[g_self - g_th] = 1;   /* a vfork child's _exit lets its parent go on */
             uc_emu_stop(g_uc);
             g_setpc = 1;
             return 0;
@@ -2018,6 +2023,20 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   ELF chain-loads are unsupported here. */
         char ep[1024]; read_cstr(a0, ep, sizeof ep);
         const char *base = strrchr(ep, '/'); base = base ? base + 1 : ep;
+        {   /* the child of a vfork-style clone (musl's system() and posix_spawn) exec'ing: it
+               ends there, as if the program it ran exited 0; replacing the whole game with it
+               (FunKey Commander's system() of /bin/sh) left nothing running */
+            int me = (int)(g_self - g_th);
+            if (me > 0 && me < MAXTH && g_vfork_child[me]) {
+                if (g_trace) fprintf(stderr, "  [vfork] child %d execve %s -> exit(0)\n", g_self->tid, ep);
+                g_vfork_child[me] = 0;
+                g_self->state = TH_DEAD;
+                g_vfork_done[me] = 1;
+                uc_emu_stop(g_uc);
+                g_setpc = 1;
+                return 0;
+            }
+        }
         if (g_forked && (!strcmp(base, "sh") || !strcmp(base, "insmod"))) {
             for (int i = 0; i < g_nsnap; i++) {
                 uc_mem_write(g_uc, g_snap[i].begin, g_snap[i].data, g_snap[i].len);
@@ -2926,7 +2945,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if ((a0 & ME_CLONE_CHILD_SETTID) && a4) { uint32_t t = c->tid; uc_mem_write(g_uc, a4, &t, 4); }
         if (g_trace) fprintf(stderr, "  [clone] tid=%d stack=%08x flags=%08x (nth=%d)\n",
                              c->tid, a1, a0, g_nth);
+        g_vfork_child[slot] = (a0 & ME_CLONE_VFORK) != 0; g_vfork_done[slot] = 0;
         pthread_create(&c->th, NULL, thread_entry, c);
+        if (a0 & ME_CLONE_VFORK) {   /* the parent waits until the child execs or exits: the
+                                        child runs on data in the parent's stack frame */
+            while (!g_vfork_done[slot] && !g_exit) { BIGLOCK_UNLOCK(); usleep(200); BIGLOCK_LOCK(); }
+            g_pipe_eof = 1;
+        }
         return c->tid;     /* parent gets the new tid */
     }
     case 158:   /* sched_yield */
