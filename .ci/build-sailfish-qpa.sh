@@ -7,17 +7,19 @@ OUT="$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 CXX="${SXX:-arm-linux-gnueabihf-g++}"
 URL="${SAILFISH_TARGET_URL:-https://releases.sailfishos.org/sdk/targets/Sailfish_OS-5.2.0.23-Sailfish_SDK_Target-armv7hl.tar.7z}"
-MOC="$(command -v /usr/lib/qt5/bin/moc || command -v moc)"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+W="$(mktemp -d)"; trap 'chmod -R u+w "$W"; rm -rf "$W"' EXIT
 command -v "$CXX" >/dev/null || { echo "need $CXX"; exit 1; }
 T="$W/target"; mkdir -p "$T"
 curl -sfL "$URL" -o "$W/t.tar.7z"
-7z x -so "$W/t.tar.7z" | tar x -C "$T" --wildcards './usr/include/*' './usr/lib/*' './lib/*' --exclude='./usr/lib/qt5/qml/*' --exclude='./usr/lib/locale/*'
+# the whole tree: tar's member patterns stop it partway through this archive. Its device nodes
+# cannot be made without root, so tar's status says nothing; the files we need are checked.
+7z x -so "$W/t.tar.7z" | tar x -C "$T" 2>/dev/null || true
 rm -f "$W/t.tar.7z"
-# the plugin's metadata from moc (see guest/src/qportux_meta.moc.h)
-cp "$REPO/guest/src/qportux.json" "$W/"
-"$MOC" -o "$W/meta.moc.cpp" -I "$W" "$REPO/guest/src/qportux_meta.moc.h"
-python3 "$REPO/.ci/qpa_meta.py" "$W/meta.moc.cpp" "$W/qportux_meta.h"
+for f in usr/lib/libQt5Gui.so.5 usr/lib/libQt5PlatformSupport.a usr/include/qt5/QtGui/5.6.3/QtGui/qpa/qplatformintegration.h; do
+  [ -e "$T/$f" ] || { echo "the SDK target has no $f"; exit 1; }
+done
+# the plugin's metadata, as Qt 5.6's moc writes it
+python3 "$REPO/.ci/qpa_meta.py" "$W/qportux_meta.h" org.qt-project.Qt.QPA.QPlatformIntegrationFactoryInterface.5.3 PortuxPlugin portux
 Q="$T/usr/include/qt5"; V=5.6.3
 GXX=/usr/arm-linux-gnueabihf/include/c++/$($CXX -dumpversion | cut -d. -f1)
 $CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vfpv3-d16 \
@@ -28,7 +30,9 @@ $CXX -shared -fPIC -O2 -std=c++11 -march=armv7-a -marm -mfloat-abi=hard -mfpu=vf
   -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB \
   -Wl,-soname,libqportux.so -o "$OUT/libqportux.so" "$REPO/guest/src/qportux.cpp" \
   -L "$T/usr/lib" -L "$T/lib" "$T/usr/lib/libQt5PlatformSupport.a" \
+  -Wl,--no-undefined -Wl,--as-needed \
   -l:libQt5Gui.so.5 -l:libQt5Core.so.5 -l:libEGL.so.1 -l:libfontconfig.so.1 -l:libfreetype.so.6 \
+  -l:libglib-2.0.so.0 -l:libpthread.so.0 \
   -L "/usr/arm-linux-gnueabihf/lib"
 readelf -d "$OUT/libqportux.so" | grep -E "NEEDED|SONAME"
 # what the phone's libstdc++ (6.0.32) and glibc (2.41) do not have

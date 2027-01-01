@@ -9,8 +9,8 @@
  * as the X11 stand-in reads it for MeeGo.
  *
  * No moc: the plugin class has no signals or slots, qobject_cast to QPlatformIntegrationPlugin
- * finds the Qt class's meta-object, and the plugin's metadata (the binary JSON moc writes) comes
- * from qportux_meta.h, made in CI by Qt 5's moc from qportux_meta.moc.h.
+ * finds the Qt class's meta-object, and the plugin's metadata (the binary JSON Qt 5.6's moc
+ * writes, in the .qtmetadata section) comes from qportux_meta.h, made by .ci/qpa_meta.py.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
