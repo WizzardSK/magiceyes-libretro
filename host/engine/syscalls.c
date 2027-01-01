@@ -363,16 +363,33 @@ static int pandora_fonts_conf(const char *guest, char *out, size_t cap) {
     if (!me_writable_root(wr, sizeof wr)) return 0;
     snprintf(dir, sizeof dir, "%s/fw/pandora-fonts", wr);
     char conf[PATH_MAX]; snprintf(conf, sizeof conf, "%s/fonts.conf", dir);
-    struct stat st;
-    if (stat(conf, &st) != 0) {
+    /* the generic families too: with none, fontconfig answered "sans-serif" with whatever font
+       came first, the firmware's Chinese uming.ttc, and Qt 4 drew boxes for text (qnetwalk) */
+    static const char text[] =
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
+        "  <dir>/usr/share/fonts</dir>\n  <dir>/usr/local/share/fonts</dir>\n"
+        "  <cachedir>/tmp/fontconfig</cachedir>\n"
+        "  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family><family>Liberation Sans</family></prefer></alias>\n"
+        "  <alias><family>serif</family><prefer><family>DejaVu Serif</family><family>Liberation Serif</family></prefer></alias>\n"
+        "  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family><family>Liberation Mono</family></prefer></alias>\n"
+        "  <alias><family>Sans</family><prefer><family>DejaVu Sans</family></prefer></alias>\n"
+        "  <alias><family>Helvetica</family><prefer><family>Liberation Sans</family></prefer></alias>\n"
+        "  <alias><family>Arial</family><prefer><family>Liberation Sans</family></prefer></alias>\n"
+        "  <alias><family>Times</family><prefer><family>Liberation Serif</family></prefer></alias>\n"
+        "  <alias><family>Courier</family><prefer><family>Liberation Mono</family></prefer></alias>\n"
+        "  <match target=\"pattern\"><test qual=\"all\" name=\"family\" compare=\"not_eq\"><string>sans-serif</string></test>"
+        "<test qual=\"all\" name=\"family\" compare=\"not_eq\"><string>serif</string></test>"
+        "<test qual=\"all\" name=\"family\" compare=\"not_eq\"><string>monospace</string></test>"
+        "<edit name=\"family\" mode=\"append_last\"><string>sans-serif</string></edit></match>\n"
+        "</fontconfig>\n";
+    /* written again whenever it differs, so an older core's file is replaced */
+    char old[4096]; size_t n = 0;
+    FILE *r = fopen(conf, "rb");
+    if (r) { n = fread(old, 1, sizeof old, r); fclose(r); }
+    if (n != sizeof text - 1 || memcmp(old, text, n)) {
         ME_MKDIR(dir);
-        FILE *f = fopen(conf, "w");
-        if (f) {
-            fputs("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
-                  "  <dir>/usr/share/fonts</dir>\n  <dir>/usr/local/share/fonts</dir>\n"
-                  "  <cachedir>/tmp/fontconfig</cachedir>\n</fontconfig>\n", f);
-            fclose(f);
-        }
+        FILE *f = fopen(conf, "wb");
+        if (f) { fputs(text, f); fclose(f); }
     }
     snprintf(out, cap, "%s%s", dir, guest + 10);
     return 1;
