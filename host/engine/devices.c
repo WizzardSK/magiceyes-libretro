@@ -296,6 +296,9 @@ void present_guest(uint32_t g) {
         int hsub = (g_fb_stride > rowb && g_mlc_hsc > 1024);
         uint32_t vs = (g_mlc_vsch << 16) | g_mlc_vscl;
         int vsub = (g_fb_stride > rowb && vs > g_fb_stride);
+        /* Dingoo A320 in 400x240: the panel shows the middle 320 columns (the Dingux SDL wrapper
+           centres its 320x240 picture there, 40 black columns either side) */
+        uint32_t cx = (fb_a320() && g_fbv_w == 400 && !hsub) ? 40 * 2 : 0, outb = rowb - 2 * cx;
         uint8_t row[GP2XSHM_MAXW * 2];
         for (int y = 0; y < g_fbv_h; y++) {
             uint32_t srow = vsub ? (uint32_t)((uint64_t)y * vs / g_fb_stride) * g_fb_stride
@@ -310,12 +313,12 @@ void present_guest(uint32_t g) {
                     r16[x] = s16[sx > last ? last : sx];
                 }
             } else {
-                memcpy(row, src, rowb);
+                memcpy(row, src + cx, outb);
             }
-            memcpy(g_shm->pixels + (size_t)y * GP2XSHM_MAXW * 2, row, rowb);
-            if (!nz) for (uint32_t i = 0; i < rowb; i++) if (row[i]) { nz = 1; break; }
+            memcpy(g_shm->pixels + (size_t)y * GP2XSHM_MAXW * 2, row, outb);
+            if (!nz) for (uint32_t i = 0; i < outb; i++) if (row[i]) { nz = 1; break; }
         }
-        g_shm->width = g_fbv_w; g_shm->height = g_fbv_h; g_shm->frame_seq++;
+        g_shm->width = g_fbv_w - (int)(cx / 2) * 2; g_shm->height = g_fbv_h; g_shm->frame_seq++;
         goto presented;
     }
     g_shm->width = 320; g_shm->height = 240; g_shm->frame_seq++;
