@@ -59,13 +59,25 @@ $CC -O2 -std=gnu99 -D_GNU_SOURCE -DORSAY_MAIN -march=armv5te -marm -mfloat-abi=s
    -nostdinc -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,--no-as-needed -o "$OUT/orsayrun" "$REPO/guest/src/fakeorsay.c" -lorsay -l:libdl.so.2
 readelf -l "$OUT/orsayrun" | grep -q "ld-linux.so.3" || { echo "orsayrun: wrong interpreter"; exit 1; }
+# libpng 1.4 (game.so was built against 1.4.1, and libpng refuses another minor version; Wheezy has 1.2)
+for p in zlib1g zlib1g-dev; do
+  curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
+  dpkg-deb -x "$W/$p.deb" "$SYS"
+done
+curl -sfL https://github.com/pnggroup/libpng/archive/refs/tags/v1.4.22.tar.gz -o "$W/png14.tgz"
+echo "d79fa7d8e8623f219d2b13a057653ec4186ba8019cd58eea4dd8b16b345a281e  $W/png14.tgz" | sha256sum -c - >/dev/null
+tar xzf "$W/png14.tgz" -C "$W"
+P14="$W/libpng-1.4.22"
+cc -Wl,-soname,libpng14.so.14 -I "$P14" -o "$OUT/libpng14.so.14" \
+   $(for f in png pngerror pngget pngmem pngpread pngread pngrio pngrtran pngrutil pngset pngtrans pngwio pngwrite pngwtran pngwutil; do echo "$P14/$f.c"; done) \
+   -l:libz.so.1 -lm
 mkdir -p "$W/stub"
-for so in libSDL-1.2.so.0 libpng12.so.0 libSDL_mixer-1.2.so.0 libSDL_net-1.2.so.0 libSDL_ttf-2.0.so.0; do
+for so in libSDL-1.2.so.0 libSDL_mixer-1.2.so.0 libSDL_net-1.2.so.0 libSDL_ttf-2.0.so.0; do
   cc -Wl,-soname,$so -o "$W/stub/$so" "$W/empty.c"
 done
 orsay_so(){ local so=$1; shift; cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$W/stub" "$@"; }
 orsay_so libSDL.so -l:libSDL-1.2.so.0 -lglpass   # Samsung's SDL brought the GLES library: game.so needs it through this one
-orsay_so libSDL_image.so -l:libSDL-1.2.so.0 -l:libpng12.so.0   # IMG_* are in our SDL; game.so takes png_* from here
+orsay_so libSDL_image.so -l:libSDL-1.2.so.0 -L "$OUT" -l:libpng14.so.14   # IMG_* are in our SDL; game.so takes png_* from here
 orsay_so libSDL_mixer.so -l:libSDL_mixer-1.2.so.0
 orsay_so libSDL_net.so -l:libSDL_net-1.2.so.0
 orsay_so libSDL_ttf.so -l:libSDL_ttf-2.0.so.0
@@ -74,7 +86,7 @@ orsay_so libSDL_ttf.so -l:libSDL_ttf-2.0.so.0
 for so in libXext.so.6 libXxf86vm.so.1 libXcursor.so.1; do
   cc -Wl,-soname,$so -Wl,--no-as-needed -o "$OUT/$so" "$W/empty.c" -L "$OUT" -l:libX11.so.6
 done
-for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so "$OUT"/libvorbisfile.so.3 "$OUT"/liborsay.so "$OUT"/orsayrun; do
+for f in "$OUT"/libglpass.so "$OUT"/libX11.so.6 "$OUT"/libpdl.so "$OUT"/libvorbisfile.so.3 "$OUT"/liborsay.so "$OUT"/orsayrun "$OUT"/libpng14.so.14; do
   bad=$(readelf -W --dyn-syms "$f" | awk '$7=="UND"{print $8}' \
         | grep -E '__gettimeofday64|__nanosleep64|__clock_gettime64|GLIBC_2\.(1[4-9]|[2-9][0-9])' || true)
   [ -z "$bad" ] || { echo "$f has too-new refs: $bad"; exit 1; }
