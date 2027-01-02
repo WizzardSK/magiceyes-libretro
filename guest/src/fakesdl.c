@@ -303,19 +303,30 @@ extern me_egl_t eglGetCurrentContext(void) __attribute__((weak));
 extern me_egl_t eglGetCurrentDisplay(void) __attribute__((weak));
 extern me_egl_t eglGetCurrentSurface(int) __attribute__((weak));
 extern void *eglGetProcAddress(const char *) __attribute__((weak));
+/* Taken from libglpass.so itself, not by name: a game library that exports the egl* names too
+   (Marmalade's game.so on the Orsay TVs, wrappers over a table it fills only later) is dlopened
+   RTLD_GLOBAL before our first lazy call, which then bound to its empty wrapper and jumped to 0
+   (MONOPOLY, Cyberbike 2) */
+static void *egl_fn(const char *name, void *weak) {
+    static void *h; static int tried;
+    if (!tried) { tried = 1; h = dlopen("libglpass.so", RTLD_NOW | RTLD_NOLOAD); }
+    void *f = h ? dlsym(h, name) : NULL;
+    return f ? f : weak;
+}
+#define EGLF(n) ((__typeof__(&n))egl_fn(#n, (void *)n))
 static void push_event(const SDL_Event *e);
 static int dev_orsay(void);
 static int g_gl_attr[32];
 static void sdl_gl_context(void) {
-    if (!eglGetDisplay || !eglCreateContext || (eglGetCurrentContext && eglGetCurrentContext())) return;
-    me_egl_t d = eglGetDisplay(NULL), cfg = NULL;
+    if (!EGLF(eglGetDisplay) || !EGLF(eglCreateContext) || (EGLF(eglGetCurrentContext) && EGLF(eglGetCurrentContext)())) return;
+    me_egl_t d = EGLF(eglGetDisplay)(NULL), cfg = NULL;
     int n = 0, depth = g_gl_attr[6] > 16 ? 24 : 16;   /* SDL_GL_DEPTH_SIZE */
     const int att[] = { 0x3025 /* EGL_DEPTH_SIZE */, depth, 0x3038 };
-    if (!eglInitialize(d, NULL, NULL) || !eglChooseConfig(d, att, &cfg, 1, &n) || !n) return;
-    me_egl_t sf = eglCreateWindowSurface(d, cfg, 0, NULL);
+    if (!EGLF(eglInitialize)(d, NULL, NULL) || !EGLF(eglChooseConfig)(d, att, &cfg, 1, &n) || !n) return;
+    me_egl_t sf = EGLF(eglCreateWindowSurface)(d, cfg, 0, NULL);
     const int catt[] = { 0x3098 /* EGL_CONTEXT_CLIENT_VERSION */, g_gl_attr[17] >= 2 ? 2 : 1   /* past SDL 1.2's last attribute: ES 2 only if a game asks */, 0x3038 };
-    me_egl_t c = eglCreateContext(d, cfg, NULL, catt);
-    if (sf && c) eglMakeCurrent(d, sf, sf, c);
+    me_egl_t c = EGLF(eglCreateContext)(d, cfg, NULL, catt);
+    if (sf && c) EGLF(eglMakeCurrent)(d, sf, sf, c);
 }
 int SDL_GL_SetAttribute(SDL_GLattr attr, int value) { if ((int)attr >= 0 && (int)attr < 32) g_gl_attr[attr] = value; return 0; }
 int SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
@@ -323,10 +334,10 @@ int SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
     return 0;
 }
 void SDL_GL_SwapBuffers(void) {
-    if (eglSwapBuffers && eglGetCurrentDisplay)
-        eglSwapBuffers(eglGetCurrentDisplay(), eglGetCurrentSurface(0x3059 /* EGL_DRAW */));
+    if (EGLF(eglSwapBuffers) && EGLF(eglGetCurrentDisplay))
+        EGLF(eglSwapBuffers)(EGLF(eglGetCurrentDisplay)(), EGLF(eglGetCurrentSurface)(0x3059 /* EGL_DRAW */));
 }
-void *SDL_GL_GetProcAddress(const char *name) { return eglGetProcAddress ? eglGetProcAddress(name) : NULL; }
+void *SDL_GL_GetProcAddress(const char *name) { return EGLF(eglGetProcAddress) ? EGLF(eglGetProcAddress)(name) : NULL; }
 /* the GLES SDL's own names for them */
 void *SDL_GLES_GetProcAddress(const char *name) { return SDL_GL_GetProcAddress(name); }
 int SDL_GLES_LoadLibrary(const char *path) { (void)path; return eglGetDisplay ? 0 : -1; }
