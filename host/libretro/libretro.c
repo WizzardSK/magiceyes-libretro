@@ -354,7 +354,7 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
     if (web_mode) {
         unsigned w, h; ow_frame(&w, &h);
         info->geometry.base_width = w; info->geometry.base_height = h;
-        info->geometry.max_width = 1280; info->geometry.max_height = 720;
+        info->geometry.max_width = 1920; info->geometry.max_height = 1080;
         info->geometry.aspect_ratio = 16.0f / 9.0f;
     }
 }
@@ -2051,7 +2051,7 @@ static void web_run(void) {
     unsigned w, h;
     const uint32_t *px = ow_frame(&w, &h);
     if (w != video_width || h != video_height) {
-        struct retro_game_geometry g = { w, h, 1280, 720, (float)w / (float)h };
+        struct retro_game_geometry g = { w, h, 1920, 1080, (float)w / (float)h };
         environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
         video_width = w; video_height = h;
     }

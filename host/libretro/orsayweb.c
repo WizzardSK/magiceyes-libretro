@@ -33,8 +33,8 @@
 #include "miniz.h"
 #include "orsayweb_js.h"
 
-#define OW_MAXW 1280
-#define OW_MAXH 720
+#define OW_MAXW 1920
+#define OW_MAXH 1080
 #define OW_NKEYS 64
 struct ow_shared {
     volatile uint32_t state;       /* 0 starting, 1 running, 2 failed (child), 3 quit (core) */
@@ -145,7 +145,7 @@ int ow_prepare(const char *zip, const char *cache_root, char *dir, size_t cap, u
         char *sl = strrchr(pd, '/'); if (sl) { *sl = 0; mkdirs(pd); }
         write_file(p, ow_js[i].text);
     }
-    /* the screen the app was made for (config.xml <width>/<height>: 960x540 or 1280x720) */
+    /* the screen the app was made for (config.xml <width>/<height>: 960x540, 1280x720 or 1920x1080) */
     *w = 960; *h = 540;
     char cfg[4096]; snprintf(cfg, sizeof cfg, "%s/config.xml", dir);
     if ((f = fopen(cfg, "rb"))) {
@@ -253,6 +253,13 @@ static void child_main(void) {
     for (int i = 0; ow_js[i].name; i++)
         if (!strcmp(ow_js[i].name, "Portux.js"))
             W.webkit_user_content_manager_add_script(ucm, W.webkit_user_script_new(ow_js[i].text, 1 /*top frame*/, 0 /*document start*/, NULL, NULL));
+    /* the TV's screen size, which apps read to pick their layout (Jumping Nimo: 1080p art
+       when screen.width is 1920); here it would be the host's display */
+    char scr[512];
+    snprintf(scr, sizeof scr, "(function(){var d={width:%u,height:%u,availWidth:%u,availHeight:%u};"
+             "for(var k in d)(function(k,v){Object.defineProperty(screen,k,{get:function(){return v;},configurable:true});})(k,d[k]);})();",
+             (unsigned)S->w, (unsigned)S->h, (unsigned)S->w, (unsigned)S->h);
+    W.webkit_user_content_manager_add_script(ucm, W.webkit_user_script_new(scr, 1, 0, NULL, NULL));
     /* the page is the TV's screen: no window sizes it here, so the document does (a snapshot of
        the whole document is what is taken) */
     char css[256];
