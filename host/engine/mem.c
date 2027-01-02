@@ -408,6 +408,21 @@ int fshare_unmap(uint32_t addr, uint32_t len) {
     (void)addr; (void)len; return 0;
 #endif
 }
+void fshare_dump(const char *prefix) {
+#ifndef _WIN32
+    for (int i = 0; i < 64; i++) {
+        if (!g_fsh[i].refs) continue;
+        char fn[512]; snprintf(fn, sizeof fn, "%s-%08x-%x.bin", prefix, g_fsh[i].addr, g_fsh[i].len);
+        uint8_t *b = malloc(g_fsh[i].len); FILE *f = fopen(fn, "wb");
+        if (b && f && uc_mem_read(g_uc, g_fsh[i].addr, b, g_fsh[i].len) == UC_ERR_OK) fwrite(b, 1, g_fsh[i].len, f);
+        if (f) fclose(f);
+        free(b);
+        fprintf(stderr, "fshare %08x+%x refs %d -> %s\n", g_fsh[i].addr, g_fsh[i].len, g_fsh[i].refs, fn);
+    }
+#else
+    (void)prefix;
+#endif
+}
 void fshare_reset(void) {
 #ifndef _WIN32
     pthread_mutex_lock(&g_fsh_lock); memset(g_fsh, 0, sizeof g_fsh); pthread_mutex_unlock(&g_fsh_lock);

@@ -82,6 +82,7 @@ static uint32_t g_looppc_from = 0;
 static void wait_dump(void) {
     if (!getenv("ME_WAITDUMP")) return;
     fprintf(stderr, "== threads at unload ==\n");
+    if (getenv("ME_UNLOADDUMP")) fshare_dump(getenv("ME_UNLOADDUMP"));   /* diag: the shared file maps still held, to files */
     for (int i = 0; i < g_nth; i++) {
         struct thread *t = &g_th[i];
         if (!t->uc || t->state == TH_DEAD) continue;

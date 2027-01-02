@@ -474,6 +474,7 @@ extern int g_nmfree;
 long do_mmap(uint32_t addr, uint32_t len, uint32_t flags, int fd, uint64_t off);
 int fshare_unmap(uint32_t addr, uint32_t len);
 void fshare_reset(void);
+void fshare_dump(const char *prefix);
 long do_mremap(uint32_t olda, uint32_t oldl, uint32_t newl, uint32_t flags);
 long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t phys, int fbno);
 int  dev_fbno(int fd);   /* fb device number (0=/dev/fb0, 1=/dev/fb1) for a DEV_FB fd */
