@@ -962,6 +962,12 @@ void me_save_set_game(const char *elf_path) {
     char stem[PATH_MAX]; snprintf(stem, sizeof stem, "%s", name);
     char *dot = strrchr(stem, '.'); if (dot) *dot = 0;
     if (s) *s = 0; else snprintf(dir, sizeof dir, ".");
+    /* Samsung Smart TV apps all start through a copy of orsayrun in their own folder: the folder
+       names the game (they shared saves/orsayrun, and one game's files met another's) */
+    if (!strcmp(stem, "orsayrun") && s) {
+        char *p1 = strrchr(dir, '/'), *p2 = strrchr(dir, '\\'), *pd = p1 > p2 ? p1 : p2;
+        snprintf(stem, sizeof stem, "orsay_%s", pd ? pd + 1 : dir);
+    }
     /* absolutise the asset dir: the engine chdir()s into it, and the overlay matches absolute
        guest paths (built from getcwd) against it. */
     char abs[PATH_MAX];
@@ -2206,6 +2212,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
 #else
         int r = mkdir(hp, (a1 & 0777) | 0700);
 #endif
+        if (g_trace) fprintf(stderr, "  mkdir '%s' -> %s: %d\n", p, hp, r);
         return (r == 0 || errno == EEXIST) ? 0 : LERR(errno);
     }
     case 40: { /* rmdir(path) */
