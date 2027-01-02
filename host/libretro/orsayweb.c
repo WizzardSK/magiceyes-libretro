@@ -136,12 +136,13 @@ int ow_prepare(const char *zip, const char *cache_root, char *dir, size_t cap, u
     mz_zip_reader_end(&z);
     char real[4096];   /* the page's file:// URI needs the whole path */
     if (realpath(dir, real)) snprintf(dir, cap, "%s", real);
-    /* the TV's API scripts, where the pages load them from (written every start: a newer core's) */
-    char api[4096]; snprintf(api, sizeof api, "%s/$MANAGER_WIDGET/Common/API", dir);
-    mkdirs(api);
+    /* the TV's scripts (Common/API, jQuery, webapis), where the pages load them from: the
+       folder $MANAGER_WIDGET beside index.html (written every start: a newer core's) */
     for (int i = 0; ow_js[i].name; i++) {
-        if (!strcmp(ow_js[i].name, "Portux.js")) continue;
-        char p[4096]; snprintf(p, sizeof p, "%s/%s", api, ow_js[i].name);
+        if (strncmp(ow_js[i].name, "Common/", 7)) continue;
+        char p[4096]; snprintf(p, sizeof p, "%s/$MANAGER_WIDGET/%s", dir, ow_js[i].name);
+        char pd[4096]; snprintf(pd, sizeof pd, "%s", p);
+        char *sl = strrchr(pd, '/'); if (sl) { *sl = 0; mkdirs(pd); }
         write_file(p, ow_js[i].text);
     }
     /* the screen the app was made for (config.xml <width>/<height>: 960x540 or 1280x720) */
