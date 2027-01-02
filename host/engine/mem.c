@@ -404,7 +404,21 @@ int fshare_unmap(uint32_t addr, uint32_t len) {
     int keep = 0;
     pthread_mutex_lock(&g_fsh_lock);
     for (int i = 0; i < 64; i++)
-        if (g_fsh[i].refs && g_fsh[i].addr == addr && ALIGN_UP(g_fsh[i].len) == len) { keep = --g_fsh[i].refs > 0; if (!keep && g_fsh[i].hfd >= 0) { close(g_fsh[i].hfd); g_fsh[i].hfd = -1; } break; }
+        if (g_fsh[i].refs && g_fsh[i].addr == addr && ALIGN_UP(g_fsh[i].len) == len) {
+            keep = --g_fsh[i].refs > 0;
+            if (!keep && g_fsh[i].hfd >= 0) {
+                /* the last map goes: what was written into it goes back to the file, as a real
+                   MAP_SHARED would have it there all along (WebKit2 draws, unmaps, and the UI side
+                   maps the file afterwards). A read-only fd just fails the write. */
+                for (uint32_t o = 0; o < g_fsh[i].len; o += PAGE) {
+                    void *hp = guest_to_host(addr + o);
+                    uint32_t n = g_fsh[i].len - o < PAGE ? g_fsh[i].len - o : PAGE;
+                    if (hp && pwrite(g_fsh[i].hfd, hp, n, (off_t)(g_fsh[i].off + o)) != (ssize_t)n) break;
+                }
+                close(g_fsh[i].hfd); g_fsh[i].hfd = -1;
+            }
+            break;
+        }
     pthread_mutex_unlock(&g_fsh_lock);
     return keep;
 #else
