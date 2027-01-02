@@ -536,6 +536,16 @@ long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t ph
     }
     if (type == DEV_MEM) {
         record_memmap(phys, at, len);
+        /* Samsung Orsay WidgetEngine, "DRI mode": it maps a 0x11000 block at phys 0x303e0000 and
+           reads from it (offsets 0x8420 and 0x8428, hidden behind obfuscated constants) the phys
+           address and size of the buffer it renders into, which the TV's compositor shows. All
+           zero here made that a mapping of nothing and the browser drew nowhere: hand it a
+           1280x720 buffer of our own, which the X server's present then shows. */
+        if (g_orsay && phys == 0x303e0000u && len >= 0x842c) {
+            uint32_t pa = ORSAY_PLANE_PHYS, pl = ORSAY_PLANE_LEN;
+            uc_mem_write(g_uc, at + 0x8420, &pa, 4); uc_mem_write(g_uc, at + 0x8428, &pl, 4);
+        }
+        if (g_orsay && phys == ORSAY_PLANE_PHYS && len) { g_orsay_plane = at; g_orsay_plane_len = len; }
         /* Default MLC scanout: a GP2X title that maps upper RAM over GP2X_FB0_PHYS and never
            opens fbdev nor writes OADR/EADR is drawing straight to the boot-time scanout address
            (minlib single-buffer). Present from there until something more specific — an fbdev

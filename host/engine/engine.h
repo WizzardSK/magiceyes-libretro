@@ -157,6 +157,9 @@ extern int g_meego, g_sailfish;   /* g_sailfish: Sailfish OS, g_meego too, on fw
 extern int g_zaurus;         /* Sharp Zaurus: GP2X (0) with a raw PC keyboard on the tty (Qt/Embedded) */
 extern int g_maemo;          /* Maemo 5 (Nokia N900): the Pandora device (3) with its own firmware dir and paths */
 extern int g_orsay;          /* Samsung Smart TV (Orsay): the Pandora device (3), 1920x1080 GLES halved */
+#define ORSAY_PLANE_PHYS 0x50000000u   /* the WidgetEngine's render buffer (see dev_mmap) */
+#define ORSAY_PLANE_LEN  0x00400000u
+extern uint32_t g_orsay_plane, g_orsay_plane_len;   /* its guest address once mapped */
 extern int g_webos;          /* webOS (TouchPad, Pre): the Pandora device (3) with its own firmware dir and paths */
 extern int g_device;         /* viewer-header device: 0=GP2X 1=GP2X Wiz 2=GP2X Caanoo (set in load_elf) */
 int fb_a320(void);           /* Dingux on the Dingoo A320 (devices.c): 400x240 mode, /etc/fb.modes */

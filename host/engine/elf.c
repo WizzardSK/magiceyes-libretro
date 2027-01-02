@@ -108,6 +108,7 @@ static uint32_t load_interp(const char *guest_interp) {
 int g_caanoo_dev = 0;   /* set in load_elf: binary links Pollux/Caanoo GLES libs -> Caanoo device */
 int g_webos = 0;
 int g_orsay = 0;
+uint32_t g_orsay_plane, g_orsay_plane_len;
 int g_maemo = 0;
 int g_zaurus = 0;
 int g_meego = 0, g_sailfish = 0;    /* MeeGo Harmattan (Nokia N9): Maemo's device on the phone's own hard-float rootfs (fw/meego) */   /* Sharp Zaurus (Qtopia on Qt/Embedded): the GP2X's OABI layer, a PC keyboard on the tty */

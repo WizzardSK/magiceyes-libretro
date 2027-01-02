@@ -259,11 +259,41 @@ static void compose(struct res *w, int ox, int oy) {
         compose(ch, ox + ch->x + ch->border, oy + ch->y + ch->border);
     }
 }
+/* The Orsay WidgetEngine's render buffer (see dev_mmap), 1280x720 ARGB, over the X screen where
+   it is not transparent. The first time it holds anything, a sample of it goes to the log, to
+   tell the layout. */
+static uint32_t *g_plane_px;
+static void orsay_plane(void) {
+    if (!g_orsay_plane || g_orsay_plane_len < (uint32_t)SCR_W * SCR_H * 4) return;
+    if (!g_plane_px && !(g_plane_px = malloc((size_t)SCR_W * SCR_H * 4))) return;
+    if (uc_mem_read(g_uc, g_orsay_plane, g_plane_px, (size_t)SCR_W * SCR_H * 4) != UC_ERR_OK) return;
+    static int said;
+    if (!said) {
+        size_t nz = 0, first = 0;
+        for (size_t i = 0; i < (size_t)SCR_W * SCR_H; i++) if (g_plane_px[i]) { if (!nz) first = i; nz++; }
+        if (nz) {
+            said = 1;
+            fprintf(stderr, "orsay plane: %zu of %d pixels set, first at %zu,%zu:", nz, SCR_W * SCR_H, first % SCR_W, first / SCR_W);
+            for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", g_plane_px[first + k]);
+            fprintf(stderr, ", centre %08x\n", g_plane_px[(size_t)SCR_H / 2 * SCR_W + SCR_W / 2]);
+        }
+    }
+    for (size_t i = 0; i < (size_t)SCR_W * SCR_H; i++) {
+        uint32_t p = g_plane_px[i], a = p >> 24;
+        if (!a) continue;
+        if (a == 255) { g_screen[i] = p; continue; }
+        uint32_t q = g_screen[i], r = 0;
+        for (int sh = 0; sh < 24; sh += 8)
+            r |= ((((p >> sh) & 255) * a + ((q >> sh) & 255) * (255 - a)) / 255) << sh;
+        g_screen[i] = r;
+    }
+}
 static void present(struct x11c *c) {
     if (!g_shm || !g_screen) return;
     struct res *root = res_get(ROOT);
     if (!root) return;
     compose(root, 0, 0);
+    orsay_plane();
     uint16_t *dst = (uint16_t *)g_shm->pixels;
     int k = (SCR_W > GP2XSHM_MAXW || SCR_H > GP2XSHM_MAXH) ? 2 : 1, w = SCR_W / k, h = SCR_H / k;
     for (int y = 0; y < h; y++) {
@@ -779,6 +809,11 @@ size_t x11_feed(struct x11c *c, const uint8_t *in, size_t n, void (*putf)(void *
 void x11_poll(struct x11c *c, void (*putf)(void *, const void *, size_t), void *ctx) {
     g_put = putf; g_putctx = ctx;
     input(c);
+    if (g_orsay_plane) {   /* the WidgetEngine draws into its buffer without telling X: look at it 20 times a second */
+        struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+        long ms = (t.tv_sec - c->last_present.tv_sec) * 1000 + (t.tv_nsec - c->last_present.tv_nsec) / 1000000;
+        if (ms >= 50) c->dirty = 1;
+    }
     if (c->dirty) present(c);
 }
 
