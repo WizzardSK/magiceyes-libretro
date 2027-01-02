@@ -92,12 +92,43 @@ unsigned _Z28Get_GPlayer_Platform_Versionv(void) { return 1001; }
 void _Z18Set_USE_GP_Pfm_VERj(unsigned v) { (void)v; }
 
 #else
+#include <elf.h>
+/* Samsung's SDL made the context for the OpenGL ES the game was written for; nothing the game
+   passes it says which (the same SDL_GLES_SetAttribute calls in both kinds). A game.so that
+   imports GLES 1 calls (glMatrixMode, glOrthof) and no shader ones gets GLES 1: on GLES 2 the
+   Canimals, Smart Sports, Come on Baby and Homerun Battle games drew nothing. */
+static int game_gles1(const char *so) {
+    FILE *f = fopen(so, "rb"); if (!f) return 0;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *b = n > (long)sizeof(Elf32_Ehdr) ? malloc(n) : NULL;
+    int es1 = 0, es2 = 0;
+    if (b && fread(b, 1, n, f) == (size_t)n) {
+        Elf32_Ehdr *e = (Elf32_Ehdr *)b;
+        Elf32_Shdr *sh = (Elf32_Shdr *)(b + e->e_shoff);
+        for (int i = 0; e->e_shoff + (long)e->e_shnum * sizeof *sh <= (unsigned long)n && i < e->e_shnum; i++) {
+            if (sh[i].sh_type != SHT_DYNSYM || sh[i].sh_link >= e->e_shnum || sh[i].sh_offset + sh[i].sh_size > (unsigned long)n
+                || sh[sh[i].sh_link].sh_offset + sh[sh[i].sh_link].sh_size > (unsigned long)n) continue;
+            Elf32_Sym *sym = (Elf32_Sym *)(b + sh[i].sh_offset);
+            const char *str = (const char *)b + sh[sh[i].sh_link].sh_offset;
+            for (unsigned k = 0; k < sh[i].sh_size / sizeof *sym; k++) {
+                if (sym[k].st_shndx != SHN_UNDEF) continue;
+                if (sym[k].st_name >= sh[sh[i].sh_link].sh_size) continue;
+                const char *nm = str + sym[k].st_name;
+                if (!strcmp(nm, "glMatrixMode") || !strcmp(nm, "glOrthof") || !strcmp(nm, "glVertexPointer")) es1 = 1;
+                if (!strcmp(nm, "glCreateShader") || !strcmp(nm, "glUseProgram")) es2 = 1;
+            }
+        }
+    }
+    free(b); fclose(f);
+    return es1 && !es2;
+}
 int main(int argc, char **argv) {
     char dir[4096];
     if (argc > 1) snprintf(dir, sizeof dir, "%s", argv[1]);
     else if (!getcwd(dir, sizeof dir)) return 1;
     if (chdir(dir) != 0) { perror(dir); return 1; }
     char so[4200]; snprintf(so, sizeof so, "%s/game.so", dir);
+    if (game_gles1(so)) { setenv("PORTUX_ORSAY_GLES", "1", 1); fprintf(stderr, "orsay: a GLES 1 game\n"); }
     fprintf(stderr, "orsay: loading %s\n", so);
     void *h = dlopen(so, RTLD_LAZY | RTLD_GLOBAL);   /* lazy, as libmain: Cyberbike 2 names a function it never defines (DrawQuadText) */
     if (!h) { fprintf(stderr, "orsay: %s\n", dlerror()); return 1; }

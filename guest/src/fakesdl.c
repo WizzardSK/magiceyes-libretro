@@ -371,7 +371,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags) {
     fprintf(stderr, "fakesdl: SetVideoMode %dx%d %dbpp flags %#x%s\n", w, h, bpp, (unsigned)flags, g_rot180 ? " (turned)" : "");
     /* SDL_OPENGL, or SDL_OPENGLES (0x40), the flag of the GLES SDL 1.2 many Pandora games ship
        (BeastieWorker): without it the game drew into no context and stayed black */
-    if (dev_orsay() && (flags & 0x00000008)) g_gl_attr[17] = 2;   /* Samsung's SDL_OPENGLES: an ES 2 context */
+    if (dev_orsay() && (flags & 0x00000008))   /* Samsung's SDL_OPENGLES: an ES 2 context, ES 1 for a GLES 1 game (orsayrun looks) */
+        g_gl_attr[17] = getenv("PORTUX_ORSAY_GLES") && !strcmp(getenv("PORTUX_ORSAY_GLES"), "1") ? 1 : 2;
     if (flags & 0x00000042 || (dev_orsay() && (flags & 0x00000008))) sdl_gl_context();
     {   /* Maemo/MeeGo: the window just mapped, so real SDL queues it gaining focus and an expose;
            Chromono (N9) waits in SDL_WaitEvent for being active before it draws */
