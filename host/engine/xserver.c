@@ -370,6 +370,7 @@ static void request(struct x11c *c, const uint8_t *q, size_t len) {
         w->has_bg = 0;
         win_values(w, r32(q + 28), q + 32);
         if (!w->inputonly) alloc_px(w);
+        if (xlog) fprintf(stderr, "  [x11] window %08x in %08x: %dx%d at %d,%d, events %08x%s\n", wid, parent, w->w, w->h, w->x, w->y, w->evmask, w->inputonly ? ", input only" : "");
         if (w->px && w->has_bg) fill_rect(w, NULL, 0, 0, w->w, w->h, w->bg);
         break;
     }
@@ -403,6 +404,7 @@ static void request(struct x11c *c, const uint8_t *q, size_t len) {
         struct res *w = res_get(r32(q + 4));
         if (!w || w->mapped) break;
         w->mapped = 1;
+        if (xlog) fprintf(stderr, "  [x11] map %08x: %dx%d, events %08x, viewable %d\n", w->id, w->w, w->h, w->evmask, viewable(w));
         send_map(c, w, 1);
         if (viewable(w)) { send_expose(c, w); c->dirty = 1; }
         if (w->parent == ROOT && !w->override && !c->focus) { c->focus = w->id; send_focus(c, w); }
