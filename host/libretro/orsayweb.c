@@ -355,6 +355,7 @@ void ow_stop(void) {
 }
 
 #else   /* no WebKitGTK here */
+#include <stdio.h>
 int ow_is_webapp(const char *zip) { (void)zip; return 0; }
 int ow_prepare(const char *zip, const char *cache_root, char *dir, size_t cap, unsigned *w, unsigned *h) {
     (void)zip; (void)cache_root; (void)dir; (void)cap; (void)w; (void)h; return 0;
