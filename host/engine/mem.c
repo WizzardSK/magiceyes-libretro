@@ -449,6 +449,17 @@ long do_mremap(uint32_t olda, uint32_t oldl, uint32_t newl, uint32_t flags) {
     return na;
 }
 
+/* The Orsay WidgetEngine's register block (see dev_mmap): its copy engine is done at once. */
+static void orsay_reg_read_cb(uc_engine *uc, uc_mem_type type, uint64_t addr, int size, int64_t value, void *user) {
+    (void)type; (void)size; (void)value; (void)user;
+    uint32_t z = 0; uc_mem_write(uc, addr & ~3ull, &z, 4);
+}
+static void orsay_reg_write_cb(uc_engine *uc, uc_mem_type type, uint64_t addr, int size, int64_t value, void *user) {
+    (void)uc; (void)type;
+    static int n;
+    if (n++ < 400) fprintf(stderr, "orsay reg +%04x = %08x (%d)\n", (unsigned)(addr - (uintptr_t)user), (unsigned)value, size);
+}
+
 /* device mmap: give RAM, track phys->guest, and hook MMSP2 reg writes for flips. */
 long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t phys, int fbno) {
     uint32_t at;
@@ -544,6 +555,13 @@ long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t ph
         if (phys == 0x303e0000u && len == 0x11000) {   /* only the WidgetEngine maps this; its launcher script names no device */
             uint32_t pa = ORSAY_PLANE_PHYS, pl = ORSAY_PLANE_LEN;
             uc_mem_write(g_uc, at + 0x8420, &pa, 4); uc_mem_write(g_uc, at + 0x8428, &pl, 4);
+            /* It starts the block's copy engine by writing 1 to 0x8430 and waits for it to read
+               back as anything else: reads there say it is done. Writes are logged (ME_ORSAYREG)
+               to tell what the engine was asked to copy. */
+            static uc_hook hr, hw;
+            uc_hook_add(g_uc, &hr, UC_HOOK_MEM_READ, orsay_reg_read_cb, NULL, at + 0x8430, at + 0x8433);
+            if (getenv("ME_ORSAYREG"))
+                uc_hook_add(g_uc, &hw, UC_HOOK_MEM_WRITE, orsay_reg_write_cb, (void *)(uintptr_t)at, at, at + len - 1);
         }
         if (phys == ORSAY_PLANE_PHYS && len) { g_orsay_plane = at; g_orsay_plane_len = len; }
         /* Default MLC scanout: a GP2X title that maps upper RAM over GP2X_FB0_PHYS and never
