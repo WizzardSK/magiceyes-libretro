@@ -67,9 +67,11 @@ size_t me_lr_audio_prepare(me_lr_audio_t *audio,
     uint32_t avail = write_cursor - *read_cursor;
     avail -= avail % frame_bytes;
 
-    /* Retain at most 250 ms after a frontend stall. The producer normally maintains a much
-       smaller cushion; this is only the recovery path for a menu pause or blocked frontend. */
-    uint32_t keep = freq * frame_bytes / 4;
+    /* Retain at most 500 ms after a frontend stall. The producer normally maintains a much
+       smaller cushion; this is only the recovery path for a menu pause or blocked frontend.
+       (250 ms was less than what fakesdl kept ahead for a 22050 Hz game with 1024-sample
+       chunks, so a piece of its sound was dropped at nearly every frame.) */
+    uint32_t keep = freq * frame_bytes / 2;
     if (avail > keep) {
         uint32_t drop = avail - keep;
         drop -= drop % frame_bytes;

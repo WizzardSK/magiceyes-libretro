@@ -1768,7 +1768,12 @@ static void pump_audio(void) {
     }
     static int testtone = -1;
     if (testtone < 0) testtone = getenv("FAKESDL_AUDIO_TEST") ? 1 : 0;
+    /* ...but never more than ~150 ms of sound (at least one chunk): the host drops what lies
+       beyond 250 ms as a stall's backlog, and six 1024-sample chunks at 22050 Hz are 279 ms, so
+       Cyberbike's and Haunted Mine's sound lost a piece at nearly every frame and ran fast */
     unsigned int target = (unsigned int)g_audio_chunk * AUDIO_CUSHION_CHUNKS;
+    unsigned int most = (unsigned int)(g_audio_rate_bps * 150 / 1000);
+    if (target > most) target = most > (unsigned int)g_audio_chunk ? most : (unsigned int)g_audio_chunk;
     int guard = 0, i;
     while ((g_shm->a_write - g_shm->a_read) < target && guard++ < 16) {
         if (testtone) {                       /* 440Hz sawtooth, our infra only */
