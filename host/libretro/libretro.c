@@ -11,6 +11,7 @@
 #include "fwstage.h"
 #include "vfs.h"
 #include "didj.h"
+#include "orsayweb.h"
 #include "extract/miniz.h"
 #include "extract/sevenzip.h"
 #include <dirent.h>
@@ -67,6 +68,7 @@ static int webos_pre;   /* run webOS apps as a Palm Pre (320x480) instead of a T
 static int webos_rotation = -1;   /* -1 automatic (PDL_SetOrientation), else 0..3 x 90 deg CCW */
 static int controller_enabled = 1;
 static unsigned video_width, video_height;
+static int web_mode;   /* a Samsung TV web app in the system browser (orsayweb.c), no engine */
 static int video_rotation;   /* rotation last passed to the frontend (0..3 x 90 deg CCW) */
 
 static const struct retro_variable core_variables[] = {
@@ -349,6 +351,12 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
     info->geometry.aspect_ratio = 4.0f / 3.0f;
     info->timing.fps = 60.0;
     info->timing.sample_rate = ME_LR_AUDIO_OUTPUT_RATE;
+    if (web_mode) {
+        unsigned w, h; ow_frame(&w, &h);
+        info->geometry.base_width = w; info->geometry.base_height = h;
+        info->geometry.max_width = 1280; info->geometry.max_height = 720;
+        info->geometry.aspect_ratio = 16.0f / 9.0f;
+    }
 }
 
 /* Dynamic GP2X titles run on the device's own glibc and libraries: <system>/portux/rootfs.
@@ -1738,6 +1746,25 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     }
     snprintf(content_path, sizeof content_path, "%s", gpath);
     if (pnd_device_set) { me_unsetenv("MAGICEYES_DEVICE"); pnd_device_set = 0; }
+    if (has_ext(gpath, "zip") && ow_is_webapp(gpath)) {
+        /* a Samsung TV web app: the system's browser engine runs it, not the ARM engine */
+        char cache[PATH_MAX], dir[PATH_MAX], err[256] = "";
+        unsigned w, h;
+        join_path(cache, sizeof cache, saveroot, "cache");
+        if (!ow_prepare(gpath, cache, dir, sizeof dir, &w, &h)) return false;
+        enum retro_pixel_format xf = RETRO_PIXEL_FORMAT_XRGB8888;
+        if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &xf)) {
+            core_log(RETRO_LOG_ERROR, "portux: frontend does not support XRGB8888\n");
+            return false;
+        }
+        if (!ow_start(dir, w, h, err, sizeof err)) {
+            core_log(RETRO_LOG_ERROR, "portux: Samsung TV web app: %s\n", err);
+            return false;
+        }
+        web_mode = 1;
+        core_log(RETRO_LOG_INFO, "portux: Samsung TV web app %s (%ux%u)\n", dir, w, h);
+        return true;
+    }
     char pnd_in_zip[PATH_MAX] = "";
     if (has_ext(gpath, "zip")) {
         char cache[PATH_MAX];
@@ -1952,6 +1979,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
 }
 
 RETRO_API void retro_unload_game(void) {
+    if (web_mode) { ow_stop(); web_mode = 0; return; }
     { extern void looppc_dump(void); looppc_dump(); }   /* ME_LOOPPC: the hot guest blocks of the run */
     if (!engine_thread_valid) return;
     leave_fastforward();
@@ -1983,8 +2011,38 @@ RETRO_API void retro_reset(void) {
     if (g_engine_ready == 1 && timing_synchronized) pause_guest(1);
 }
 
+/* the RetroPad as the TV's remote: Samsung key codes (Common.API.TVKeyValue) */
+static void web_run(void) {
+    static const struct { unsigned id; int code; } map[] = {
+        { RETRO_DEVICE_ID_JOYPAD_LEFT, 4 }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, 5 },
+        { RETRO_DEVICE_ID_JOYPAD_UP, 29460 }, { RETRO_DEVICE_ID_JOYPAD_DOWN, 29461 },
+        { RETRO_DEVICE_ID_JOYPAD_B, 29443 }, { RETRO_DEVICE_ID_JOYPAD_START, 29443 },   /* ENTER */
+        { RETRO_DEVICE_ID_JOYPAD_A, 88 }, { RETRO_DEVICE_ID_JOYPAD_SELECT, 88 },        /* RETURN */
+        { RETRO_DEVICE_ID_JOYPAD_Y, 108 }, { RETRO_DEVICE_ID_JOYPAD_X, 20 },            /* RED, GREEN */
+        { RETRO_DEVICE_ID_JOYPAD_L, 21 }, { RETRO_DEVICE_ID_JOYPAD_R, 22 },             /* YELLOW, BLUE */
+        { RETRO_DEVICE_ID_JOYPAD_L2, 71 }, { RETRO_DEVICE_ID_JOYPAD_R2, 74 },           /* PLAY, PAUSE */
+        { RETRO_DEVICE_ID_JOYPAD_L3, 75 }, { RETRO_DEVICE_ID_JOYPAD_R3, 31 } };         /* TOOLS, INFO */
+    static uint16_t was;
+    uint16_t now = 0;
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) if (pressed(map[i].id)) now |= (uint16_t)(1u << i);
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
+        if ((now ^ was) & (1u << i)) ow_key(map[i].code, (now >> i) & 1);
+    was = now;
+    unsigned w, h;
+    const uint32_t *px = ow_frame(&w, &h);
+    if (w != video_width || h != video_height) {
+        struct retro_game_geometry g = { w, h, 1280, 720, (float)w / (float)h };
+        environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+        video_width = w; video_height = h;
+    }
+    video_cb(px, w, h, w * 4);
+    static int16_t silence[2 * 735];
+    audio_batch_cb(silence, ME_LR_AUDIO_OUTPUT_RATE / 60);
+}
+
 RETRO_API void retro_run(void) {
     input_poll_cb();
+    if (web_mode) { web_run(); return; }
     gp2x_shm_t *shm = g_shm;
     if (!engine_thread_valid || !shm) {
         video_cb(NULL, 320, 240, 320 * 2);
