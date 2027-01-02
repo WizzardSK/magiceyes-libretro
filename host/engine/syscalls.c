@@ -2906,7 +2906,8 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         else a2 = (uint32_t)-1;
         /* fall through */
     case 168: { /* poll(fds, nfds, timeout): pipe check, else a real (lock-free) sleep */
-        int ready = 0;
+      for (;;) {
+        int ready = 0, unknown = 0;
         for (uint32_t i = 0; i < a1; i++) {
             uint32_t fd = 0; uint16_t ev = 0, rev = 0;
             uc_mem_read(g_uc, a0 + i * 8, &fd, 4);
@@ -2921,6 +2922,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             else if ((dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) && (ev & 1) && input_pending((int)fd)) rev |= 1;
             else if (dt == DEV_TOUCH && (ev & 1) && ts_pending()) rev |= 1;   /* touch sample ready */
             else if (dt == DEV_TTY && (g_device >= 4 || g_zaurus) && (ev & 1) && tty_kbd_pending()) rev |= 1;  /* Dingux keys */
+            else if ((int)fd >= 0 && !dt) unknown = 1;   /* a file or fd we do not model */
             if ((ev & 4) && !(dt == DEV_DSP && g_arch != ME_ARCH_MIPS && dsp_write_wait_us()))
                 rev |= 4;                       /* devices/files always writable; the dsp once a fragment is free */
             uc_mem_write(g_uc, a0 + i * 8 + 6, &rev, 2);
@@ -2929,11 +2931,19 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         if (ready) return ready;
         int tmo = (int)a2;
         if (tmo == 0) return 0;            /* non-blocking */
-        double dur = (tmo < 0 || tmo > 100) ? 0.1 : (double)tmo / 1000.0;
+        /* An infinite wait on fds that are all ours waits until one is ready: returning 0 from it
+           is a timeout that cannot happen, and the Samsung TV's Thrift server (WidgetEngine)
+           threw an exception for it ten times a second, unwinding all the time. An fd we do not
+           model keeps the old 0.1 s return, so a guest polling it cannot hang. */
+        int forever = tmo < 0 && !unknown;
+        double dur = forever ? 0.01 : (tmo < 0 || tmo > 100) ? 0.1 : (double)tmo / 1000.0;
         BIGLOCK_UNLOCK();
         me_guest_usleep((unsigned)(dur * 1e6));
         BIGLOCK_LOCK();
-        return 0;
+        if (!forever) return 0;
+        if (g_exit || g_shutdown) return 0;
+        if (g_self && (g_self->sig_pending & ~g_self->sig_blocked)) return -4;   /* EINTR */
+      }
     }
     case 240: { /* futex(uaddr, op, val, timeout, ...) — mask off PRIVATE_FLAG(0x80)+CLOCK_REALTIME(0x100) */
         int op = (int)(a1 & 0x7f);
