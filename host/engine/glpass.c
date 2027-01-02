@@ -148,7 +148,7 @@ static void *g_libgl[2];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define MAXOBJ 64
-static struct gctx { int used, ver; EGLContext h; struct es1 *emu; } g_ctx[MAXOBJ];
+static struct gctx { int used, ver, shaders; EGLContext h; struct es1 *emu; } g_ctx[MAXOBJ];
 static struct gsurf { int used, w, h; EGLSurface hs; uint32_t *rb; } g_surf[MAXOBJ];
 static __thread int t_ctx, t_draw, t_read;           /* guest handles current on this thread */
 static __thread struct es1 *t_emu;                  /* its ES 1 emulation, when it has one */
@@ -521,7 +521,7 @@ static uint32_t egl_call(int op, const uint32_t *a) {
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < MAXOBJ; i++)
             if (!g_ctx[i].used) {
-                g_ctx[i].used = 1; g_ctx[i].ver = ver >= 2 ? 2 : 1; g_ctx[i].h = h; g_ctx[i].emu = emu;
+                g_ctx[i].used = 1; g_ctx[i].ver = ver >= 2 ? 2 : 1; g_ctx[i].h = h; g_ctx[i].emu = emu; g_ctx[i].shaders = 0;
                 pthread_mutex_unlock(&g_lock);
                 if (glp_log()) fprintf(stderr, "[glpass] context %d: OpenGL ES %d\n", i + 1, g_ctx[i].ver);
                 return (uint32_t)(i + 1);
@@ -683,6 +683,21 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         fprintf(stderr, "%s\n", line);
     }
     BIGLOCK_UNLOCK();   /* host GL time is not guest time: the other guest threads run meanwhile */
+    if (g_orsay && op < GLP_NOPS && g_init > 0 && t_ctx && !t_emu && !t_helper) {
+        /* Samsung's SDL gives every game an ES 2 context, and a game that imports both APIs picks
+           one at run time (Robbery Bob draws with ES 1): a fixed-function call before any shader
+           puts the context on ES 1 emulated over it */
+        struct gctx *c = ctx((uint32_t)t_ctx);
+        if (c && c->ver == 2 && !c->emu) {
+            if (op == GLP_glCreateShader || op == GLP_glCreateProgram || op == GLP_glUseProgram) c->shaders = 1;
+            else if (!c->shaders && (op == GLP_glAlphaFunc || op == GLP_glEnableClientState || op == GLP_glMatrixMode ||
+                                     op == GLP_glLoadIdentity || op == GLP_glVertexPointer || op == GLP_glShadeModel ||
+                                     op == GLP_glTexEnvf || op == GLP_glTexEnvi || op == GLP_glColor4f)) {
+                c->emu = t_emu = es1_new(fn);
+                if (t_emu) fprintf(stderr, "portux: an ES 1 game on the TV's ES 2 context: ES 1 emulated over it\n");
+            }
+        }
+    }
     if (op < GLP_NOPS) glp_cover_call(op, a);
     if (op == GLP_glViewport && g_orsay && a[0] == 0 && a[1] == 0 && (int)a[2] > g_orsay_vpw && (int)a[3] > 0) {
         /* only the screen's viewports (no frame buffer object bound: not a shadow map or an effect pass) */
