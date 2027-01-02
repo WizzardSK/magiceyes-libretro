@@ -2620,6 +2620,9 @@ int IMG_isJPG(SDL_RWops *src) {
     return ok;
 }
 SDL_Surface *IMG_LoadGIF_RW(SDL_RWops *src) { return IMG_Load_RW(src, 0); }
+/* the type hint is not needed (IMG_Load_RW goes by the data); Extreme Hangman (Orsay) calls it,
+   and without it ld.so's "undefined symbol" at the first picture killed the game */
+SDL_Surface *IMG_LoadTyped_RW(SDL_RWops *src, int freesrc, char *type) { (void)type; return IMG_Load_RW(src, freesrc); }
 SDL_Surface *IMG_LoadPCX_RW(SDL_RWops *src) { return IMG_Load_RW(src, 0); }
 int IMG_isPCX(SDL_RWops *src) {
     if (!src) return 0;
