@@ -53,7 +53,11 @@ cc -Wl,-soname,libpdl.so -o "$OUT/libpdl.so" "$REPO/guest/src/fakepdl.c"
 # Samsung Smart TV (Orsay) apps: liborsay.so (the TV's GPlayer input singletons), orsayrun (the
 # TV's libmain: dlopens game.so, calls Game_Main; guest/src/fakeorsay.c), and the unversioned SDL
 # sonames Samsung's libmain.so needs, as libraries that only need rootfs-eabi's and our SDL
-cc -Wl,-soname,liborsay.so -o "$OUT/liborsay.so" "$REPO/guest/src/fakeorsay.c"
+# Samsung's libc has vd_vprintf (GLIBC_2.4), which the Unity player libraries take from it: given here under that version
+printf 'GLIBC_2.4 { vd_vprintf; vd_printf; };\n' > "$W/orsay.ver"
+cc -Wl,-soname,liborsay.so -Wl,--version-script="$W/orsay.ver" -o "$OUT/liborsay.so" "$REPO/guest/src/fakeorsay.c"
+readelf -Ws "$OUT/liborsay.so" | grep -q "vd_vprintf@@GLIBC_2.4" || { echo "liborsay: vd_vprintf not versioned"; exit 1; }
+readelf -Ws "$OUT/liborsay.so" | grep -q " _ZN14GPlayerOpenAPI10IGPOpenAPI11GetInstanceEv" || { echo "liborsay: GPlayer symbols lost"; exit 1; }
 $CC -O2 -std=gnu99 -D_GNU_SOURCE -DORSAY_MAIN -march=armv5te -marm -mfloat-abi=soft -fno-stack-protector \
    --sysroot="$SYS" -B "$SYS/usr/lib/$MA" -L "$SYS/usr/lib/$MA" -L "$SYS/lib/$MA" -L "$OUT" \
    -nostdinc -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \

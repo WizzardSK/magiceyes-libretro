@@ -87,6 +87,10 @@ void *_ZN19GPlayerEventManager15IGPEventManager14GP_GetInstanceEv(void) { return
 /* GPlayerGestureRecognition::IGPGestureRecognition::GetInstance() / ReleaseInstance() */
 void *_ZN25GPlayerGestureRecognition21IGPGestureRecognition11GetInstanceEv(void) { return &gr; }
 void _ZN25GPlayerGestureRecognition21IGPGestureRecognition15ReleaseInstanceEv(void) { }
+/* vd_vprintf / vd_printf: the TV's libc's debug print (the Unity games' libraries call it) */
+#include <stdarg.h>
+int vd_vprintf(const char *fmt, va_list ap) { return vfprintf(stderr, fmt, ap); }
+int vd_printf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(stderr, fmt, ap); va_end(ap); return r; }
 /* Get_GPlayer_Platform_Version() / Set_USE_GP_Pfm_VER(unsigned) */
 unsigned _Z28Get_GPlayer_Platform_Versionv(void) { return 1001; }
 void _Z18Set_USE_GP_Pfm_VERj(unsigned v) { (void)v; }
