@@ -203,13 +203,16 @@ int main(int argc, char **argv) {
     int (*game_main)(char *, char *) = (int (*)(char *, char *))dlsym(h, "Game_Main");
     if (!game_main) { fprintf(stderr, "orsay: %s\n", dlerror()); return 1; }
     static char udn[] = "uuid:00000000-0000-0000-0000-000000000000";
-    /* a Unity player in game.so itself (PartyTrivia) builds its save folder from the UDN and takes
-       "uuid:" for a drive: it made "uuid:..." in the wrong folder and looked for it forever. Those
-       get the UDN without the scheme (the Unity games that start thegame.so keep it, as do the rest) */
+    /* a Unity player in game.so itself (PartyTrivia, Sweeper) makes its save folders relative to
+       its data folder, the working folder it had on the TV: from the app folder it made them in the
+       wrong place and looked for them forever (the Unity games that start thegame.so do not) */
     char mg[4300], tg[4300];
     snprintf(mg, sizeof mg, "%sresources/Data/Managed", dir); snprintf(tg, sizeof tg, "%sthegame.so", dir);
+    if (access(mg, F_OK) == 0 && access(tg, F_OK) != 0) {
+        snprintf(mg, sizeof mg, "%sresources/Data", dir);
+        if (chdir(mg) == 0) fprintf(stderr, "orsay: a Unity game: working folder %s\n", mg);
+    }
     char *u = udn;
-    if (access(mg, F_OK) == 0 && access(tg, F_OK) != 0) { u = udn + 5; fprintf(stderr, "orsay: a Unity game: UDN %s\n", u); }
     int r = game_main(dir, u);
     fprintf(stderr, "orsay: Game_Main returned %d\n", r);
     return r;
