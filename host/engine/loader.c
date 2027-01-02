@@ -41,7 +41,7 @@ char g_script_libdirs[512] = {0};
 /* HOME and the XDG dirs a launcher script exports with a literal value ("VAR=value" each, NUL
    separated, empty-terminated): OpenPandora scripts point them at /mnt/utmp/<appid>, and a game
    that kept the baseline HOME=/tmp found no write dir (Solarus: std::string(NULL), abort). */
-char g_script_env[1024] = {0};
+char g_script_env[4096] = {0};
 static void note_env_assign(const char *tok) {
     static const char *const vars[] = { "HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=",
                                         "PYTHONHOME=", "PYTHONPATH=",     /* GP2X Python games */
@@ -49,7 +49,8 @@ static void note_env_assign(const char *tok) {
                                         "QWS_DISPLAY=",                   /* Zaurus Qt/Embedded (the screen's DPI) */
                                         "DISPLAY=",                       /* X clients: our server (xserver.c) */
                                         "WE_", "MAPLE_",                  /* the TV browser's folders (Samsung Orsay) */
-                                        "FONTCONFIG_FILE=" };
+                                        "FONTCONFIG_FILE=", "PANGO_RC_FILE=",
+                                        "LD_PRELOAD=" };                  /* added to the engine's own (elf.c) */
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
         size_t n = strlen(vars[i]);
         if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;

@@ -288,11 +288,12 @@ uint32_t setup_stack(int argc, char **argv) {
        a std::string ctor aborts before the first frame (openglad2x: "basic_string::_S_construct
        NULL not valid"). These mirror what the GP2X firmware exports; harmless to games that ignore
        env. */
-    const char *envs[32]; int nenv = 0;
-    static char envbuf[28][1024];  /* LD_LIBRARY_PATH can carry launcher + script runtime dirs */
+    const char *envs[64]; int nenv = 0;
+    static char envbuf[64][1024];  /* LD_LIBRARY_PATH can carry launcher + script runtime dirs */
     {   /* HOME and XDG dirs from the launcher script (g_script_env) replace the baseline */
         int home = 0;
-        for (const char *p = g_script_env; *p && nenv < 20; p += strlen(p) + 1) {
+        for (const char *p = g_script_env; *p && nenv < 40; p += strlen(p) + 1) {
+            if (!strncmp(p, "LD_PRELOAD=", 11)) continue;   /* joins the engine's own, below */
             envs[nenv++] = p; if (!strncmp(p, "HOME=", 5)) home = 1;
         }
         if (!home) envs[nenv++] = g_maemo ? "HOME=/home/user" : g_zaurus ? "HOME=/home/zaurus"
@@ -305,7 +306,7 @@ uint32_t setup_stack(int argc, char **argv) {
     {   /* testing: ME_GUEST_ENV="A=1;B=2" adds variables to the guest's environment */
         static char gev[1024]; const char *g = getenv("ME_GUEST_ENV");
         if (g && *g) { snprintf(gev, sizeof gev, "%s", g);
-            for (char *t = strtok(gev, ";"); t && nenv < 18; t = strtok(NULL, ";")) envs[nenv++] = t; }
+            for (char *t = strtok(gev, ";"); t && nenv < 44; t = strtok(NULL, ";")) envs[nenv++] = t; }
     }
     envs[nenv++] = "PWD=.";
     envs[nenv++] = "TERM=linux";
@@ -328,7 +329,7 @@ uint32_t setup_stack(int argc, char **argv) {
         /* QML's V4 JIT writes Thumb code and flushes it, and the type loader thread that
            compiles the app's QML never got through it (the main thread waited on it forever,
            harbour-lines); the interpreter runs the same QML */
-        if (nenv < 27) envs[nenv++] = "QV4_FORCE_INTERPRETER=1";
+        if (nenv < 60) envs[nenv++] = "QV4_FORCE_INTERPRETER=1";
     }
     /* OpenDingux (GCW Zero, RS-90): SDL's fbcon takes the one LCD mode as its mode list instead of
        probing modes. RetroFW and the Dingoo A320 probe: both take more than one mode (devices.c
@@ -434,12 +435,19 @@ uint32_t setup_stack(int argc, char **argv) {
                 }
             }
             /* Sailfish's glibc 2.41 system is whole: none of these are missing from it */
-            if (have && !g_sailfish) { envs[nenv] = envbuf[nenv]; nenv++; }
+            if (g_sailfish) { have = 0; off = 11; envbuf[nenv][off] = 0; }
+            /* and what the launcher script preloads (the TV browser's libsefemp.so), after ours */
+            for (const char *q = g_script_env; *q; q += strlen(q) + 1)
+                if (!strncmp(q, "LD_PRELOAD=", 11) && q[11]) {
+                    off += (size_t)snprintf(envbuf[nenv] + off, sizeof envbuf[0] - off, "%s%s", have ? " " : "", q + 11);
+                    have = 1;
+                }
+            if (have) { envs[nenv] = envbuf[nenv]; nenv++; }
         }
         /* ld.so diagnosis: ME_LD_DEBUG=libs (or =all) forwards as the guest's LD_DEBUG, so the
            glibc dynamic linker narrates its search/binding onto the captured stderr. */
         const char *ldd = getenv("ME_LD_DEBUG");
-        if (ldd && nenv < 27) {
+        if (ldd && nenv < 60) {
             snprintf(envbuf[nenv], sizeof envbuf[0], "LD_DEBUG=%s", ldd);
             envs[nenv] = envbuf[nenv]; nenv++;
         }
@@ -450,11 +458,11 @@ uint32_t setup_stack(int argc, char **argv) {
            auto-detected device (g_caanoo_dev from the binary's sonames in load_elf). */
         const char *dev = getenv("MAGICEYES_DEVICE");
         if (!dev && g_caanoo_dev) dev = "caanoo";
-        if (dev && nenv < 11) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_DEVICE=%s", dev);
+        if (dev && nenv < 60) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_DEVICE=%s", dev);
                                 envs[nenv] = envbuf[nenv]; nenv++; }
         /* webOS: which device the app was made for (TouchPad or Pre), for libpdl and the SDL shim */
         const char *wm = getenv("MAGICEYES_WEBOS_MODEL");
-        if (wm && g_webos && nenv < 26) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_WEBOS_MODEL=%s", wm);
+        if (wm && g_webos && nenv < 58) { snprintf(envbuf[nenv], sizeof envbuf[0], "MAGICEYES_WEBOS_MODEL=%s", wm);
                                           envs[nenv] = envbuf[nenv]; nenv++; }
         /* Forward shim debug toggles from the host env (the guest getenv reads only the envp we
            build here, not the host environment): ME_FAKESDL_FOO -> FAKESDL_FOO in the guest. */
@@ -462,7 +470,7 @@ uint32_t setup_stack(int argc, char **argv) {
                                      "FAKESDL_SRC_DUMP", "FAKESDL_AUDIO_DUMP", "FAKEGLES_LOG",
                                      "FAKEGLES_NORAST", "FAKESDL_VTIME", "FAKESDL_FBLOG",
                                      "FAKESDL_TIDLOG", "FAKEX11_LOG" };
-        for (int i = 0; i < (int)(sizeof fwd / sizeof fwd[0]) && nenv < 26; i++) {
+        for (int i = 0; i < (int)(sizeof fwd / sizeof fwd[0]) && nenv < 58; i++) {
             char host[64]; snprintf(host, sizeof host, "ME_%s", fwd[i]);
             const char *v = getenv(host);
             if (v) { snprintf(envbuf[nenv], sizeof envbuf[0], "%s=%s", fwd[i], v); envs[nenv] = envbuf[nenv]; nenv++; }
@@ -471,13 +479,13 @@ uint32_t setup_stack(int argc, char **argv) {
            MALLOC_ARENA_MAX / turn on MALLOC_CHECK_ to diagnose (and work around) heap corruption in
            multi-threaded titles without rebuilding. */
         static const char *mfwd[] = { "MALLOC_ARENA_MAX", "MALLOC_CHECK_", "MALLOC_PERTURB_" };
-        for (int i = 0; i < (int)(sizeof mfwd / sizeof mfwd[0]) && nenv < 27; i++) {
+        for (int i = 0; i < (int)(sizeof mfwd / sizeof mfwd[0]) && nenv < 60; i++) {
             const char *v = getenv(mfwd[i]);
             if (v) { snprintf(envbuf[nenv], sizeof envbuf[0], "%s=%s", mfwd[i], v); envs[nenv] = envbuf[nenv]; nenv++; }
         }
         /* Tell the shim to emit structured run-report lines (the engine ingests them off stderr).
            Off by default so a normal play session does no per-frame report work in the guest. */
-        if ((getenv("ME_DEBUG") || getenv("ME_REPORT")) && nenv < 27) {
+        if ((getenv("ME_DEBUG") || getenv("ME_REPORT")) && nenv < 60) {
             snprintf(envbuf[nenv], sizeof envbuf[0], "ME_DEBUG=1"); envs[nenv] = envbuf[nenv]; nenv++;
         }
     }
