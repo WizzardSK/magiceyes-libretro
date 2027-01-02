@@ -134,6 +134,8 @@ int ow_prepare(const char *zip, const char *cache_root, char *dir, size_t cap, u
         if ((f = fopen(stamp, "w"))) { fputs(want, f); fclose(f); }
     }
     mz_zip_reader_end(&z);
+    char real[4096];   /* the page's file:// URI needs the whole path */
+    if (realpath(dir, real)) snprintf(dir, cap, "%s", real);
     /* the TV's API scripts, where the pages load them from (written every start: a newer core's) */
     char api[4096]; snprintf(api, sizeof api, "%s/$MANAGER_WIDGET/Common/API", dir);
     mkdirs(api);
@@ -303,7 +305,15 @@ int ow_start(const char *dir, unsigned w, unsigned h, char *err, size_t errcap) 
         usleep(10000);
     }
     if (S->state != 1) {
-        snprintf(err, errcap, "%s", S->err[0] ? S->err : "the browser did not start");
+        /* WebKit's web process runs in bubblewrap, which needs unprivileged user namespaces:
+           Ubuntu 24.04 and its derivatives restrict them through AppArmor unless bwrap has a
+           profile allowing them (Ubuntu 24.10 and later ship one) */
+        int restricted = 0;
+        FILE *f = fopen("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "r");
+        if (f) { restricted = fgetc(f) == '1'; fclose(f); }
+        snprintf(err, errcap, "%s", S->err[0] ? S->err : restricted
+                 ? "the browser did not start: AppArmor refuses WebKit's bubblewrap sandbox its user namespace (give /usr/bin/bwrap an AppArmor profile with userns)"
+                 : "the browser did not start");
         ow_stop();
         return 0;
     }
