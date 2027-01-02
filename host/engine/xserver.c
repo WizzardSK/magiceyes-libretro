@@ -661,6 +661,11 @@ static void request(struct x11c *c, const uint8_t *q, size_t len) {
         if (!d || !d->px) break;
         int w = r16(q + 12), h = r16(q + 14), dx = (int16_t)r16(q + 16), dy = (int16_t)r16(q + 18), lpad = q[20], depth = q[21];
         const uint8_t *src = q + 24; size_t avail = len - 24;
+        if (xlog) {
+            size_t nz = 0; for (size_t k = 0; k + 4 <= avail; k += 4) if (r32(src + k) & 0xffffff) nz++;
+            fprintf(stderr, "  [x11] put %dx%d at %d,%d into %08x (%dx%d), format %u depth %d, %zu of %zu pixels not black\n",
+                    w, h, dx, dy, d->id, d->w, d->h, d1, depth, nz, avail / 4);
+        }
         if (d1 == 2 && depth > 1) {   /* ZPixmap, 32 bits a pixel */
             for (int j = 0; j < h; j++) {
                 int yd = dy + j; if (yd < 0 || yd >= d->h) continue;
