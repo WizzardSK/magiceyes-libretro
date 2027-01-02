@@ -704,6 +704,19 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         void (*GetIntegerv)(unsigned, int *) = fn("glGetIntegerv"); int fbo = 0;
         if (GetIntegerv) GetIntegerv(0x8CA6, &fbo);        /* GL_FRAMEBUFFER_BINDING */
         if (!fbo) { g_orsay_vpw = (int)a[2]; g_orsay_vph = (int)a[3]; }
+        /* a viewport past the screen surface (Void Runner: Unity's 1024x768 on the 1280x720 TV lost
+           its top 48 rows): the surface grows to hold it, the game draws it anew every frame */
+        struct gsurf *d = surf((uint32_t)t_draw); struct gctx *c = ctx((uint32_t)t_ctx);
+        if (!fbo && d && c && t_draw == t_read && ((int)a[2] > d->w || (int)a[3] > d->h) && (int)a[2] <= 4096 && (int)a[3] <= 4096) {
+            int nw = (int)a[2] > d->w ? (int)a[2] : d->w, nh = (int)a[3] > d->h ? (int)a[3] : d->h;
+            EGLint att[] = { EGL_WIDTH, nw, EGL_HEIGHT, nh, EGL_NONE };
+            EGLSurface ns = E.CreatePbufferSurface(g_hdpy, g_hcfg, att);
+            if (ns && E.MakeCurrent(g_hdpy, ns, ns, c->h)) {
+                E.DestroySurface(g_hdpy, d->hs);
+                d->hs = ns; d->w = nw; d->h = nh; free(d->rb); d->rb = NULL;
+                fprintf(stderr, "portux: the TV's screen surface grown to %dx%d for the game's viewport\n", nw, nh);
+            } else if (ns) { E.MakeCurrent(g_hdpy, d->hs, d->hs, c->h); E.DestroySurface(g_hdpy, ns); }
+        }
     }
     if (op < GLP_NOPS && g_init > 0 && !t_ctx && g_last_ctx && !t_helper) adopt_context();
     if (op >= GLP_NOPS) r = egl_call((int)op, a);
