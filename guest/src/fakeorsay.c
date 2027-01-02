@@ -123,6 +123,7 @@ static int game_gles1(const char *so) {
     return es1 && !es2;
 }
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);   /* the games' printf logs reach the log line by line, not lost in a buffer at a crash */
     char dir[4096];
     if (argc > 1) snprintf(dir, sizeof dir, "%s", argv[1]);
     else if (!getcwd(dir, sizeof dir)) return 1;
