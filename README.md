@@ -39,6 +39,7 @@ The core is preliminary and not on the libretro buildbot yet.
 
 - The core for your platform from the [libretro-latest release](https://github.com/WizzardSK/portux-libretro/releases/tag/libretro-latest) (`portux_libretro_linux-x86_64.so`, `_linux-aarch64.so`, `_windows-x86_64.dll`), renamed to `portux_libretro.so` (`.dll`) in RetroArch's cores folder, and [`portux_libretro.info`](portux_libretro.info) in its info folder.
 - Content: a game's `.gpe`, or the game's `.zip` as it was published (the core unpacks it and starts the `.gpe` inside, or a Dingux `.dge`); an OpenPandora `.pnd` (bare or in a zip); a webOS `.ipk`; a Maemo or MeeGo Harmattan `.deb`; a Sharp Zaurus `.ipk`; a Samsung Orsay store `.zip`; a LeapFrog cartridge dump, `.lfp` or `.tar` package; a GCW Zero, RS-90, RetroFW or FunKey S `.opk`; a MiyooCFW game's zip.
+- `portux_rootfs-eabi.zip` (and `portux_rootfs-armhf.zip` for the Miyoo Mini) from the release, where a device below needs it: unzipped into `system/portux/`, which gives `system/portux/rootfs-eabi/`.
 - Static GP2X games need nothing else. Everything else needs the device's firmware, put in `system/portux/firmware/`; at the next start the core installs what it needs from it. The firmware is not distributed with the core.
 
 | Device | Firmware file | Installed into |
