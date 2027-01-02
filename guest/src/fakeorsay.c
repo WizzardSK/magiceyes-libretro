@@ -128,6 +128,9 @@ int main(int argc, char **argv) {
     else if (!getcwd(dir, sizeof dir)) return 1;
     if (chdir(dir) != 0) { perror(dir); return 1; }
     char so[4200]; snprintf(so, sizeof so, "%s/game.so", dir);
+    /* the TV passes the app folder with a slash at the end: Come on Baby appends "res/cobgrp.xff" to it */
+    size_t dl = strlen(dir);
+    if (dl && dir[dl - 1] != '/' && dl + 1 < sizeof dir) { dir[dl] = '/'; dir[dl + 1] = 0; }
     if (game_gles1(so)) { setenv("PORTUX_ORSAY_GLES", "1", 1); fprintf(stderr, "orsay: a GLES 1 game\n"); }
     fprintf(stderr, "orsay: loading %s\n", so);
     void *h = dlopen(so, RTLD_LAZY | RTLD_GLOBAL);   /* lazy, as libmain: Cyberbike 2 names a function it never defines (DrawQuadText) */
