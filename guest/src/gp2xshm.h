@@ -70,6 +70,10 @@ typedef struct {
        built before it maps less and never reads it. The Pandora and N900 shims turn it into key
        events, as those devices have keyboards. */
     volatile uint8_t  keys[GP2XSHM_NKEYS / 8];
+    /* Presses of the touchscreen so far, counted by the viewer at each touch_down rising edge.
+       A tap shorter than a game's input-read interval goes down and up between two reads; the
+       engine compares this with the count it has reported and still delivers the press. */
+    volatile uint32_t touch_taps;
 } gp2x_shm_t;
 
 #endif /* GP2XSHM_H */

@@ -1026,7 +1026,8 @@ static int dev_orsay(void) {
 /* the remote's keys: Samsung's SDL puts them past SDL 1.2's SDLK_LAST (SDLK_REMOTE_*). The
    remote's arrows are 346 up, 347 down, 348 right, 349 left (Cyberbike's own key table; with its
    "remote only" flag it ignores SDLK_UP and the rest, and the d-pad did nothing). Games built on
-   other engines (MONOPOLY) read the SDL 1.2 arrows, so the d-pad sends both. */
+   other engines (MONOPOLY) read the SDL 1.2 arrows, so the d-pad sends both. The BREW ports
+   (Extreme Hangman: KeyMatch in its game.so) read a keyboard: z is select, F2 is clear (back). */
 static void pump_orsay_keys(unsigned b) {
     static const struct { int bit, sym; } map[] = {
         { GP2X_A, 354 },        /* SDLK_REMOTE_ENTER */
@@ -1034,7 +1035,8 @@ static void pump_orsay_keys(unsigned b) {
         { GP2X_START, 354 },
         { GP2X_SELECT, 344 },   /* the remote's other back key (Cyberbike's table has it as such) */
         { GP2X_UP, SDLK_UP }, { GP2X_DOWN, SDLK_DOWN }, { GP2X_LEFT, SDLK_LEFT }, { GP2X_RIGHT, SDLK_RIGHT },
-        { GP2X_UP, 346 }, { GP2X_DOWN, 347 }, { GP2X_RIGHT, 348 }, { GP2X_LEFT, 349 } };
+        { GP2X_UP, 346 }, { GP2X_DOWN, 347 }, { GP2X_RIGHT, 348 }, { GP2X_LEFT, 349 },
+        { GP2X_A, SDLK_z }, { GP2X_START, SDLK_z }, { GP2X_B, SDLK_F2 } };
     static unsigned prev;
     for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) {
         unsigned m = 1u << map[i].bit;

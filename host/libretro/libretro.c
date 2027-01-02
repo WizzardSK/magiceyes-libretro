@@ -266,6 +266,7 @@ static void update_input(void) {
     if (y >= (int)h) y = (int)h - 1;
     g_shm->touch_x = (int16_t)x;
     g_shm->touch_y = (int16_t)y;
+    if (down && !g_shm->touch_down) g_shm->touch_taps++;
     g_shm->touch_down = (uint32_t)down;
 }
 

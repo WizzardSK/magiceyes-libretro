@@ -74,7 +74,8 @@ static const struct btn BTN_LF[] = {
    queued and drained across several reads, not crammed into one. */
 struct inpst { int used, type, num; uint32_t last_btns; int last_ax, last_ay; int js_synced;
                uint32_t last_tdown; int last_tx, last_ty; uint64_t last_tus;
-               uint8_t tq[16 * 8]; uint32_t tq_len, tq_off; };
+               uint8_t tq[16 * 8]; uint32_t tq_len, tq_off;
+               uint32_t last_taps; };   /* shm touch_taps reported so far */
 static struct inpst g_inp[64];
 
 static int slot(int fd) { int i = fd - DEVFD_BASE; return (i >= 0 && i < 64) ? i : -1; }
@@ -128,6 +129,7 @@ static int touch_pending(int s, uint32_t *down, int *sx, int *sy) {
     *sx = g_shm ? g_shm->touch_x : 0; *sy = g_shm ? g_shm->touch_y : 0;
     if (*down != g_inp[s].last_tdown ||
         (*down && (*sx != g_inp[s].last_tx || *sy != g_inp[s].last_ty))) return 1;
+    if (g_shm && g_shm->touch_taps != g_inp[s].last_taps) return 1;   /* a tap between two reads */
     return *down && inp_now_us() - g_inp[s].last_tus >= 10000;
 }
 
@@ -214,6 +216,7 @@ void input_open(int fd, int type) {
     g_inp[s].last_tx = g_shm ? g_shm->touch_x : 0;
     g_inp[s].last_ty = g_shm ? g_shm->touch_y : 0;
     g_inp[s].last_tus = inp_now_us();
+    g_inp[s].last_taps = g_shm ? g_shm->touch_taps : 0;
 }
 
 /* ---- evdev: pack input_event {tv_sec, tv_usec, u16 type, u16 code, s32 value} = 16 bytes ---- */
@@ -233,6 +236,11 @@ long input_read(int fd, uint32_t gbuf, uint32_t n) {
         if (g_inp[s].tq_off >= g_inp[s].tq_len) {              /* queue empty: build a report */
             uint32_t down; int sx, sy;
             if (!touch_pending(s, &down, &sx, &sy)) return -11;   /* EAGAIN */
+            /* pressed and released since the last report: report the press now, the release on
+               the next read (the game polls slower than the tap; Jewel Train missed taps) */
+            uint32_t taps = g_shm ? g_shm->touch_taps : 0;
+            if (!down && !g_inp[s].last_tdown && taps != g_inp[s].last_taps) down = 1;
+            g_inp[s].last_taps = taps;
             uint8_t *q = g_inp[s].tq; uint32_t off = 0;
             int rx, ry; cal_raw(sx, sy, &rx, &ry);
             /* tslib-0.0's input-raw picks its protocol from EVIOCGBIT(0): because we
@@ -415,6 +423,7 @@ int input_state_load(struct scur *c) {
         sc_bytes(c, s->tq, sizeof s->tq);
         if (s->tq_len > sizeof s->tq) s->tq_len = 0;      /* refuse a nonsense queue length */
         if (s->tq_off > s->tq_len) s->tq_off = s->tq_len;
+        s->last_taps = g_shm ? g_shm->touch_taps : 0;     /* not saved: no phantom tap after a load */
     }
     return c->failed ? -1 : 0;
 }
