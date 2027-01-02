@@ -63,6 +63,8 @@ $CC -O2 -std=gnu99 -D_GNU_SOURCE -DORSAY_MAIN -march=armv5te -marm -mfloat-abi=s
    -nostdinc -isystem "$GCCINC" -isystem "$SYS/usr/include/$MA" -isystem "$SYS/usr/include" \
    -Wl,--no-as-needed -o "$OUT/orsayrun" "$REPO/guest/src/fakeorsay.c" -lorsay -l:libdl.so.2
 readelf -l "$OUT/orsayrun" | grep -q "ld-linux.so.3" || { echo "orsayrun: wrong interpreter"; exit 1; }
+# Samsung Smart TV browser: the TV firmware's WidgetEngine (user-provided) needs libwebenginesef.so, which the firmware update lacks (guest/src/fakewebenginesef.c)
+cc -Wl,-soname,libwebenginesef.so -o "$OUT/libwebenginesef.so" "$REPO/guest/src/fakewebenginesef.c"
 # libpng 1.4 (game.so was built against 1.4.1, and libpng refuses another minor version; Wheezy has 1.2)
 for p in zlib1g zlib1g-dev; do
   curl -sfL "$BASE/$(deb_path $p)" -o "$W/$p.deb"
