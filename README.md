@@ -13,6 +13,12 @@ The core is preliminary and not on the libretro buildbot yet.
 | GP2X Wiz and Caanoo games | ✅ working with the firmware (below): New Super Pang, L'Abbaye des Morts, Epic Freefall |
 | OpenPandora games (`.pnd`) | ✅ working with the firmware (below): Sqrxz 3, Blockrage, Black-Box, Fachoda Complex; OpenGL ES 1.1 and 2.0 games on the host's GPU (Linux; ES 1.1 emulated over ES 2.0 where the host has no ES 1), also through the GLES build of SDL 1.2 (`SDL_OPENGLES`): Dino Defense, CPUVextor; X11 games through a stand-in Xlib that draws (windows, events, images, pixmaps, GCs, polygons, lines and arcs, clipping) for Allegro, SDL-on-X11 and Qt 4's X11 paint engine: Excellent Bifurcation, BeastieWorker, Retrobattle, Deadly Caves, Skull; ❌ GTK games (Golly), Qt 4 still in progress (Tubularix) |
 | webOS games (`.ipk`, PDK: SDL 1.2 and libpdl) | ✅ working with the webOS Doctor (below): HP TouchPad and Palm Pre apps, multi-touch as the pointer, the picture turned for phone games; ❌ web (HTML/JS) apps, which need Luna |
+| Maemo games (`.deb`, Nokia N900, and N800/770 packages) | ✅ working with the N900 firmware and the Fremantle packages (below): Angry Birds, Galaga, PAC-MAN CE, Bounce, Siberdrome; X11 and Qt 4 through the stand-in Xlib; ❌ GLES on X11 (QML with QGLWidget) |
+| MeeGo Harmattan games (`.deb`, Nokia N9) | ✅ working with the N9 firmware (below): Doodle Jump, Duck Hunt, Flappy Bird, Bejeweled 2, Monopoly, The Sims 3; ❌ Unity games, GT Racing |
+| Sharp Zaurus programs (`.ipk`, Qtopia) | ✅ working with the Cacko ROM (below), Java programs through Jeode |
+| LeapFrog Didj, Leapster Explorer, LeapPad Explorer, Leapster GS, LeapPad2 (cartridge dumps, `.lfp`, `.tar` packages) | ✅ working with each device's firmware (below) |
+| Samsung Smart TV (Orsay) native apps (the store's `.zip` with `game.so`) | ✅ working with `portux_rootfs-eabi.zip`, no TV firmware needed: Angry Birds, Family Band, Haunted Mine, Popstar 2, Pop Star Run off, Ostrich Fury, Cyberbike; ❌ web (JavaScript) apps, and some native ones still stay black |
+| Sailfish OS | ⚠️ in progress, not usable from RetroArch yet |
 | Dingux games (Dingoo A320, MIPS) | ✅ working with the firmware (below), always with asynchronous timing |
 | GCW Zero games (`.opk`) | ✅ working with the firmware (below): OpenTyrian, Cave Story, SuperTux; with the OpenDingux beta 2020 firmware also glutexto; ❌ no analog stick, no SDL2/GLES games yet |
 | RS-90 games (`.opk`) | ✅ working with the firmware (below): Homing Fever, Snek (SDL 1.2 on KMS/DRM, 240x160) |
@@ -32,7 +38,7 @@ The core is preliminary and not on the libretro buildbot yet.
 ## Installing
 
 - The core for your platform from the [libretro-latest release](https://github.com/WizzardSK/portux-libretro/releases/tag/libretro-latest) (`portux_libretro_linux-x86_64.so`, `_linux-aarch64.so`, `_windows-x86_64.dll`), renamed to `portux_libretro.so` (`.dll`) in RetroArch's cores folder, and [`portux_libretro.info`](portux_libretro.info) in its info folder.
-- Content: a game's `.gpe`, or the game's `.zip` as it was published (the core unpacks it and starts the `.gpe` inside, or a Dingux `.dge`); an OpenPandora `.pnd` (bare or in a zip); a webOS `.ipk`; a GCW Zero, RS-90, RetroFW or FunKey S `.opk`; a MiyooCFW game's zip.
+- Content: a game's `.gpe`, or the game's `.zip` as it was published (the core unpacks it and starts the `.gpe` inside, or a Dingux `.dge`); an OpenPandora `.pnd` (bare or in a zip); a webOS `.ipk`; a Maemo or MeeGo Harmattan `.deb`; a Sharp Zaurus `.ipk`; a Samsung Orsay store `.zip`; a LeapFrog cartridge dump, `.lfp` or `.tar` package; a GCW Zero, RS-90, RetroFW or FunKey S `.opk`; a MiyooCFW game's zip.
 - Static GP2X games need nothing else. Everything else needs the device's firmware, put in `system/portux/firmware/`; at the next start the core installs what it needs from it. The firmware is not distributed with the core.
 
 | Device | Firmware file | Installed into |
@@ -48,6 +54,16 @@ The core is preliminary and not on the libretro buildbot yet.
 | RetroFW | the RetroFW 2.3 release's `rootfs.squashfs` | `system/portux/firmware/fw/retrofw/` |
 | MiyooCFW | MiyooCFW's `rootfs.tar.xz` (GitHub MiyooCFW/sdcard, uClibc 1.0.28) | `system/portux/firmware/fw/miyoo/` |
 | FunKey S | FunKey-OS 2.3.0's SDK, `FunKey-sdk-2.3.0.tar.gz` | `system/portux/firmware/fw/funkey/` |
+| Maemo (N900) | the official N900 firmware `RX-51_2009SE_20.2010.36-2_PR_COMBINED_MR0_ARM.bin`, the free Fremantle packages (`.deb`, SDL, Qt and the rest a game needs) in `system/portux/firmware/maemo/`, plus `portux_rootfs-eabi.zip` | `system/portux/firmware/fw/maemo/` |
+| MeeGo Harmattan (N9) | an official N9 firmware, `DFL61_*.bin` (`DFL61_HARMATTAN_40.2012.21-3_PR_LEGACY_001-OEM1-958_ARM.bin`), plus `portux_rootfs-eabi.zip` | `system/portux/firmware/fw/meego/` |
+| Sharp Zaurus | Cacko 1.23's ROM zip (`cacko*.zip`); the packages games depend on (Jeode, libSDL, libstdc++ 2.95 `.ipk`) in `system/portux/firmware/zaurus/` | `system/portux/firmware/fw/zaurus/` |
+| LeapFrog Didj | the Didj 1.32 system packages (`DIDJ-0x000E00*.lfp`), plus `portux_rootfs-eabi.zip` | `system/portux/firmware/fw/didj/` |
+| Leapster Explorer | `Firmware Base.lfp`, `Language Pack.lf2` and `Language Pack EN.lf2`, plus `portux_rootfs-eabi.zip` | `system/portux/firmware/fw/lexplorer/` |
+| LeapPad Explorer | `FW Base.lfp` with the same language packs (and `Keyboard Widget.lf2`, `Video Player (XMV).lf2`) in `system/portux/firmware/lpad/` | `system/portux/firmware/fw/lpad/` |
+| Leapster GS | `Firmware Base.lfp` with the language packs in `system/portux/firmware/lgs/` | `system/portux/firmware/fw/lgs/` |
+| LeapPad2 | its Firmware Base (`PAD2-*.lfp`) in `system/portux/firmware/lpad2/` | `system/portux/firmware/fw/lpad2/` |
+| Samsung Orsay | none: `portux_rootfs-eabi.zip` from the release has the TV's runtime stand-in | `system/portux/rootfs-eabi/` |
+- RetroArch shows only files whose extension a core's `.info` lists: without `portux_libretro.info` in its info folder, `.ipk` and `.deb` files are hidden in Load Content. Put the `.info` from the release there (Settings → Directory → Core Info shows the folder), or load the core first and then the content.
 - Games write their files (high scores, options) to `saves/portux/saves/`, one folder per game.
 
 ## Controls
