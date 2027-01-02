@@ -79,9 +79,11 @@ static int g_looppc_on = 0;
 static uint32_t g_looppc_from = 0;
 /* ME_WAITDUMP: at unload, every live guest thread's syscall in flight (a hang's waits: which
    futex, which fd) and the code addresses on its stack, to name the waiting functions */
+static void bprof_dump(void);
 static void wait_dump(void) {
     if (!getenv("ME_WAITDUMP")) return;
     fprintf(stderr, "== threads at unload ==\n");
+    bprof_dump();
     if (getenv("ME_UNLOADDUMP")) fshare_dump(getenv("ME_UNLOADDUMP"));   /* diag: the shared file maps still held, to files */
     for (int i = 0; i < g_nth; i++) {
         struct thread *t = &g_th[i];
@@ -158,6 +160,25 @@ static void mutex_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *user) {
 }
 
 /* ---- per-uc hooks + factory ------------------------------------------------ */
+/* ME_BLOCKPROF=1: guest instructions run, counted per 4 KiB page of code (a block's size / 4
+   each time it runs), listed at unload: where a guest spends its time. Slows everything down. */
+static uint32_t *g_bprof;
+static void bprof_cb(uc_engine *uc, uint64_t a, uint32_t size, void *ud) {
+    (void)uc; (void)ud;
+    __atomic_add_fetch(&g_bprof[(uint32_t)a >> 12], size / 4 + 1, __ATOMIC_RELAXED);
+}
+static void bprof_dump(void) {
+    if (!g_bprof) return;
+    uint64_t tot = 0; for (uint32_t i = 0; i < (1u << 20); i++) tot += g_bprof[i];
+    fprintf(stderr, "== block profile: %llu instructions ==\n", (unsigned long long)tot);
+    for (int k = 0; k < 40; k++) {
+        uint32_t best = 0, bi = 0;
+        for (uint32_t i = 0; i < (1u << 20); i++) if (g_bprof[i] > best) { best = g_bprof[i]; bi = i; }
+        if (!best) break;
+        fprintf(stderr, "  %08x %5.1f%%\n", bi << 12, tot ? 100.0 * best / tot : 0.0);
+        g_bprof[bi] = 0;
+    }
+}
 void uc_hook_std(uc_engine *u) {
     uc_hook h;
     uc_hook_add(u, &h, UC_HOOK_INTR, intr_cb, NULL, 1, 0);
@@ -176,6 +197,8 @@ void uc_hook_std(uc_engine *u) {
     zaurus_qapp_hook(u);   /* syscalls.c: Qt/E apps are their own server on the Zaurus */
     if (!g_looppc_on) { const char *e = getenv("ME_LOOPPC"); if (e) { g_looppc_on = 1; g_looppc_from = strtoul(e, NULL, 0); } }
     if (g_looppc_on) uc_hook_add(u, &h, UC_HOOK_BLOCK, looppc_cb, NULL, 1, 0);
+    if (!g_bprof && getenv("ME_BLOCKPROF")) g_bprof = calloc(1u << 20, sizeof *g_bprof);
+    if (g_bprof) uc_hook_add(u, &h, UC_HOOK_BLOCK, bprof_cb, NULL, 1, 0);
     uc_hook_add(u, &h, UC_HOOK_MEM_READ_UNMAPPED | UC_HOOK_MEM_WRITE_UNMAPPED
                 | UC_HOOK_MEM_FETCH_UNMAPPED, mem_invalid_cb, NULL, 1, 0);
     if (!g_nwatch) { const char *e = getenv("ME_WATCH");
