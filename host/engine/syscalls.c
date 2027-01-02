@@ -2928,6 +2928,13 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uc_mem_write(g_uc, a0 + i * 8 + 6, &rev, 2);
             if (rev) ready++;
         }
+        { static int plog = -1; static unsigned pn; if (plog < 0) plog = getenv("ME_POLLLOG") ? atoi(getenv("ME_POLLLOG")) : 0;
+          if (plog && pn < (unsigned)plog && (pn++ % 97) == 0) {   /* diag: a sample of polls, fds and what is ready */
+            fprintf(stderr, "  [poll] t%d tmo=%d ready=%d:", g_self ? g_self->tid : -1, (int)a2, ready);
+            for (uint32_t i = 0; i < a1 && i < 12; i++) { uint32_t fd = 0; uint16_t ev = 0, rev = 0;
+                uc_mem_read(g_uc, a0 + i * 8, &fd, 4); uc_mem_read(g_uc, a0 + i * 8 + 4, &ev, 2); uc_mem_read(g_uc, a0 + i * 8 + 6, &rev, 2);
+                fprintf(stderr, " %d/%x/%x", (int)fd, ev, rev); }
+            fprintf(stderr, "\n"); } }
         if (ready) return ready;
         int tmo = (int)a2;
         if (tmo == 0) return 0;            /* non-blocking */
