@@ -1732,7 +1732,26 @@ int SDL_GetGphBoard(unsigned char *board_num) { if (board_num) *board_num = 0; r
 #define AUDIO_CUSHION_CHUNKS 6
 /* GL titles never call SDL_Flip: their eglSwapBuffers (guest/src/glpass.c) pumps the audio */
 void magiceyes_audio_pump(void) { pump_audio(); }
+/* Samsung's SDL on the Orsay TVs ran the callback on a thread of its own, as SDL does, and
+   Marmalade's main thread waits on a condition its callback signals (MONOPOLY: one swap, then
+   a futex wait for good, the callback never running under it). There the callback gets a
+   thread, and SDL_LockAudio a real lock. */
+static pthread_mutex_t g_audio_mx;   /* recursive, made when the thread starts */
+static int g_audio_threaded;
+static __thread int g_in_audio_thread;
+static void *audio_thread(void *arg) {
+    (void)arg;
+    g_in_audio_thread = 1;
+    for (;;) {
+        pthread_mutex_lock(&g_audio_mx);
+        pump_audio();
+        pthread_mutex_unlock(&g_audio_mx);
+        usleep(4000);
+    }
+    return NULL;
+}
 static void pump_audio(void) {
+    if (g_audio_threaded && !g_in_audio_thread) return;
     if (!g_audio_opened || g_audio_paused || g_audio_lock || !g_audio_cb || !g_shm)
         return;
     if (g_audio_chunk <= 0) return;
@@ -1805,6 +1824,14 @@ int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
         g_shm->a_write = 0; g_shm->a_read = 0; g_shm->audio_active = 0;
     }
     if (obtained) *obtained = sp;
+    if (dev_orsay() && !g_audio_threaded) {
+        pthread_t t;
+        pthread_mutexattr_t ma;
+        pthread_mutexattr_init(&ma);
+        pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&g_audio_mx, &ma);
+        if (pthread_create(&t, NULL, audio_thread, NULL) == 0) { pthread_detach(t); g_audio_threaded = 1; }
+    }
     fprintf(stderr, "fakesdl: OpenAudio %dHz fmt=%04x ch=%d samp=%d\n",
             sp.freq, sp.format, sp.channels, sp.samples);
     return 0;
@@ -1814,8 +1841,8 @@ void SDL_PauseAudio(int p) {
     g_audio_paused = p ? 1 : 0;
     if (!p) { g_audio_last_ms = 0; if (g_shm) g_shm->audio_active = 1; }
 }
-void SDL_LockAudio(void) { g_audio_lock++; }
-void SDL_UnlockAudio(void) { if (g_audio_lock > 0) g_audio_lock--; }
+void SDL_LockAudio(void) { if (g_audio_threaded) pthread_mutex_lock(&g_audio_mx); else g_audio_lock++; }
+void SDL_UnlockAudio(void) { if (g_audio_threaded) pthread_mutex_unlock(&g_audio_mx); else if (g_audio_lock > 0) g_audio_lock--; }
 /* Mix src onto dst at the OPENED device format. The real SDL_MixAudio honours the device's
  * sample format; hardcoding 16-bit corrupts an 8-bit device (e.g. Her Knights opens AUDIO_S8),
  * which is exactly the "radio static" symptom -- it reinterprets pairs of S8 samples as one
