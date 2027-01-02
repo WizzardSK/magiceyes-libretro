@@ -2766,6 +2766,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                 if (fd == PIPEFD_R) r = g_pipe_w > g_pipe_r || g_pipe_eof;
                 else if (pipefd_is(fd)) r = (pipefd_ready(fd, 1) & 0x11) != 0;
                 else if (dbus_is_fd(fd)) r = dbus_readable(fd);       /* D-Bus, the theme daemon */
+                else if (fd == FAKESOCK_FD) r = wecmd_pending();       /* a listener with a peer waiting */
                 else if (dt == DEV_GPIO) r = 1;                       /* button word: always readable */
                 else if (dt == DEV_INPUT_EV || dt == DEV_INPUT_JS) r = input_pending(fd);
                 else if (dt == DEV_TOUCH) r = ts_pending();
@@ -2820,6 +2821,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             int dt = dev_type((int)fd);
             if ((int)fd == PIPEFD_R) { if (g_pipe_w > g_pipe_r) rev |= 1; else if (g_pipe_eof) rev |= 0x10; }  /* POLLIN, POLLHUP */
             else if (dbus_is_fd((int)fd)) { if ((ev & 1) && dbus_readable((int)fd)) rev |= 1; }
+            else if ((int)fd == FAKESOCK_FD) { if ((ev & 1) && wecmd_pending()) rev |= 1; }
             else if (pipefd_is((int)fd)) { int pr = pipefd_ready((int)fd, (short)(ev & 5));
                                            rev |= (uint16_t)(pr & 0x1d); }
             else if (dt == DEV_GPIO) { if (ev & 1) rev |= 1; }               /* button device: state always ready */
@@ -3375,7 +3377,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             return (long)sizeof done;
         }
         return 0;                                    /* nothing */
-    case 285: return LERR(EAGAIN);                   /* accept: never a peer */
+    case 285: case 366: {                            /* accept/accept4: no peer, unless exeDSP's call to the TV browser waits (wecmd.c) */
+        long fd = (int)a0 == FAKESOCK_FD ? wecmd_accept() : -1;
+        return fd >= 0 ? fd : LERR(EAGAIN);
+    }
     case 286: case 287: case 288: case 295: return 0; /* getsockname/getpeername/socketpair/getsockopt */
     case 293: return 0;                              /* shutdown */
     case 113:  /* OABI sys_syscall: indirect syscall(nr, ...) -- args shift left one */

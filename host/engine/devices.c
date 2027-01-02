@@ -1661,7 +1661,7 @@ void devices_reset(void) {
     memset(g_devtype, 0, sizeof g_devtype); g_devn = 0;
     drm_reset();
     lf_reset();
-    dbus_reset();
+    dbus_reset(); wecmd_reset();
     memset(g_fbnum, 0, sizeof g_fbnum);
     memset(g_mem, 0, sizeof g_mem); g_nmem = 0;
     g_blit_guest = 0; g_nblit = 0; memset(&g_blt, 0, sizeof g_blt);

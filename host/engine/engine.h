@@ -286,6 +286,10 @@ void lf_gl_frame(const uint32_t *rgba, int w, int h, const int *vp);   /* glpass
 extern int g_lf_used;
 int dbus_is_fd(int fd);
 int dbus_socket(void);
+int dbus_peer(const void *p, size_t n);
+int wecmd_pending(void);
+long wecmd_accept(void);
+void wecmd_reset(void);
 long dbus_connect(int fd, const uint8_t *sa, uint32_t len);
 long dbus_write(int fd, const uint8_t *buf, size_t len);
 long dbus_read(int fd, uint8_t *buf, size_t len);

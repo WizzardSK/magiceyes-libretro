@@ -31,6 +31,7 @@ struct conn {
     uint32_t serial;
     char name[16];              /* its unique name */
     struct x11c *x11;           /* an X display connection (xserver.c) */
+    int peer;                   /* an accepted TCP peer (dbus_peer): reads its bytes, then end of file; writes are dropped */
 };
 static struct conn g_c[DBUSFD_N];
 static int g_next_unique = 1;
@@ -404,6 +405,7 @@ long dbus_write(int fd, const uint8_t *buf, size_t len) {
 
 int dbus_readable(int fd) {
     struct conn *c = conn_of(fd);
+    if (c && c->peer) return 1;   /* its bytes, or end of file */
     if (c && c->x11) x11_poll(c->x11, x11_put, c);   /* input events, the screen */
     return c && c->out_pos < c->out_len;
 }
@@ -416,14 +418,24 @@ int dbus_pending(int fd) {
 long dbus_read(int fd, uint8_t *buf, size_t len) {
     struct conn *c = conn_of(fd);
     if (!c) return LERR(EBADF);
-    if (!c->bus && !c->sink && !c->x11) return 0;
+    if (!c->bus && !c->sink && !c->x11 && !c->peer) return 0;
     if (c->x11) x11_poll(c->x11, x11_put, c);
     size_t avail = c->out_len - c->out_pos;
-    if (!avail) return LERR(EAGAIN);
+    if (!avail) return c->peer ? 0 : LERR(EAGAIN);
     size_t n = len < avail ? len : avail;
     memcpy(buf, c->out + c->out_pos, n); c->out_pos += n;
     if (c->out_pos == c->out_len) c->out_pos = c->out_len = 0;
     return (long)n;
+}
+
+/* A connection to a TCP listener, as if a client had connected and sent these bytes */
+int dbus_peer(const void *p, size_t n) {
+    int fd = dbus_socket();
+    struct conn *c = conn_of(fd);
+    if (!c) return -1;
+    c->peer = 1;
+    out_put(c, p, n);
+    return fd;
 }
 
 void dbus_close(int fd) {
