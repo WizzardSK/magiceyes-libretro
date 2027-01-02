@@ -449,7 +449,7 @@ long do_mremap(uint32_t olda, uint32_t oldl, uint32_t newl, uint32_t flags) {
     return na;
 }
 
-/* The Orsay WidgetEngine's register block (see dev_mmap): its copy engine is done at once. */
+/* The Orsay WidgetEngine's AES block (see dev_mmap): the engine is done at once. */
 static void orsay_reg_read_cb(uc_engine *uc, uc_mem_type type, uint64_t addr, int size, int64_t value, void *user) {
     (void)type; (void)size; (void)value; (void)user;
     uint32_t z = 0; uc_mem_write(uc, addr & ~3ull, &z, 4);
@@ -547,17 +547,16 @@ long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t ph
     }
     if (type == DEV_MEM) {
         record_memmap(phys, at, len);
-        /* Samsung Orsay WidgetEngine, "DRI mode": it maps a 0x11000 block at phys 0x303e0000 and
-           reads from it (offsets 0x8420 and 0x8428, hidden behind obfuscated constants) the phys
-           address and size of the buffer it renders into, which the TV's compositor shows. All
-           zero here made that a mapping of nothing and the browser drew nowhere: hand it a
-           1280x720 buffer of our own, which the X server's present then shows. */
+        /* Samsung Orsay WidgetEngine: it maps a 0x11000 block at phys 0x303e0000 (the SoC's AES
+           engine) and reads from it (offsets 0x8420 and 0x8428, hidden behind obfuscated
+           constants) the phys address and size of the DMA buffer it decrypts its .cmk files in.
+           All zero here made that a mapping of nothing: hand it a buffer of our own. */
         if (phys == 0x303e0000u && len == 0x11000) {   /* only the WidgetEngine maps this; its launcher script names no device */
             uint32_t pa = ORSAY_PLANE_PHYS, pl = ORSAY_PLANE_LEN;
             uc_mem_write(g_uc, at + 0x8420, &pa, 4); uc_mem_write(g_uc, at + 0x8428, &pl, 4);
-            /* It starts the block's copy engine by writing 1 to 0x8430 and waits for it to read
-               back as anything else: reads there say it is done. Writes are logged (ME_ORSAYREG)
-               to tell what the engine was asked to copy. */
+            /* It starts the engine by writing 1 to 0x8430 and waits for it to read back as
+               anything else: reads there say it is done (the data stays as it is; plain copies of
+               the files, which it looks for first, are what works). ME_ORSAYREG logs the writes. */
             static uc_hook hr, hw;
             uc_hook_add(g_uc, &hr, UC_HOOK_MEM_READ, orsay_reg_read_cb, NULL, at + 0x8430, at + 0x8433);
             if (getenv("ME_ORSAYREG"))
