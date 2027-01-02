@@ -2097,6 +2097,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
                   mmap of the blitter got it. */
         if (a0 & (PAGE - 1)) return -22 /*EINVAL*/;
         uint32_t a = ALIGN_DN(a0), l = ALIGN_UP(a1);
+        if (l && fshare_unmap(a, l)) return 0;   /* a shared file mapping another map still holds */
         if (l) { if (g_nmfree < 256) g_mfree[g_nmfree++] = (struct freereg){a, l};
                  else { extern unsigned long g_uc_unmap; g_uc_unmap++; uc_mem_unmap(g_uc, a, l); } }
         return 0;

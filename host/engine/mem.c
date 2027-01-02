@@ -213,6 +213,7 @@ void mem_reset(void) {
     REGLOCK_LOCK();
     for (int i = 0; i < g_nreg; i++) if (!g_reg[i].external) munmap(g_reg[i].host, g_reg[i].len);
     g_nreg = 0;
+    fshare_reset();
     REGLOCK_UNLOCK();
     g_nmfree = 0;
     if (g_pram) { munmap(g_pram, PRAM_SIZE); g_pram = NULL; }   /* shared phys RAM (external regs already dropped) */
@@ -358,8 +359,65 @@ static uint32_t mmap_bump(uint32_t l, uint32_t align) {
     uint32_t at = (g_mmap_next + align - 1) & ~(align - 1); g_mmap_next = at + l; return at;
 }
 
+/* MAP_SHARED maps of one file are one set of bytes. A file mapping is a copy here (pread), so
+   two maps of the same file saw each other's writes never: WebKit2 on the Samsung Orsay draws a
+   page into a shared-memory file, passes its fd to the UI side and that maps it, and read zeros
+   (a black screen). A shared map of a file region already mapped returns that same mapping,
+   counted, so only its last munmap frees it. */
+#ifndef _WIN32
+static struct fshare { uint64_t dev, ino, off; uint32_t len, addr; int refs; } g_fsh[64];
+static pthread_mutex_t g_fsh_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+static long fshare_find(int fd, uint64_t off, uint32_t len) {
+#ifndef _WIN32
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) return 0;
+    long r = 0;
+    pthread_mutex_lock(&g_fsh_lock);
+    for (int i = 0; i < 64; i++)
+        if (g_fsh[i].refs && g_fsh[i].dev == (uint64_t)st.st_dev && g_fsh[i].ino == (uint64_t)st.st_ino &&
+            g_fsh[i].off == off && g_fsh[i].len == len) { g_fsh[i].refs++; r = g_fsh[i].addr; break; }
+    pthread_mutex_unlock(&g_fsh_lock);
+    return r;
+#else
+    (void)fd; (void)off; (void)len; return 0;
+#endif
+}
+static void fshare_note(int fd, uint64_t off, uint32_t len, uint32_t addr) {
+#ifndef _WIN32
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) return;
+    pthread_mutex_lock(&g_fsh_lock);
+    for (int i = 0; i < 64; i++)
+        if (!g_fsh[i].refs) { g_fsh[i] = (struct fshare){ (uint64_t)st.st_dev, (uint64_t)st.st_ino, off, len, addr, 1 }; break; }
+    pthread_mutex_unlock(&g_fsh_lock);
+#else
+    (void)fd; (void)off; (void)len; (void)addr;
+#endif
+}
+/* munmap of [addr, addr+len): 1 if it is a shared file mapping still mapped elsewhere (keep it). */
+int fshare_unmap(uint32_t addr, uint32_t len) {
+#ifndef _WIN32
+    int keep = 0;
+    pthread_mutex_lock(&g_fsh_lock);
+    for (int i = 0; i < 64; i++)
+        if (g_fsh[i].refs && g_fsh[i].addr == addr && ALIGN_UP(g_fsh[i].len) == len) { keep = --g_fsh[i].refs > 0; break; }
+    pthread_mutex_unlock(&g_fsh_lock);
+    return keep;
+#else
+    (void)addr; (void)len; return 0;
+#endif
+}
+void fshare_reset(void) {
+#ifndef _WIN32
+    pthread_mutex_lock(&g_fsh_lock); memset(g_fsh, 0, sizeof g_fsh); pthread_mutex_unlock(&g_fsh_lock);
+#endif
+}
+
 /* unified mmap for old_mmap(90) and mmap2(192); file-backed reads via pread. */
 long do_mmap(uint32_t addr, uint32_t len, uint32_t flags, int fd, uint64_t off) {
+    const int fshared = !(flags & GMAP_ANON) && !(flags & GMAP_FIXED) && fd >= 0 && len && (flags & 0x0fu) == 1;   /* MAP_SHARED */
+    if (fshared) { long a = fshare_find(fd, off, len); if (a) return a; }
     uint32_t l = ALIGN_UP(len ? len : 1);
     uint32_t at = 0;
     if ((flags & GMAP_FIXED) && addr) {
@@ -417,6 +475,7 @@ long do_mmap(uint32_t addr, uint32_t len, uint32_t flags, int fd, uint64_t off) 
         if (n > 0) uc_mem_write(g_uc, at, tmp, n);
         free(tmp);
     }
+    if (fshared) fshare_note(fd, off, len, at);
     return at;
 }
 
