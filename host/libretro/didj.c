@@ -435,20 +435,13 @@ static int lex_x_cb(void *ud, const char *path, int type, const char *link,
     x->files++;
     return 0;
 }
-/* AppManager puts the ProgramFiles folder before a Flash program's path itself (LoadNewApp), and
-   only before a .swf: given the whole path, Jewel Train (loader.swf) was looked for at
-   /LF/Bulk/ProgramFiles//LF/Bulk/ProgramFiles/... and the LeapPad shut down. */
-static const char *lex_launch_fmt(const char *appso) {
-    size_t l = strlen(appso);
-    return l > 4 && !strcasecmp(appso + l - 4, ".swf") ? "%s/%s" : "/LF/Bulk/ProgramFiles/%s/%s";
-}
 int lex_unpack(const char *tar, const char *cache_root, char *out, size_t cap, char *launch, size_t lcap) {
     struct lex_meta m;
     memset(&m, 0, sizeof m);
     if (!lex_scan(tar, &m)) return 0;
     /* the game's program as the firmware sees it, which AppManager starts when given it on its command line */
     if (launch && lcap) {
-        if (m.pkg[0] && m.appso[0] && !strchr(m.appso, '/')) snprintf(launch, lcap, lex_launch_fmt(m.appso), m.pkg, m.appso);
+        if (m.pkg[0] && m.appso[0] && !strchr(m.appso, '/')) snprintf(launch, lcap, "/LF/Bulk/ProgramFiles/%s/%s", m.pkg, m.appso);
         else launch[0] = 0;
     }
     const char *base = strrchr(tar, '/');
@@ -599,7 +592,7 @@ int lex_cart_unpack(const char *img, const char *cache_root, char *out, size_t c
     if (!fat_open(&v, img)) return 0;
     if (!cart_game(&v, &g)) { fat_close(&v); return 0; }
     if (launch && lcap) {
-        if (g.m.appso[0] && !strchr(g.m.appso, '/')) snprintf(launch, lcap, lex_launch_fmt(g.m.appso), g.m.pkg, g.m.appso);
+        if (g.m.appso[0] && !strchr(g.m.appso, '/')) snprintf(launch, lcap, "/LF/Bulk/ProgramFiles/%s/%s", g.m.pkg, g.m.appso);
         else launch[0] = 0;
     }
     const char *base = strrchr(img, '/');
