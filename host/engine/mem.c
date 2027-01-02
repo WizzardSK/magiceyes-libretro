@@ -634,6 +634,17 @@ bool mem_invalid_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
                                       fprintf(stderr, " %08x", w); }
         fprintf(stderr, "\n");
     }
+    const char *fd = getenv("ME_FAULTDUMP");   /* diag: "addr:len" of guest memory dumped at the first fault */
+    if (fd && n == 1) {
+        uint32_t da = (uint32_t)strtoul(fd, NULL, 16), dl = 0x400; const char *c = strchr(fd, ':');
+        if (c) dl = (uint32_t)strtoul(c + 1, NULL, 16);
+        for (uint32_t o = 0; o < dl; o += 16) {
+            uint8_t b[16]; if (uc_mem_read(g_uc, da + o, b, 16) != UC_ERR_OK) continue;
+            char t[17]; for (int k = 0; k < 16; k++) t[k] = (b[k] >= 32 && b[k] < 127) ? (char)b[k] : '.'; t[16] = 0;
+            fprintf(stderr, "   dump %08x: %08x %08x %08x %08x  %s\n", da + o,
+                    *(uint32_t *)b, *(uint32_t *)(b + 4), *(uint32_t *)(b + 8), *(uint32_t *)(b + 12), t);
+        }
+    }
     map_region(ALIGN_DN(a), PAGE, UC_PROT_READ | UC_PROT_WRITE | UC_PROT_EXEC);
     return true;  /* retry the faulting access */
 }
