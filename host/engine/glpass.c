@@ -386,6 +386,34 @@ static void present(struct gsurf *s) {
             fprintf(stderr, "[glpass] swap: %d of %d pixels not black\n", lit, s->w * s->h);
         }
     }
+    if (g_orsay) {
+        /* The TV's Mali throws the depth and stencil buffers away at each swap (a tile GPU loads
+           them cleared), so a game need not clear them: Cyberbike never calls glClear, and on a
+           desktop GPU its depth buffer kept whatever was there first, every 3D draw failing the
+           depth test. Cleared here as the TV's would be, with the game's own state put back. */
+        void (*Clear)(unsigned) = fn("glClear");
+        void (*ClearDepthf)(float) = fn("glClearDepthf");
+        void (*ClearStencil)(int) = fn("glClearStencil");
+        void (*DepthMask)(unsigned char) = fn("glDepthMask");
+        void (*StencilMask)(unsigned) = fn("glStencilMask");
+        void (*GetFloatv)(unsigned, float *) = fn("glGetFloatv");
+        unsigned char (*IsEnabled)(unsigned) = fn("glIsEnabled");
+        void (*Disable)(unsigned) = fn("glDisable");
+        void (*Enable)(unsigned) = fn("glEnable");
+        if (Clear && ClearDepthf && ClearStencil && DepthMask && StencilMask && GetFloatv && IsEnabled && Disable && Enable) {
+            float dcv = 1; int scv = 0, dwm = 1, swm = -1;
+            GetFloatv(0x0B73, &dcv);        /* GL_DEPTH_CLEAR_VALUE */
+            GetIntegerv(0x0B91, &scv);      /* GL_STENCIL_CLEAR_VALUE */
+            GetIntegerv(0x0B72, &dwm);      /* GL_DEPTH_WRITEMASK */
+            GetIntegerv(0x0B98, &swm);      /* GL_STENCIL_WRITEMASK */
+            unsigned char sc = IsEnabled(0x0C11);   /* GL_SCISSOR_TEST */
+            if (sc) Disable(0x0C11);
+            ClearDepthf(1); ClearStencil(0); DepthMask(1); StencilMask(~0u);
+            Clear(0x00000100 | 0x00000400);  /* GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT */
+            ClearDepthf(dcv); ClearStencil(scv); DepthMask((unsigned char)(dwm != 0)); StencilMask((unsigned)swm);
+            if (sc) Enable(0x0C11);
+        }
+    }
     PixelStorei(0x0D05, pack);
     if (fbo && BindFramebuffer) BindFramebuffer(0x8D40, (unsigned)fbo);
 }
