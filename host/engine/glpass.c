@@ -675,7 +675,9 @@ long glp_syscall(uint32_t op, uint32_t argp) {
     uint32_t r;
     static long trace = -1;   /* ME_GLPASS_TRACE=<n>: log the first n calls with their argument words */
     if (trace < 0) { const char *t = getenv("ME_GLPASS_TRACE"); trace = t ? atol(t) : 0; }
-    if (trace > 0) {
+    static long trace_from = -1;   /* ME_GLPASS_TRACE_FROM=<frame>: the trace starts at that frame */
+    if (trace_from < 0) { const char *t = getenv("ME_GLPASS_TRACE_FROM"); trace_from = t ? atol(t) : 0; }
+    if (trace > 0 && (!trace_from || (g_shm && (long)g_shm->frame_seq >= trace_from))) {
         trace--;
         char line[256]; int k = snprintf(line, sizeof line, "[glpass] %s", op < GLP_NOPS ? glp_fname[op] : "egl");
         if (op >= GLP_NOPS) k += snprintf(line + k, sizeof line - (size_t)k, "#%u", op - EGLP_GetError);
@@ -727,6 +729,18 @@ long glp_syscall(uint32_t op, uint32_t argp) {
         else if (glp_special[op]) r = gl_special((int)op, fp, a);
         else if (!fp) r = 0;
         else r = glp_dispatch((int)op, fp, a);
+        static int errlog = -1;   /* ME_GLPASS_ERRLOG=<n>: the first n calls the host GL refused */
+        if (errlog < 0) { const char *t = getenv("ME_GLPASS_ERRLOG"); errlog = t ? atoi(t) : 0; }
+        if (errlog > 0 && op != GLP_glGetError && !t_emu) {
+            unsigned (*GetError)(void) = fn("glGetError");
+            unsigned e = GetError ? GetError() : 0;
+            if (e) {
+                errlog--;
+                char line[256]; int k = snprintf(line, sizeof line, "[glpass] error %x after %s", e, glp_fname[op]);
+                for (int i = 0; i < n && i < 10 && k < 220; i++) k += snprintf(line + k, sizeof line - (size_t)k, " %x", a[i]);
+                fprintf(stderr, "%s (frame %u)\n", line, g_shm ? g_shm->frame_seq : 0);
+            }
+        }
         /* a helper context's uploads are seen by the drawing context only once flushed */
         if (t_helper && t_ctx && (op == GLP_glTexImage2D || op == GLP_glTexSubImage2D ||
                                   op == GLP_glCompressedTexImage2D || op == GLP_glCompressedTexSubImage2D ||
