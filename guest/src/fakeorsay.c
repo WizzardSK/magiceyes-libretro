@@ -91,6 +91,66 @@ void _ZN25GPlayerGestureRecognition21IGPGestureRecognition15ReleaseInstanceEv(vo
 #include <stdarg.h>
 int vd_vprintf(const char *fmt, va_list ap) { return vfprintf(stderr, fmt, ap); }
 int vd_printf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(stderr, fmt, ap); va_end(ap); return r; }
+/* What the TV's firmware has loaded for the Unity games' player (thegame.so): OpenSSL's SHA-1
+   (a real one, in OpenSSL's 96-byte SHA_CTX), and libcurl and certificate checks for a TV
+   with no network: every transfer fails to connect. */
+typedef struct { unsigned h[5]; unsigned long long len; unsigned char buf[64]; unsigned num; } orsay_sha1;
+static void sha1_block(orsay_sha1 *c, const unsigned char *p) {
+    unsigned w[80], a = c->h[0], b = c->h[1], cc = c->h[2], d = c->h[3], e = c->h[4];
+    for (int i = 0; i < 16; i++) w[i] = (unsigned)p[i * 4] << 24 | p[i * 4 + 1] << 16 | p[i * 4 + 2] << 8 | p[i * 4 + 3];
+    for (int i = 16; i < 80; i++) { unsigned t = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = t << 1 | t >> 31; }
+    for (int i = 0; i < 80; i++) {
+        unsigned f, k;
+        if (i < 20) { f = (b & cc) | (~b & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ cc ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) { f = (b & cc) | (b & d) | (cc & d); k = 0x8F1BBCDC; }
+        else { f = b ^ cc ^ d; k = 0xCA62C1D6; }
+        unsigned t = (a << 5 | a >> 27) + f + e + k + w[i];
+        e = d; d = cc; cc = b << 30 | b >> 2; b = a; a = t;
+    }
+    c->h[0] += a; c->h[1] += b; c->h[2] += cc; c->h[3] += d; c->h[4] += e;
+}
+int SHA1_Init(orsay_sha1 *c) {
+    static const unsigned h0[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
+    memcpy(c->h, h0, sizeof h0); c->len = 0; c->num = 0; return 1;
+}
+int SHA1_Update(orsay_sha1 *c, const void *data, size_t n) {
+    const unsigned char *p = data;
+    c->len += n;
+    while (n) {
+        size_t k = 64 - c->num < n ? 64 - c->num : n;
+        memcpy(c->buf + c->num, p, k); c->num += k; p += k; n -= k;
+        if (c->num == 64) { sha1_block(c, c->buf); c->num = 0; }
+    }
+    return 1;
+}
+int SHA1_Final(unsigned char *md, orsay_sha1 *c) {
+    unsigned long long bits = c->len * 8;
+    unsigned char pad = 0x80, z = 0, l[8];
+    SHA1_Update(c, &pad, 1);
+    while (c->num != 56) SHA1_Update(c, &z, 1);
+    for (int i = 0; i < 8; i++) l[i] = (unsigned char)(bits >> (56 - 8 * i));
+    SHA1_Update(c, l, 8);
+    for (int i = 0; i < 20; i++) md[i] = (unsigned char)(c->h[i / 4] >> (24 - 8 * (i % 4)));
+    return 1;
+}
+struct curl_slist { char *data; struct curl_slist *next; };
+void *curl_easy_init(void) { return calloc(1, 64); }
+int curl_easy_setopt(void *h, int opt, ...) { (void)h; (void)opt; return 0; }
+int curl_easy_perform(void *h) { (void)h; return 7; }   /* CURLE_COULDNT_CONNECT */
+void curl_easy_cleanup(void *h) { free(h); }
+struct curl_slist *curl_slist_append(struct curl_slist *l, const char *s) {
+    struct curl_slist *n = calloc(1, sizeof *n);
+    if (!n) return l;
+    n->data = strdup(s ? s : "");
+    if (!l) return n;
+    struct curl_slist *t = l; while (t->next) t = t->next; t->next = n; return l;
+}
+void curl_slist_free_all(struct curl_slist *l) { while (l) { struct curl_slist *n = l->next; free(l->data); free(l); l = n; } }
+void SSL_CTX_set_cert_verify_callback(void *ctx, void *cb, void *arg) { (void)ctx; (void)cb; (void)arg; }
+void X509_STORE_CTX_set_time(void *ctx, unsigned long flags, long t) { (void)ctx; (void)flags; (void)t; }
+int X509_verify_cert(void *ctx) { (void)ctx; return 0; }
+const char *X509_verify_cert_error_string(long n) { (void)n; return "certificate not verified"; }
 /* Get_GPlayer_Platform_Version() / Set_USE_GP_Pfm_VER(unsigned) */
 unsigned _Z28Get_GPlayer_Platform_Versionv(void) { return 1001; }
 void _Z18Set_USE_GP_Pfm_VERj(unsigned v) { (void)v; }
