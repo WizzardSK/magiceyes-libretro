@@ -1,6 +1,6 @@
 /* The TV's exeDSP drives its browser (WidgetEngine) through a Thrift service,
    WECommon.execute(cmd, a1, a2, a3, int, int), on a TCP listener. ME_WE_CMD =
-   "cmd|a1|a2|a3;cmd|a1..." is sent one call at a time, as if exeDSP had connected:
+   "cmd|a1|a2|a3|i1|i2;cmd|a1..." is sent one call at a time, as if exeDSP had connected:
    each accept() on a listening socket gets a peer holding the next call
    (TBinaryProtocol, unframed). createApplication|name makes an application from
    WE_DEFAULT_PATH/application.info, showApplication|name shows it. */
@@ -43,7 +43,12 @@ long wecmd_accept(void) {
         n = putstr(b, n, p, len);
         p = q ? q + 1 : p + len;
     }
-    for (int id = 5; id <= 6; id++) { b[n++] = 8; b[n++] = 0; b[n++] = (uint8_t)id; n = put32(b, n, 0); }
+    for (int id = 5; id <= 6; id++) {                     /* two ints (resizeTo's width and height) */
+        long v = p < pe ? strtol(p, NULL, 10) : 0;
+        const char *q = p < pe ? memchr(p, '|', (size_t)(pe - p)) : NULL;
+        p = q ? q + 1 : pe;
+        b[n++] = 8; b[n++] = 0; b[n++] = (uint8_t)id; n = put32(b, n, (uint32_t)v);
+    }
     b[n++] = 0;                                           /* end of the arguments */
     if (g_trace) fprintf(stderr, "  [wecmd] execute %.*s (%zu bytes)\n", (int)clen, call, n);
     int fd = dbus_peer(b, n);
