@@ -541,11 +541,11 @@ long dev_mmap(int type, uint32_t addr, uint32_t len, uint32_t flags, uint32_t ph
            address and size of the buffer it renders into, which the TV's compositor shows. All
            zero here made that a mapping of nothing and the browser drew nowhere: hand it a
            1280x720 buffer of our own, which the X server's present then shows. */
-        if (g_device == 3 && phys == 0x303e0000u && len >= 0x842c) {   /* the launcher script runs it without MAGICEYES_DEVICE=orsay */
+        if (phys == 0x303e0000u && len == 0x11000) {   /* only the WidgetEngine maps this; its launcher script names no device */
             uint32_t pa = ORSAY_PLANE_PHYS, pl = ORSAY_PLANE_LEN;
             uc_mem_write(g_uc, at + 0x8420, &pa, 4); uc_mem_write(g_uc, at + 0x8428, &pl, 4);
         }
-        if (g_device == 3 && phys == ORSAY_PLANE_PHYS && len) { g_orsay_plane = at; g_orsay_plane_len = len; }
+        if (phys == ORSAY_PLANE_PHYS && len) { g_orsay_plane = at; g_orsay_plane_len = len; }
         /* Default MLC scanout: a GP2X title that maps upper RAM over GP2X_FB0_PHYS and never
            opens fbdev nor writes OADR/EADR is drawing straight to the boot-time scanout address
            (minlib single-buffer). Present from there until something more specific — an fbdev
