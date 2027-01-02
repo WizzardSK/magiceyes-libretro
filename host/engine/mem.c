@@ -14,8 +14,19 @@ unsigned long g_uc_newmap = 0, g_uc_unmap = 0;   /* diag: JIT-flush triggers (ne
 /* external=1: host backing is owned elsewhere (the shm framebuffer is the engine's g_shm,
    shared with the viewer) -> map it into every uc but NEVER munmap it on mem_reset. */
 struct gregion { uint32_t addr, len; int perms; void *host; int external; };
-static struct gregion g_reg[2048];
-static int g_nreg = 0;
+/* Grown as needed: nothing leaves it before mem_reset (an munmap keeps the host backing), and
+   the Samsung Orsay's Extreme Hangman filled a fixed 2048 ("registry full"), after which the
+   other threads' CPUs did not see its new memory. Only ever touched under g_reg_lock. */
+static struct gregion *g_reg;
+static int g_nreg = 0, g_reg_cap = 0;
+static int reg_room(void) {
+    if (g_nreg < g_reg_cap) return 1;
+    int cap = g_reg_cap ? g_reg_cap * 2 : 2048;
+    struct gregion *n = realloc(g_reg, (size_t)cap * sizeof *n);
+    if (!n) return 0;
+    g_reg = n; g_reg_cap = cap;
+    return 1;
+}
 static pthread_mutex_t g_reg_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Per-thread "I hold g_reg_lock" flag so the crash guard can release it if a host fault hits a
    guest thread mid-region-op (read_guest's memcpy, ensure_mapped's uc_mem_map_ptr, pram_map)
@@ -58,7 +69,7 @@ void ensure_mapped(uc_engine *u, uint32_t addr, uint32_t size, int perms) {
             uc_err e = uc_mem_map_ptr(u, p, len, perms, host);
             if (e && e != UC_ERR_MAP) die("uc_mem_map_ptr", e);
             g_uc_newmap++;   /* diag: a new uc mapping flushes Unicorn's JIT translation cache */
-            if (g_nreg < (int)(sizeof g_reg / sizeof g_reg[0]))
+            if (reg_room())
                 g_reg[g_nreg++] = (struct gregion){p, len, perms, host, 0};
             else {   /* the other guest threads' CPUs will not see this range */
                 static int warned;
@@ -228,7 +239,7 @@ void mem_register_external(uint32_t guest, uint32_t len, void *host) {
     if (!find_region(guest)) {
         uc_err e = uc_mem_map_ptr(g_uc, guest, l, UC_PROT_READ | UC_PROT_WRITE, host);
         if (e && e != UC_ERR_MAP) die("uc_mem_map_ptr external", e);
-        if (g_nreg < (int)(sizeof g_reg / sizeof g_reg[0]))
+        if (reg_room())
             g_reg[g_nreg++] = (struct gregion){guest, l, UC_PROT_READ | UC_PROT_WRITE, host, 1};
     }
     REGLOCK_UNLOCK();
@@ -311,7 +322,7 @@ long pram_map(uint32_t phys, uint32_t len, uint32_t hint) {
     REGLOCK_LOCK();
     uc_err e = uc_mem_map_ptr(g_uc, at, l, perms, host);
     if (e && e != UC_ERR_MAP) die("pram map", e);
-    if (g_nreg < (int)(sizeof g_reg / sizeof g_reg[0]))
+    if (reg_room())
         g_reg[g_nreg++] = (struct gregion){at, l, perms, host, 1};   /* external: shared, never freed here */
     REGLOCK_UNLOCK();
     return at;
@@ -850,7 +861,7 @@ int mem_state_index(struct sbuf *b) {
 static int reg_add_raw(uint32_t addr, uint32_t len, int perms, void *host, int external) {
     int ok = 0;
     REGLOCK_LOCK();
-    if (g_nreg < (int)(sizeof g_reg / sizeof g_reg[0])) {
+    if (reg_room()) {
         g_reg[g_nreg++] = (struct gregion){addr, len, perms, host, external};
         ok = 1;
     }
@@ -860,7 +871,7 @@ static int reg_add_raw(uint32_t addr, uint32_t len, int perms, void *host, int e
 
 int mem_state_rebuild(struct scur *c) {
     uint32_t n = sc_u32(c);
-    if (c->failed || n > sizeof g_reg / sizeof g_reg[0]) return -1;
+    if (c->failed || n > (1u << 20)) return -1;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t addr = sc_u32(c), len = sc_u32(c);
         int perms = (int)sc_u32(c), kind = (int)sc_u32(c);
