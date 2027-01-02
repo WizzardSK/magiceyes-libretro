@@ -9,6 +9,7 @@
 #else
 #define ME_MKDIR(p) mkdir(p, 0777)
 #include <poll.h>     /* pipe2's host pipes in poll/select */
+#include <sys/socket.h>   /* socketpair's host sockets: send/recv/sendmsg/recvmsg */
 #endif
 #include <dirent.h>   /* portable directory enumeration (Linux + MinGW-w64) for getdents */
 #include "glcmd.h"     /* GL render-offload syscall numbers + descriptor */
@@ -1465,6 +1466,96 @@ static int pipefd_ready(int fd, short ev) {
     (void)fd; (void)ev; return 0;
 #endif
 }
+
+#ifndef _WIN32
+/* socketpair(AF_UNIX) is a real host pair in the guest band, a pipe to read/write/poll (g_ispipe).
+   send/recv/sendmsg/recvmsg on it go to the host, the 32-bit msghdr and cmsgs translated
+   (SCM_RIGHTS passes the fd numbers as they are: guest and host share them in the band). The TV
+   browser's WebKit2 talks to its web process over one; a socketpair that only returned 0 left it
+   without a drawing area (BEViewSetSize on NULL). A read blocks like a pipe's unless the guest
+   asked otherwise (O_NONBLOCK, MSG_DONTWAIT). */
+static int sock_would_block(int fd, uint32_t gflags) {
+    return errno == EAGAIN && !(g_ispipe[fd] & 2) && !(gflags & 0x40) && !g_exit && !g_shutdown;
+}
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#ifndef MSG_CMSG_CLOEXEC
+#define MSG_CMSG_CLOEXEC 0
+#endif
+static int sock_host_flags(uint32_t g) { return MSG_DONTWAIT | MSG_NOSIGNAL | (g & (MSG_PEEK | MSG_TRUNC | MSG_WAITALL)); }
+static long pipesock_msg(int fd, uint32_t gmh, int recv) {
+    uint32_t mh[7]; uc_mem_read(g_uc, gmh, mh, sizeof mh);   /* name, namelen, iov, iovlen, control, controllen, flags */
+    uint32_t n = mh[3] > 64 ? 64 : mh[3];
+    struct iovec iov[64]; uint32_t gio[64][2];
+    for (uint32_t i = 0; i < n; i++) {
+        uc_mem_read(g_uc, mh[2] + i * 8, gio[i], 8);
+        iov[i].iov_len = gio[i][1];
+        iov[i].iov_base = malloc(gio[i][1] ? gio[i][1] : 1);
+        if (!recv && gio[i][1]) uc_mem_read(g_uc, gio[i][0], iov[i].iov_base, gio[i][1]);
+    }
+    size_t hcl = mh[5] ? (size_t)mh[5] * 2 + 64 : 0;
+    uint8_t *hc = hcl ? calloc(1, hcl) : NULL;
+    struct msghdr m; memset(&m, 0, sizeof m);
+    m.msg_iov = iov; m.msg_iovlen = n;
+    if (!recv && hc) {                                    /* the guest's cmsgs, 32-bit, into host ones */
+        uint8_t *gc = malloc(mh[5]); uc_mem_read(g_uc, mh[4], gc, mh[5]);
+        size_t ho = 0;
+        for (uint32_t go = 0; go + 12 <= mh[5];) {
+            uint32_t len, lvl, typ; memcpy(&len, gc + go, 4); memcpy(&lvl, gc + go + 4, 4); memcpy(&typ, gc + go + 8, 4);
+            if (len < 12 || go + len > mh[5]) break;
+            struct cmsghdr *c = (struct cmsghdr *)(hc + ho);
+            c->cmsg_len = CMSG_LEN(len - 12); c->cmsg_level = (int)lvl; c->cmsg_type = (int)typ;
+            memcpy(CMSG_DATA(c), gc + go + 12, len - 12);
+            ho += CMSG_SPACE(len - 12); go += (len + 3) & ~3u;
+        }
+        free(gc);
+        m.msg_control = hc; m.msg_controllen = ho;
+    } else if (hc) { m.msg_control = hc; m.msg_controllen = hcl; }
+    long r;
+    for (;;) {
+        r = recv ? recvmsg(fd, &m, sock_host_flags(mh[6]) | MSG_CMSG_CLOEXEC) : sendmsg(fd, &m, sock_host_flags(mh[6]));
+        if (r >= 0 || !sock_would_block(fd, mh[6])) break;
+        BIGLOCK_UNLOCK(); me_guest_usleep(2000); BIGLOCK_LOCK();
+        if (recv && hc) m.msg_controllen = hcl;
+    }
+    if (r < 0) r = -errno;
+    if (recv && r >= 0) {
+        long left = r;
+        for (uint32_t i = 0; i < n && left > 0; i++) {
+            size_t k = (size_t)left < iov[i].iov_len ? (size_t)left : iov[i].iov_len;
+            uc_mem_write(g_uc, gio[i][0], iov[i].iov_base, k); left -= (long)k;
+        }
+        uint32_t go = 0;                                  /* host cmsgs back into 32-bit ones */
+        if (hc) for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+            uint32_t dl = (uint32_t)(c->cmsg_len - CMSG_LEN(0)), len = 12 + dl;
+            if (go + len > mh[5]) { mh[6] |= MSG_CTRUNC; break; }
+            uint32_t h3[3] = { len, (uint32_t)c->cmsg_level, (uint32_t)c->cmsg_type };
+            uc_mem_write(g_uc, mh[4] + go, h3, 12);
+            uc_mem_write(g_uc, mh[4] + go + 12, CMSG_DATA(c), dl);
+            go += (len + 3) & ~3u;
+        }
+        uint32_t fl = (uint32_t)m.msg_flags & (MSG_TRUNC | MSG_CTRUNC);
+        uc_mem_write(g_uc, gmh + 20, &go, 4); uc_mem_write(g_uc, gmh + 24, &fl, 4);
+    }
+    for (uint32_t i = 0; i < n; i++) free(iov[i].iov_base);
+    free(hc);
+    return r;
+}
+static long pipesock_io(int fd, uint32_t buf, uint32_t len, uint32_t gflags, int rd) {
+    uint8_t *t = malloc(len ? len : 1);
+    if (!rd && len) uc_mem_read(g_uc, buf, t, len);
+    long r;
+    for (;;) {
+        r = rd ? recv(fd, t, len, sock_host_flags(gflags)) : send(fd, t, len, sock_host_flags(gflags));
+        if (r >= 0 || !sock_would_block(fd, gflags)) break;
+        BIGLOCK_UNLOCK(); me_guest_usleep(2000); BIGLOCK_LOCK();
+    }
+    if (rd && r > 0) uc_mem_write(g_uc, buf, t, (size_t)r);
+    free(t);
+    return r < 0 ? -errno : r;
+}
+#endif
 
 /* fopen() whose underlying descriptor is parked out of the guest fd range (see above). The
    engine's own long-lived diagnostic sinks (ME_LOGFILE, ME_AUDIO_DUMP) open before any game
@@ -3327,6 +3418,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             return tot;
         }
         /* fall through: other sockets */
+#ifndef _WIN32
+        if (pipefd_is((int)a0))
+            return nr == 296 ? pipesock_msg((int)a0, a1, 0) : pipesock_io((int)a0, a1, a2, a3, 0);
+#endif
         if ((int)a0 == FAKESOCK_FD && g_nl_open) {   /* a netlink request: keep its sequence number */
             uint32_t hdr[4] = { 0 }, buf = a1;
             if (nr == 296) { uint32_t mh[7], io[2]; uc_mem_read(g_uc, a1, mh, sizeof mh);
@@ -3360,6 +3455,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uint32_t z = 0; uc_mem_write(g_uc, a1 + 20, &z, 4); uc_mem_write(g_uc, a1 + 24, &z, 4);   /* no control data, no flags */
             return tot;
         }
+#ifndef _WIN32
+        if (pipefd_is((int)a0))
+            return nr == 297 ? pipesock_msg((int)a0, a1, 1) : pipesock_io((int)a0, a1, a2, a3, 1);
+#endif
         /* A netlink dump (glibc getifaddrs/if_nameindex, N900 Angry Birds) reads until NLMSG_DONE:
            a read that gives 0 made it spin forever. The answer is "no interfaces". */
         if ((int)a0 == FAKESOCK_FD && g_nl_open && nr == 297) {
@@ -3387,7 +3486,23 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
         long fd = (int)a0 == FAKESOCK_FD ? wecmd_accept() : -1;
         return fd >= 0 ? fd : LERR(EAGAIN);
     }
-    case 286: case 287: case 288: case 295: return 0; /* getsockname/getpeername/socketpair/getsockopt */
+    case 288:                                        /* socketpair: AF_UNIX ones are real (pipesock_msg) */
+#ifndef _WIN32
+        if (a0 == 1) {
+            int p[2]; if (socketpair(AF_UNIX, (int)(a1 & 0xf), 0, p) < 0) return LERR(errno);
+            for (int k = 0; k < 2; k++) {
+                p[k] = guest_fd_band(p[k]);
+                fcntl(p[k], F_SETFL, fcntl(p[k], F_GETFL) | O_NONBLOCK);
+                fcntl(p[k], F_SETFD, FD_CLOEXEC);
+                if (p[k] < ME_FD_GUEST_END) g_ispipe[p[k]] = 1 | ((a1 & 04000) ? 2 : 0);
+                hostfd_track_path(p[k], 1u, NULL);
+            }
+            uint32_t fds[2] = { (uint32_t)p[0], (uint32_t)p[1] };
+            uc_mem_write(g_uc, a3, fds, 8); return 0;
+        }
+#endif
+        return 0;
+    case 286: case 287: case 295: return 0;          /* getsockname/getpeername/getsockopt */
     case 293: return 0;                              /* shutdown */
     case 113:  /* OABI sys_syscall: indirect syscall(nr, ...) -- args shift left one */
         return sys_dispatch(a0, a1, a2, a3, a4, a5, 0);
