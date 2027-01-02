@@ -158,7 +158,7 @@ int ow_prepare(const char *zip, const char *cache_root, char *dir, size_t cap, u
 /* ---- the child: WebKitGTK ---------------------------------------------------------------- */
 typedef void *gp;
 static struct {
-    void (*gtk_init)(void);
+    int (*gtk_init_check)(void);
     gp (*gtk_window_new)(void);
     void (*gtk_window_set_child)(gp, gp);
     void (*gtk_window_set_default_size)(gp, int, int);
@@ -228,7 +228,7 @@ static void child_main(void) {
     void *h = dlopen("libwebkitgtk-6.0.so.4", RTLD_NOW | RTLD_GLOBAL);
     if (!h) child_fail("WebKitGTK 6.0 (libwebkitgtk-6.0.so.4) is not installed");
 #define R(n) do { *(void **)&W.n = dlsym(RTLD_DEFAULT, #n); if (!W.n) child_fail("WebKitGTK lacks " #n); } while (0)
-    R(gtk_init); R(gtk_window_new); R(gtk_window_set_child); R(gtk_window_set_default_size);
+    R(gtk_init_check); R(gtk_window_new); R(gtk_window_set_child); R(gtk_window_set_default_size);
     R(gtk_widget_set_size_request); R(gtk_widget_realize); R(webkit_web_view_new);
     R(webkit_web_view_get_settings); R(webkit_web_view_get_user_content_manager); R(webkit_web_view_load_uri);
     R(webkit_web_view_get_snapshot); R(webkit_web_view_get_snapshot_finish); R(webkit_web_view_evaluate_javascript);
@@ -239,7 +239,7 @@ static void child_main(void) {
     R(g_main_context_iteration); R(gdk_texture_get_width); R(gdk_texture_get_height); R(gdk_texture_download);
     R(g_object_unref); R(g_filename_to_uri);
 #undef R
-    W.gtk_init();
+    if (!W.gtk_init_check()) child_fail("the browser has no display to open (neither WAYLAND_DISPLAY nor DISPLAY works)");
     c_buf = malloc(4096u * 4096u * 4u);
     if (!c_buf) child_fail("out of memory");
     gp win = W.gtk_window_new();
