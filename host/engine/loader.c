@@ -48,7 +48,8 @@ static void note_env_assign(const char *tok) {
                                         "M_FORCE_LOCAL_THEME=",           /* MeeGo Qt Components */
                                         "QWS_DISPLAY=",                   /* Zaurus Qt/Embedded (the screen's DPI) */
                                         "DISPLAY=",                       /* X clients: our server (xserver.c) */
-                                        "WE_", "MAPLE_" };                /* the TV browser's folders (Samsung Orsay) */
+                                        "WE_", "MAPLE_",                  /* the TV browser's folders (Samsung Orsay) */
+                                        "FONTCONFIG_FILE=" };
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
         size_t n = strlen(vars[i]);
         if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;
