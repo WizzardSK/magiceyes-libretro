@@ -139,7 +139,10 @@ static void error(struct x11c *c, uint8_t code, uint32_t bad, uint8_t major) {
     b[0] = 0; b[1] = code; w16(b + 2, c->seq); w32(b + 4, bad); b[10] = major;
     put(b, 32);
 }
-static void event(struct x11c *c, uint8_t *b) { w16(b + 2, c->seq); put(b, 32); }
+static void event(struct x11c *c, uint8_t *b) {
+    w16(b + 2, c->seq); put(b, 32);
+    if (getenv("ME_X11LOG")) fprintf(stderr, "  [x11] event %u to %08x\n", b[0] & 0x7f, r32(b + 4));
+}
 
 static void send_expose(struct x11c *c, struct res *w) {
     if (!(w->evmask & (1u << 15))) return;     /* ExposureMask */
@@ -352,7 +355,9 @@ static void input(struct x11c *c) {
 static void request(struct x11c *c, const uint8_t *q, size_t len) {
     uint8_t op = q[0], d1 = q[1];
     uint8_t b[32]; memset(b, 0, sizeof b);
-    if (g_trace > 1) fprintf(stderr, "  [x11] req %u (%zu bytes) seq %u\n", op, len, c->seq);
+    static int xlog = -1;   /* ME_X11LOG=1: every request */
+    if (xlog < 0) xlog = getenv("ME_X11LOG") ? 1 : 0;
+    if (xlog) fprintf(stderr, "  [x11] req %u.%u (%zu bytes) seq %u: %08x %08x\n", op, d1, len, c->seq, len >= 8 ? r32(q + 4) : 0, len >= 12 ? r32(q + 8) : 0);
     switch (op) {
     case 1: {   /* CreateWindow */
         uint32_t wid = r32(q + 4), parent = r32(q + 8);
