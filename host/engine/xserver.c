@@ -55,6 +55,8 @@ static struct res g_res[MAXRES];
 static char *g_atoms[MAXATOM];
 static int g_natoms;
 static uint32_t *g_screen;
+static uint32_t g_sel[64][2];   /* selection, owner */
+static int g_nsel;
 
 static const char *predef[] = { NULL, "PRIMARY", "SECONDARY", "ARC", "ATOM", "BITMAP", "CARDINAL",
     "COLORMAP", "CURSOR", "CUT_BUFFER0", "CUT_BUFFER1", "CUT_BUFFER2", "CUT_BUFFER3", "CUT_BUFFER4",
@@ -516,6 +518,25 @@ static void request(struct x11c *c, const uint8_t *q, size_t len) {
         w16(b + 8, (uint16_t)n); reply(c, b, at, (size_t)n * 4);
         break;
     }
+    case 22: {   /* SetSelectionOwner */
+        uint32_t sel = r32(q + 8), own = r32(q + 4);
+        int i; for (i = 0; i < g_nsel && g_sel[i][0] != sel; i++) {}
+        if (i == g_nsel && g_nsel < 64) g_nsel++;
+        if (i < 64) { g_sel[i][0] = sel; g_sel[i][1] = own; }
+        break;
+    }
+    case 23: {   /* GetSelectionOwner */
+        uint32_t sel = r32(q + 4), own = 0;
+        for (int i = 0; i < g_nsel; i++) if (g_sel[i][0] == sel) own = g_sel[i][1];
+        w32(b + 8, own); reply(c, b, NULL, 0);
+        break;
+    }
+    case 24: {   /* ConvertSelection: nobody has it, SelectionNotify with property None */
+        uint8_t e[32] = { 0 }; e[0] = 31;
+        w32(e + 4, r32(q + 16)); w32(e + 8, r32(q + 4)); w32(e + 12, r32(q + 8)); w32(e + 16, r32(q + 12)); w32(e + 20, 0);
+        event(c, e);
+        break;
+    }
     case 25: {   /* SendEvent: to the window, as if the server sent it */
         uint8_t e[32]; memcpy(e, q + 12, 32); e[0] |= 0x80;
         event(c, e);
@@ -764,5 +785,5 @@ void x11_poll(struct x11c *c, void (*putf)(void *, const void *, size_t), void *
 void x11_reset(void) {
     for (int i = 0; i < MAXRES; i++) res_free(&g_res[i]);
     for (int i = 1; i < g_natoms; i++) { free(g_atoms[i]); g_atoms[i] = NULL; }
-    g_natoms = 0;
+    g_natoms = 0; g_nsel = 0;
 }
