@@ -47,14 +47,18 @@ static void note_env_assign(const char *tok) {
                                         "PYTHONHOME=", "PYTHONPATH=",     /* GP2X Python games */
                                         "M_FORCE_LOCAL_THEME=",           /* MeeGo Qt Components */
                                         "QWS_DISPLAY=",                   /* Zaurus Qt/Embedded (the screen's DPI) */
-                                        "DISPLAY=" };                     /* X clients: our server (xserver.c) */
+                                        "DISPLAY=",                       /* X clients: our server (xserver.c) */
+                                        "WE_", "MAPLE_" };                /* the TV browser's folders (Samsung Orsay) */
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
         size_t n = strlen(vars[i]);
         if (strncmp(tok, vars[i], n) || !tok[n] || strchr(tok, '$')) continue;
+        const char *eq = strchr(tok, '=');
+        if (!eq) return;
+        n = (size_t)(eq - tok) + 1;   /* the variable's own name: a prefix entry covers many */
         size_t used = 0;   /* drop an earlier value of the same variable, then append */
         char *p = g_script_env;
         while (*p) { size_t l = strlen(p) + 1;
-                     if (!strncmp(p, vars[i], n)) memmove(p, p + l, sizeof g_script_env - (size_t)(p - g_script_env) - l);
+                     if (!strncmp(p, tok, n)) memmove(p, p + l, sizeof g_script_env - (size_t)(p - g_script_env) - l);
                      else { p += l; } }
         used = (size_t)(p - g_script_env);
         if (used + strlen(tok) + 2 <= sizeof g_script_env) { memcpy(p, tok, strlen(tok) + 1); p[strlen(tok) + 1] = 0; }
