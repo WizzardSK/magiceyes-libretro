@@ -414,7 +414,15 @@ void fshare_dump(const char *prefix) {
         if (!g_fsh[i].refs) continue;
         char fn[512]; snprintf(fn, sizeof fn, "%s-%08x-%x.bin", prefix, g_fsh[i].addr, g_fsh[i].len);
         uint8_t *b = malloc(g_fsh[i].len); FILE *f = fopen(fn, "wb");
-        if (b && f && uc_mem_read(g_uc, g_fsh[i].addr, b, g_fsh[i].len) == UC_ERR_OK) fwrite(b, 1, g_fsh[i].len, f);
+        if (b && f) {   /* from the registry's host backing, page by page: no uc needed */
+            uint32_t got = 0;
+            for (uint32_t o = 0; o < g_fsh[i].len; o += PAGE) {
+                void *hp = guest_to_host(g_fsh[i].addr + o); uint32_t n = g_fsh[i].len - o < PAGE ? g_fsh[i].len - o : PAGE;
+                if (hp) { memcpy(b + o, hp, n); got += n; } else memset(b + o, 0, n);
+            }
+            fwrite(b, 1, g_fsh[i].len, f);
+            fprintf(stderr, "fshare %08x: %u of %u bytes backed\n", g_fsh[i].addr, got, g_fsh[i].len);
+        }
         if (f) fclose(f);
         free(b);
         fprintf(stderr, "fshare %08x+%x refs %d -> %s\n", g_fsh[i].addr, g_fsh[i].len, g_fsh[i].refs, fn);
