@@ -1754,6 +1754,7 @@ static int      g_alarm_tid = 0;
 
 /* the fake socket was last opened as AF_NETLINK; a dump request is waiting for its NLMSG_DONE */
 static int g_nl_open, g_nl_pending;
+static int g_sock_dgram;   /* the last fake socket is an internet datagram one: its reads have nothing yet */
 static uint32_t g_nl_seq;
 
 static __thread int g_ipc_direct;   /* the direct semctl/shmat calls (see case 300) */
@@ -3299,6 +3300,7 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
     case 281: /* socket: AF_UNIX stream ones may be D-Bus connections (dbus.c) */
         if (a0 == 1 && (a1 & 0xf) == 1) return dbus_socket();
         g_nl_open = a0 == 16; g_nl_pending = 0;     /* AF_NETLINK: see recvmsg below */
+        g_sock_dgram = (a0 == 2 || a0 == 10) && (a1 & 0xf) == 2;
         return FAKESOCK_FD;
     case 283:                                        /* connect */
         if (dbus_is_fd((int)a0)) {
@@ -3376,6 +3378,10 @@ long sys_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2,
             uint32_t z = 0; uc_mem_write(g_uc, a1 + 20, &z, 4); uc_mem_write(g_uc, a1 + 24, &z, 4);
             return (long)sizeof done;
         }
+        /* UDP: 0 is an empty datagram, not "nothing". Orsay MONOPOLY's network check read it over
+           and over and never left its loading screen; with no answer it gives up, as on a TV
+           without a network */
+        if ((int)a0 == FAKESOCK_FD && g_sock_dgram) return LERR(EAGAIN);
         return 0;                                    /* nothing */
     case 285: case 366: {                            /* accept/accept4: no peer, unless exeDSP's call to the TV browser waits (wecmd.c) */
         long fd = (int)a0 == FAKESOCK_FD ? wecmd_accept() : -1;
