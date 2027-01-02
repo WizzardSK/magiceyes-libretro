@@ -239,7 +239,11 @@ long input_read(int fd, uint32_t gbuf, uint32_t n) {
             /* pressed and released since the last report: report the press now, the release on
                the next read (the game polls slower than the tap; Jewel Train missed taps) */
             uint32_t taps = g_shm ? g_shm->touch_taps : 0;
-            if (!down && !g_inp[s].last_tdown && taps != g_inp[s].last_taps) down = 1;
+            if (!down && !g_inp[s].last_tdown && taps != g_inp[s].last_taps) {
+                down = 1; sx = g_shm->tap_x; sy = g_shm->tap_y;   /* where it was pressed */
+            } else if (!down && g_inp[s].last_tdown) {
+                sx = g_inp[s].last_tx; sy = g_inp[s].last_ty;      /* the pen lifts where it was */
+            }
             g_inp[s].last_taps = taps;
             uint8_t *q = g_inp[s].tq; uint32_t off = 0;
             int rx, ry; cal_raw(sx, sy, &rx, &ry);

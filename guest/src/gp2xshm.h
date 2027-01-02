@@ -74,6 +74,7 @@ typedef struct {
        A tap shorter than a game's input-read interval goes down and up between two reads; the
        engine compares this with the count it has reported and still delivers the press. */
     volatile uint32_t touch_taps;
+    volatile int16_t  tap_x, tap_y;     /* where the last of those presses was */
 } gp2x_shm_t;
 
 #endif /* GP2XSHM_H */
