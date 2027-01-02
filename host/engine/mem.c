@@ -365,7 +365,18 @@ static uint32_t mmap_bump(uint32_t l, uint32_t align) {
    (a black screen). A shared map of a file region already mapped returns that same mapping,
    counted, so only its last munmap frees it. */
 #ifndef _WIN32
-static struct fshare { uint64_t dev, ino, off; uint32_t len, addr; int refs; } g_fsh[64];
+static struct fshare { uint64_t dev, ino, off, ctime; uint32_t len, addr; int refs; } g_fsh[64];
+/* when the file last changed (its ftruncate): a deleted file's inode number is soon another's,
+   and WebKit2 makes a new file for each update while the old one may still be mapped */
+static uint64_t fshare_ctime(const struct stat *st) {
+#if defined(__linux__)
+    return (uint64_t)st->st_ctim.tv_sec * 1000000000ull + (uint64_t)st->st_ctim.tv_nsec;
+#elif defined(__APPLE__)
+    return (uint64_t)st->st_ctimespec.tv_sec * 1000000000ull + (uint64_t)st->st_ctimespec.tv_nsec;
+#else
+    return (uint64_t)st->st_ctime;
+#endif
+}
 static pthread_mutex_t g_fsh_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 static long fshare_find(int fd, uint64_t off, uint32_t len) {
@@ -376,7 +387,7 @@ static long fshare_find(int fd, uint64_t off, uint32_t len) {
     pthread_mutex_lock(&g_fsh_lock);
     for (int i = 0; i < 64; i++)
         if (g_fsh[i].refs && g_fsh[i].dev == (uint64_t)st.st_dev && g_fsh[i].ino == (uint64_t)st.st_ino &&
-            g_fsh[i].off == off && g_fsh[i].len == len) { g_fsh[i].refs++; r = g_fsh[i].addr; break; }
+            g_fsh[i].off == off && g_fsh[i].len == len && g_fsh[i].ctime == fshare_ctime(&st)) { g_fsh[i].refs++; r = g_fsh[i].addr; break; }
     pthread_mutex_unlock(&g_fsh_lock);
     return r;
 #else
@@ -389,7 +400,7 @@ static void fshare_note(int fd, uint64_t off, uint32_t len, uint32_t addr) {
     if (fstat(fd, &st) || !S_ISREG(st.st_mode)) return;
     pthread_mutex_lock(&g_fsh_lock);
     for (int i = 0; i < 64; i++)
-        if (!g_fsh[i].refs) { g_fsh[i] = (struct fshare){ (uint64_t)st.st_dev, (uint64_t)st.st_ino, off, len, addr, 1 }; break; }
+        if (!g_fsh[i].refs) { g_fsh[i] = (struct fshare){ (uint64_t)st.st_dev, (uint64_t)st.st_ino, off, fshare_ctime(&st), len, addr, 1 }; break; }
     pthread_mutex_unlock(&g_fsh_lock);
 #else
     (void)fd; (void)off; (void)len; (void)addr;
