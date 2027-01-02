@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include "hostabi.h"
+#include "xserver.h"
 #define LERR(e) (-(long)linux_errno(e))
 
 #define DBUSFD_N 16
@@ -29,6 +30,7 @@ struct conn {
     uint8_t *out; size_t out_len, out_cap, out_pos;   /* what it can read */
     uint32_t serial;
     char name[16];              /* its unique name */
+    struct x11c *x11;           /* an X display connection (xserver.c) */
 };
 static struct conn g_c[DBUSFD_N];
 static int g_next_unique = 1;
@@ -65,6 +67,12 @@ long dbus_connect(int fd, const uint8_t *sa, uint32_t len) {
         if (g_trace) fprintf(stderr, "  [dbus] fd %d connects to %s\n", fd, path);
         return 0;
     }
+    if (strstr(path, ".X11-unix/X")) {
+        /* an X display: our own server (xserver.c) */
+        c->x11 = x11_new();
+        if (g_trace) fprintf(stderr, "  [x11] fd %d connects to %s\n", fd, path);
+        return c->x11 ? 0 : LERR(ECONNREFUSED);
+    }
     if (strstr(path, "m.mthemedaemon")) {
         /* MeeGo Touch's theme daemon: refused, libmeegotouch retried forever and the program
            never showed a window (Duck Hunt). theme_in answers its handshake. */
@@ -84,6 +92,8 @@ static void out_put(struct conn *c, const void *p, size_t n) {
     }
     memcpy(c->out + c->out_len, p, n); c->out_len += n;
 }
+
+static void x11_put(void *ctx, const void *p, size_t n) { out_put((struct conn *)ctx, p, n); }
 
 /* ---- the theme daemon (libmeegotouch's MThemeDaemonProtocol, the framed 2011 form) ----
    A packet is a QDataStream (big endian) byte array: u32 length, then u32 type, u64 sequence and
@@ -376,24 +386,38 @@ long dbus_write(int fd, const uint8_t *buf, size_t len) {
         theme_in(c);
         return (long)len;
     }
-    if (!c->bus) return (long)len;
+    if (!c->bus && !c->x11) return (long)len;
     if (c->in_len + len > c->in_cap) {
         size_t cap = (c->in_len + len) * 2 + 256;
         uint8_t *b = realloc(c->in, cap); if (!b) return LERR(ENOMEM);
         c->in = b; c->in_cap = cap;
     }
     memcpy(c->in + c->in_len, buf, len); c->in_len += len;
+    if (c->x11) {
+        size_t used = x11_feed(c->x11, c->in, c->in_len, x11_put, c);
+        if (used) { memmove(c->in, c->in + used, c->in_len - used); c->in_len -= used; }
+        return (long)len;
+    }
     process(c);
     return (long)len;
 }
 
-int dbus_readable(int fd) { struct conn *c = conn_of(fd); return c && c->out_pos < c->out_len; }
-int dbus_pending(int fd) { struct conn *c = conn_of(fd); return c ? (int)(c->out_len - c->out_pos) : 0; }
+int dbus_readable(int fd) {
+    struct conn *c = conn_of(fd);
+    if (c && c->x11) x11_poll(c->x11, x11_put, c);   /* input events, the screen */
+    return c && c->out_pos < c->out_len;
+}
+int dbus_pending(int fd) {
+    struct conn *c = conn_of(fd);
+    if (c && c->x11) x11_poll(c->x11, x11_put, c);
+    return c ? (int)(c->out_len - c->out_pos) : 0;
+}
 
 long dbus_read(int fd, uint8_t *buf, size_t len) {
     struct conn *c = conn_of(fd);
     if (!c) return LERR(EBADF);
-    if (!c->bus && !c->sink) return 0;
+    if (!c->bus && !c->sink && !c->x11) return 0;
+    if (c->x11) x11_poll(c->x11, x11_put, c);
     size_t avail = c->out_len - c->out_pos;
     if (!avail) return LERR(EAGAIN);
     size_t n = len < avail ? len : avail;
@@ -406,10 +430,12 @@ void dbus_close(int fd) {
     struct conn *c = conn_of(fd);
     if (!c) return;
     free(c->in); free(c->out);
+    if (c->x11) x11_free(c->x11);
     memset(c, 0, sizeof *c);
 }
 
 void dbus_reset(void) {
     for (int i = 0; i < DBUSFD_N; i++) if (g_c[i].used) dbus_close(DBUSFD_BASE + i);
     g_next_unique = 1;
+    x11_reset();
 }
